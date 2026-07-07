@@ -362,6 +362,19 @@
         "type": { "const": "vector" },
         "alt": { "type": "string" },
         "viewBox": { "type": "string", "description": "minX minY width height." },
+        "canvas": {
+          "type": "object",
+          "description": "Optional drawing-editor metadata. Readers that support interactive drawing use this to re-open shapes with the right tool semantics; it never affects static rendering.",
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "type": "string", "enum": ["rect", "ellipse", "arrow", "pen", "text", "shape"], "description": "Which drawing tool created this vector." },
+            "ax": { "type": "number", "description": "Arrow start x (element-local pt)." },
+            "ay": { "type": "number", "description": "Arrow start y (element-local pt)." },
+            "bx": { "type": "number", "description": "Arrow end x (element-local pt)." },
+            "by": { "type": "number", "description": "Arrow end y (element-local pt)." },
+            "label": { "type": "string", "description": "Editable label text for text shapes." }
+          }
+        },
         "shapes": {
           "type": "array",
           "items": {
