@@ -9,8 +9,12 @@ const here = dirname(fileURLToPath(import.meta.url));
 const outDir = join(here, "files");
 mkdirSync(outDir, { recursive: true });
 
+// Corpus files are tracked conformance fixtures: pin all timestamps so a
+// rebuild with unchanged content produces byte-identical output.
+const STAMP = "2026-01-01T00:00:00.000Z";
+
 async function write(name, doc) {
-  const buf = await doc.pack({ pretty: true });
+  const buf = await doc.pack({ pretty: true, created: STAMP, modified: STAMP });
   const path = join(outDir, name);
   writeFileSync(path, buf);
   console.log("wrote", path);

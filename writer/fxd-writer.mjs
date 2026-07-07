@@ -29,6 +29,13 @@ export { LAYOUT_CACHE_PATH };
 const FORMAT_VERSION = "1.0";
 const ENGINE_VERSION = "0.1.0";
 
+// Current time, unless SOURCE_DATE_EPOCH (seconds) pins it for reproducible builds.
+function nowISO() {
+  const epoch = process.env.SOURCE_DATE_EPOCH;
+  if (epoch && /^\d+$/.test(epoch)) return new Date(Number(epoch) * 1000).toISOString();
+  return new Date().toISOString();
+}
+
 // ---------------------------------------------------------------------------
 // ID generation — stable, short, document-unique.
 // ---------------------------------------------------------------------------
@@ -74,8 +81,8 @@ export class FxdDocument {
         title: opts.title || "Untitled",
         authors: opts.authors || [],
         language: opts.language || "en-AU",
-        created: opts.created || new Date().toISOString(),
-        modified: new Date().toISOString(),
+        created: opts.created || nowISO(),
+        modified: opts.modified || nowISO(),
         generator: "fxd-writer/0.1",
         ...(opts.summary ? { summary: opts.summary } : {}),
         ...(opts.topics ? { topics: opts.topics } : {}),
@@ -256,8 +263,13 @@ export class FxdDocument {
   }
 
   // --- packaging ---------------------------------------------------------
+  // Deterministic output: pass opts.modified (or set SOURCE_DATE_EPOCH) to pin
+  // every timestamp the container carries — meta.modified, the layout cache's
+  // "generated" stamp, and the zip entries' mtimes — so identical content
+  // packs to identical bytes.
   async pack(opts = {}) {
-    this.doc.meta.modified = new Date().toISOString();
+    if (opts.created) this.doc.meta.created = opts.created;
+    this.doc.meta.modified = opts.modified || nowISO();
     this.buildIndex();
     if (hasTablesProfile(this.doc.profile) || opts.resolveFormulas) this.resolveFormulas();
 
@@ -269,6 +281,12 @@ export class FxdDocument {
     }
 
     const zip = new JSZip();
+    // Pin zip entry mtimes to meta.modified; JSZip's default (wall-clock now)
+    // would make byte output differ between otherwise identical packs.
+    const zipDate = new Date(this.doc.meta.modified);
+    // createFolders: false — implicit folder entries get JSZip's wall-clock date
+    // and would reintroduce nondeterminism; readers don't need them.
+    const fileOpts = { date: zipDate, createFolders: false };
 
     // Split datasets out of the body model for independent streaming.
     const body = { ...this.doc };
@@ -281,7 +299,7 @@ export class FxdDocument {
     const parts = {};
     const addJson = (path, obj) => {
       const s = JSON.stringify(obj, null, opts.pretty ? 2 : 0);
-      zip.file(path, s);
+      zip.file(path, s, fileOpts);
       parts[path] = sha256(s);
     };
 
@@ -293,12 +311,12 @@ export class FxdDocument {
     addJson("index/entries.json", index?.entries || []);
 
     const layout = layoutDocument(body, datasets);
-    const layoutBytes = encodeLayoutCache(layout);
-    zip.file(LAYOUT_CACHE_PATH, layoutBytes);
+    const layoutBytes = encodeLayoutCache(layout, this.doc.meta.modified);
+    zip.file(LAYOUT_CACHE_PATH, layoutBytes, fileOpts);
     parts[LAYOUT_CACHE_PATH] = sha256(layoutBytes);
 
     for (const [path, buf] of this._assets) {
-      zip.file(path, buf);
+      zip.file(path, buf, fileOpts);
       parts[path] = sha256(buf);
     }
 
@@ -310,7 +328,7 @@ export class FxdDocument {
       created: this.doc.meta.created,
       parts, // path -> sha256, the integrity manifest
     };
-    zip.file("manifest.json", JSON.stringify(manifest, null, 2));
+    zip.file("manifest.json", JSON.stringify(manifest, null, 2), fileOpts);
 
     return zip.generateAsync({
       type: opts.type || "nodebuffer",

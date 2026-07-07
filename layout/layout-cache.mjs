@@ -3,11 +3,14 @@ import { LAYOUT_ENGINE_VERSION } from "./fxd-layout.mjs";
 
 export const LAYOUT_CACHE_PATH = "layout/pages.bin";
 
-/** @param {import("./fxd-layout.mjs").LayoutResult} layout */
-export function encodeLayoutCache(layout) {
+/**
+ * @param {import("./fxd-layout.mjs").LayoutResult} layout
+ * @param {string} [generated] ISO timestamp; pass one for reproducible output.
+ */
+export function encodeLayoutCache(layout, generated) {
   const payload = {
     engine: LAYOUT_ENGINE_VERSION,
-    generated: new Date().toISOString(),
+    generated: generated || new Date().toISOString(),
     layout,
   };
   return Buffer.from(JSON.stringify(payload), "utf8");

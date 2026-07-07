@@ -2,8 +2,9 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, mkdtempSync, rmSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 import http from "node:http";
@@ -31,12 +32,17 @@ test("supportedFormats includes pdf", () => {
 });
 
 test("convertFileToFxdAsync converts minimal.md", { skip: !hasCommand("pandoc") && "pandoc not installed" }, async () => {
-  const out = join(here, "_out-minimal.fxd");
-  const result = await convertFileToFxdAsync(minimal, { outputPath: out });
-  assert.ok(result.buffer.length > 100);
-  assert.equal(result.buffer[0], 0x50);
-  assert.equal(result.meta.integrityOk, true);
-  assert.ok(result.meta.nodeCount >= 4);
+  const dir = mkdtempSync(join(tmpdir(), "fxd-convert-test-"));
+  try {
+    const out = join(dir, "_out-minimal.fxd");
+    const result = await convertFileToFxdAsync(minimal, { outputPath: out });
+    assert.ok(result.buffer.length > 100);
+    assert.equal(result.buffer[0], 0x50);
+    assert.equal(result.meta.integrityOk, true);
+    assert.ok(result.meta.nodeCount >= 4);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
 });
 
 test("convertBufferToFxd converts upload buffer", { skip: !hasCommand("pandoc") && "pandoc not installed" }, async () => {

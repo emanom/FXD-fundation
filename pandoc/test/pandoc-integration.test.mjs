@@ -1,16 +1,19 @@
 // Integration test: pandoc corpus/sources/minimal.md → .fxd (requires pandoc on PATH).
 
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { join, dirname } from "node:path";
+import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { openFxd } from "../../writer/fxd-writer.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "../..");
-const out = join(here, "_pandoc-out.fxd");
+const outDir = mkdtempSync(join(tmpdir(), "fxd-pandoc-test-"));
+const out = join(outDir, "_pandoc-out.fxd");
+after(() => rmSync(outDir, { recursive: true, force: true }));
 
 function hasPandoc() {
   try {
