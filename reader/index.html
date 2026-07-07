@@ -696,8 +696,6 @@
   .canvas-sw-btn:hover { background: #f0f2f5; border-color: #d0d7de; }
   .canvas-sw-btn[aria-pressed="true"] { background: #e8f6f4; border-color: var(--signal); }
   .canvas-sw-btn svg { display: block; overflow: visible; }
-  /* Color row label + swatches inline */
-  .canvas-color-row { display: flex; align-items: center; gap: 3px; }
   .vec-sketch { stroke-linecap: round; stroke-linejoin: round; }
 
   /* ---- grid page layer — freely placed elements on the page sheet ---- */
@@ -1371,13 +1369,6 @@ const LTYPE = {
   li: { size: 11, lh: 1.5, before: 0, after: 4, category: "serif" },
   codeblock: { size: 9.5, lh: 1.35, before: 6, after: 10, category: "mono" },
 };
-function flattenDocNodes(nodes) {
-  // Page view paginates top-level blocks only. Nested heading children and figure
-  // content are rendered inside their parent by renderNode() and must not become
-  // separate page blocks (that would duplicate tables, images, vectors, etc.).
-  return nodes || [];
-}
-
 function flattenRenderableBlocks(nodes, editMode = false) {
   const blocks = [];
   for (let i = 0; i < (nodes || []).length;) {
@@ -2875,6 +2866,20 @@ function canvasStrokeWidthButtons() {
   }).join("");
 }
 
+// Refresh pressed states on the live floating toolbar without a full render.
+function syncDrawToolbar() {
+  const tb = stage.querySelector("[data-draw-toolbar]");
+  if (!tb) return;
+  tb.querySelectorAll("[data-canvas-tool]").forEach(b =>
+    b.setAttribute("aria-pressed", String(b.dataset.canvasTool === DRAW_TOOL)));
+  tb.querySelectorAll("[data-canvas-sw]").forEach(b =>
+    b.setAttribute("aria-pressed", String(Number(b.dataset.canvasSw) === CANVAS_SW)));
+  tb.querySelectorAll("[data-canvas-stroke]").forEach(b =>
+    b.setAttribute("aria-pressed", String(b.dataset.canvasStroke === CANVAS_STROKE)));
+  tb.querySelectorAll("[data-canvas-fill]").forEach(b =>
+    b.setAttribute("aria-pressed", String(b.dataset.canvasFill === CANVAS_FILL)));
+}
+
 // ---- per-element drawing editor -------------------------------------------
 function drawToolButtons() {
   const tools = [
@@ -3070,11 +3075,10 @@ function setGridSelection(id) {
   stage.querySelectorAll(".grid-item").forEach(el =>
     el.classList.toggle("is-selected", !!id && el.dataset.gridId === id));
 }
-function showGridGhost(layer, g, xPt, yPt, wPt, hPt) {
+function showGridGhost(layer, g, xPt, yPt, wPt, hPt, kScale) {
   const ghost = layer.querySelector(".grid-ghost");
   if (!ghost) return;
-  const r = layer.getBoundingClientRect();
-  const k = r.width / g.pageW;
+  const k = kScale != null ? kScale : layer.getBoundingClientRect().width / g.pageW;
   ghost.hidden = false;
   ghost.style.left = `${xPt * k}px`;
   ghost.style.top = `${yPt * k}px`;
@@ -3144,24 +3148,22 @@ function maybeRemoveEmptyGridText(node) {
   if (text.replace(/\u200b/g, "").trim()) return false;
   const i = DOC.nodes.findIndex(x => x.id === node.id);
   if (i < 0) return false;
+  pushUndo();
   DOC.nodes.splice(i, 1);
   if (GRID_SELECTED === node.id) GRID_SELECTED = null;
   return true;
 }
+// Deferred so the shared blur commit runs first; drops the node if still empty.
+function scheduleGridEvaporation(el, node) {
+  if (!isPlacedNode(node)) return;
+  setTimeout(() => {
+    if (document.activeElement === el) return;
+    if (maybeRemoveEmptyGridText(node)) render();
+  }, 0);
+}
 // Per-render wiring: focus pending elements, inline drawing text editors, add-page.
 function wireGridLayers() {
   stage.querySelectorAll("[data-draw-text]").forEach(wireDrawTextEditor);
-  stage.querySelectorAll(".grid-item [data-edit], .grid-item li[data-list]").forEach(el => {
-    el.addEventListener("blur", () => {
-      const id = el.dataset.edit || el.dataset.list;
-      const node = findPlacedNode(id);
-      // let the shared commit handler run first, then drop the node if still empty
-      setTimeout(() => {
-        if (document.activeElement === el) return;
-        if (node && maybeRemoveEmptyGridText(node)) render();
-      }, 0);
-    });
-  });
   const addBtn = $("#pageAddBtn");
   if (addBtn) addBtn.addEventListener("click", () => {
     GRID_MIN_PAGES = stage.querySelectorAll(".page").length + 1;
@@ -3193,7 +3195,7 @@ function startGridMove(e, item) {
   const layerRect = layer.getBoundingClientRect();
   const measuredH = item.getBoundingClientRect().height / layerRect.height * g.pageH;
   GRID_DRAG = {
-    kind: "move", node, item, layer, g,
+    kind: "move", node, item, layer, g, layerRect,
     page: +layer.dataset.gridPage,
     start: layerPt(layer, e.clientX, e.clientY),
     orig: b,
@@ -3228,22 +3230,29 @@ function startGridResize(e, item, handle) {
   window.addEventListener("mousemove", onGridDragMove);
   window.addEventListener("mouseup", endGridDrag);
 }
+// Layer rect is stable while a drag is in flight; cache it and invalidate on
+// scroll (the stage scroll handler nulls it) instead of reading layout per move.
+function dragLayerRect(d) {
+  if (!d.layerRect) d.layerRect = d.layer.getBoundingClientRect();
+  return d.layerRect;
+}
 function onGridDragMove(e) {
   const d = GRID_DRAG;
   if (!d) return;
-  const pt = layerPt(d.layer, e.clientX, e.clientY);
+  const lr = dragLayerRect(d);
+  if (!lr.width || !lr.height) return;
+  const pt = { x: (e.clientX - lr.left) / lr.width * d.g.pageW, y: (e.clientY - lr.top) / lr.height * d.g.pageH };
   const dx = pt.x - d.start.x, dy = pt.y - d.start.y;
   if (!d.moved && Math.hypot(dx, dy) < 3) return;
   d.moved = true;
-  const layerRect = d.layer.getBoundingClientRect();
-  const k = layerRect.width / d.g.pageW;
+  const k = lr.width / d.g.pageW;
   if (d.kind === "move") {
     const newX = d.orig.x + dx;
     d.y = Math.max(0, Math.min(d.g.pageH - 24, d.orig.y + dy));
     d.col = Math.max(0, Math.min(d.g.cols - d.span, gridNearestCol(d.g, newX)));
     d.item.style.left = `${newX * k}px`;
     d.item.style.top = `${d.y * k}px`;
-    showGridGhost(d.layer, d.g, gridColX(d.g, d.col), d.y, gridSpanW(d.g, d.span), d.hPt);
+    showGridGhost(d.layer, d.g, gridColX(d.g, d.col), d.y, gridSpanW(d.g, d.span), d.hPt, k);
   } else {
     if (d.handle === "e" || d.handle === "se") {
       const wRaw = Math.max(d.g.colW * 0.6, d.orig.w + dx);
@@ -3255,7 +3264,7 @@ function onGridDragMove(e) {
       d.item.style.height = `${d.h * k}px`;
     }
     const hGhost = d.h != null ? d.h : d.item.getBoundingClientRect().height / k;
-    showGridGhost(d.layer, d.g, gridColX(d.g, d.col), d.orig.y, gridSpanW(d.g, d.span), hGhost);
+    showGridGhost(d.layer, d.g, gridColX(d.g, d.col), d.orig.y, gridSpanW(d.g, d.span), hGhost, k);
   }
 }
 function endGridDrag() {
@@ -3266,7 +3275,7 @@ function endGridDrag() {
   window.removeEventListener("mouseup", endGridDrag);
   d.item.classList.remove("is-dragging");
   hideGridGhost();
-  if (!d.moved) { render(); return; }
+  if (!d.moved) return; // click without drag: nothing changed, no re-render
   pushUndo();
   const keepH = d.kind === "resize" ? d.h : (d.node.placement?.h != null ? d.node.placement.h : (d.node.type === "vector" ? d.hPt : null));
   const y = d.kind === "move" ? d.y : d.orig.y;
@@ -3288,15 +3297,17 @@ function startDrawDrag(e, item) {
     return;
   }
   e.preventDefault();
-  GRID_DRAG = { kind: "draw", node, itemId: node.id, tool: DRAW_TOOL, from: local, to: local, points: [local] };
+  GRID_DRAG = {
+    kind: "draw", node, itemId: node.id, tool: DRAW_TOOL, from: local, to: local, points: [local],
+    item, preview: item.querySelector("[data-draw-preview]"),
+  };
   window.addEventListener("mousemove", onDrawMove);
   window.addEventListener("mouseup", endDrawDrag);
 }
 function onDrawMove(e) {
   const d = GRID_DRAG;
   if (!d || d.kind !== "draw") return;
-  const item = stage.querySelector(`.grid-item[data-grid-id="${CSS.escape(d.itemId)}"]`);
-  const preview = item?.querySelector("[data-draw-preview]");
+  const { item, preview } = d;
   if (!item || !preview) return;
   const pt = pointerToLocalPt(item, d.node, e.clientX, e.clientY);
   d.to = pt;
@@ -3314,8 +3325,9 @@ function endDrawDrag() {
   window.removeEventListener("mousemove", onDrawMove);
   window.removeEventListener("mouseup", endDrawDrag);
   if (!d || d.kind !== "draw") return;
-  drawCommitGesture(d.node, d);
-  render();
+  if (drawCommitGesture(d.node, d)) { render(); return; }
+  // gesture too small to commit: just clear the live preview
+  if (d.preview) d.preview.innerHTML = "";
 }
 
 // delegated pointer handling for the page grid (registered once)
@@ -3377,21 +3389,21 @@ stage.addEventListener("click", e => {
   if (!tb || !EDITING) return;
   e.stopPropagation();
   const toolBtn = e.target.closest("[data-canvas-tool]");
-  if (toolBtn) { DRAW_TOOL = toolBtn.dataset.canvasTool; render(); return; }
+  if (toolBtn) { DRAW_TOOL = toolBtn.dataset.canvasTool; syncDrawToolbar(); return; }
   const swBtn = e.target.closest("[data-canvas-sw]");
-  if (swBtn) { CANVAS_SW = Number(swBtn.dataset.canvasSw); render(); return; }
+  if (swBtn) { CANVAS_SW = Number(swBtn.dataset.canvasSw); syncDrawToolbar(); return; }
   const strokeBtn = e.target.closest("[data-canvas-stroke]");
-  if (strokeBtn) { CANVAS_STROKE = strokeBtn.dataset.canvasStroke; render(); return; }
+  if (strokeBtn) { CANVAS_STROKE = strokeBtn.dataset.canvasStroke; syncDrawToolbar(); return; }
   const fillBtn = e.target.closest("[data-canvas-fill]");
-  if (fillBtn && !e.target.closest("[data-canvas-custom-fill]")) { CANVAS_FILL = fillBtn.dataset.canvasFill; render(); return; }
+  if (fillBtn && !e.target.closest("[data-canvas-custom-fill]")) { CANVAS_FILL = fillBtn.dataset.canvasFill; syncDrawToolbar(); return; }
   if (e.target.closest("[data-draw-done]")) { DRAW_ACTIVE = null; DRAW_TEXT_EDIT = null; render(); return; }
 });
 stage.addEventListener("input", e => {
   if (!e.target.closest("[data-draw-toolbar]")) return;
   const s = e.target.closest("[data-canvas-custom-input-stroke]");
-  if (s) { CANVAS_STROKE = s.value; return; }
+  if (s) { CANVAS_STROKE = s.value; syncDrawToolbar(); return; }
   const f = e.target.closest("[data-canvas-custom-input-fill]");
-  if (f) { CANVAS_FILL = f.value; }
+  if (f) { CANVAS_FILL = f.value; syncDrawToolbar(); }
 });
 // click-to-add chooser
 $("#gridAddMenu").addEventListener("click", e => {
@@ -3493,9 +3505,11 @@ async function renderPageView() {
   stage.appendChild(measure);
 
   const headerBandH = await measurePageBandAsync(headerSpec, measure, contentW, bandMeasureCtx, EDITING, "header");
-  if (gen !== PAGE_RENDER_GEN) { stage.removeChild(measure); return; }
+  // measure.remove() (not stage.removeChild) — a newer render may already have
+  // replaced stage.innerHTML, detaching this measure div; removeChild would throw
+  if (gen !== PAGE_RENDER_GEN) { measure.remove(); return; }
   const footerBandH = await measurePageBandAsync(footerSpec, measure, contentW, bandMeasureCtx, EDITING, "footer");
-  if (gen !== PAGE_RENDER_GEN) { stage.removeChild(measure); return; }
+  if (gen !== PAGE_RENDER_GEN) { measure.remove(); return; }
   const headerReserve = headerBandH + (headerBandH ? bandGap : 0);
   const footerReserve = footerBandH + (footerBandH ? bandGap : 0);
   const contentH = Math.max(40, pageH - padT - padB - headerReserve - footerReserve);
@@ -3544,7 +3558,7 @@ async function renderPageView() {
   for (const html of allBlocks) {
     const trial = current.length ? [...current, html] : [html];
     const trialH = await measureStackedHeight(measure, trial.join(""));
-    if (gen !== PAGE_RENDER_GEN) { stage.removeChild(measure); return; }
+    if (gen !== PAGE_RENDER_GEN) { measure.remove(); return; }
     if (current.length > 0 && trialH > contentH + 1) {
       pages.push(current);
       current = [html];
@@ -3553,7 +3567,7 @@ async function renderPageView() {
     }
   }
   if (current.length) pages.push(current);
-  stage.removeChild(measure);
+  measure.remove();
   if (gen !== PAGE_RENDER_GEN) return;
 
   // page count covers flow content AND freely placed (grid/fixed) elements
@@ -3984,17 +3998,19 @@ function wireDocInteractions() {
       }
     });
     el.addEventListener("blur", () => {
-      if (el.innerHTML === el._before) return;
       const node = findNodeAnywhere(el.dataset.edit);
       if (!node) return;
-      pushUndo();
-      // reconstruct typed runs from the edited DOM, preserving links/refs/footnotes
-      node.content = domToRuns(el);
-      const wasHeading = node.type === "heading";
-      const isUiPanel = node.ui?.role === "tabpanel" || node.ui?.role === "accordion-item";
-      reindex();
-      renderSidebar();
-      if (wasHeading || isUiPanel) render(); // keep grouped UI views stable after panel edits
+      if (el.innerHTML !== el._before) {
+        pushUndo();
+        // reconstruct typed runs from the edited DOM, preserving links/refs/footnotes
+        node.content = domToRuns(el);
+        const wasHeading = node.type === "heading";
+        const isUiPanel = node.ui?.role === "tabpanel" || node.ui?.role === "accordion-item";
+        reindex();
+        renderSidebar();
+        if (wasHeading || isUiPanel) render(); // keep grouped UI views stable after panel edits
+      }
+      scheduleGridEvaporation(el, node);
     });
   });
 
@@ -4057,12 +4073,14 @@ function wireDocInteractions() {
       }
     });
     li.addEventListener("blur", () => {
-      if (li.innerHTML === li._before) return;
       const node = findNodeAnywhere(li.dataset.list);
       if (!node) return;
-      const i = +li.dataset.item;
-      pushUndo();
-      node.items[i] = domToRuns(li);
+      if (li.innerHTML !== li._before) {
+        const i = +li.dataset.item;
+        pushUndo();
+        node.items[i] = domToRuns(li);
+      }
+      scheduleGridEvaporation(li, node);
     });
   });
 
@@ -4226,6 +4244,7 @@ function scheduleOutlineUpdate() {
 stage.addEventListener("scroll", () => {
   hideTableMenu();
   hideGridAddMenu();
+  if (GRID_DRAG) GRID_DRAG.layerRect = null; // cached drag rect is now stale
   if (VIEW === "reflow" || VIEW === "page") scheduleOutlineUpdate();
 }, { passive: true });
 window.addEventListener("resize", () => {
@@ -4646,11 +4665,16 @@ function wrapSelection(tag) {
   try { range.surroundContents(node); } catch { /* spans multiple elements; skip */ }
 }
 
-// commit a block's edited DOM back into the model (shared with blur handler)
+// commit a block's edited DOM back into the model (toolbar + shortcut path)
 function commitBlockEdit(el) {
   const node = findNodeAnywhere(el.dataset.edit);
   if (!node || !("content" in node)) return;
-  node.content = domToRuns(el);
+  const runs = domToRuns(el);
+  if (JSON.stringify(runs) === JSON.stringify(node.content)) return;
+  pushUndo();
+  node.content = runs;
+  // model now matches the DOM; keep the blur handler from re-committing
+  el._before = el.innerHTML;
   if (node.type === "heading") { reindex(); renderSidebar(); }
 }
 
@@ -5502,7 +5526,7 @@ document.addEventListener("keydown", e => {
         const toolMap = { p: "pen", r: "rect", e: "ellipse", a: "arrow", t: "text" };
         if (toolMap[e.key]) {
           DRAW_TOOL = toolMap[e.key];
-          render(); return;
+          syncDrawToolbar(); return;
         }
       }
     }

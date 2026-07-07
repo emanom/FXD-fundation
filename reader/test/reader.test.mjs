@@ -11,12 +11,25 @@ import { webcrypto } from "node:crypto";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
 
+// jsdom does not implement the CSS namespace (CSS.escape) used by the reader.
+const cssShim = { escape: (s) => String(s).replace(/[^a-zA-Z0-9_\u00A0-\uFFFF-]/g, (c) => "\\" + c) };
+
+// jsdom never fetches image resources, so img.complete stays false and "load"
+// never fires; without this shim waitForImagesIn() in the reader hangs forever.
+function shimImages(w) {
+  Object.defineProperty(w.HTMLImageElement.prototype, "complete", { get: () => true, configurable: true });
+}
+
+// renderPageView() is async (it awaits measurement passes); one macrotask
+// boundary lets its microtask chain settle before we assert on the DOM.
+const tick = () => new Promise(r => setTimeout(r, 0));
+
 async function boot(extra = "") {
   const html = readFileSync(join(root, "index.html"), "utf8");
-  const scriptBody = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
+  const scriptBody = html.match(/<script>([\s\S]*?)<\/script>/)[1]
     .replace(/\/\/ ---- try to auto-load[\s\S]*$/, "")
     + "\nwindow.__loadFxd = loadFxd; window.__setView = v => { VIEW = v; render(); };" + extra;
-  const domHtml = html.replace(/<script type="module">[\s\S]*?<\/script>/, "");
+  const domHtml = html.replace(/<script>[\s\S]*?<\/script>/, "");
   const errors = [];
   const vc = new VirtualConsole();
   vc.on("jsdomError", e => errors.push(e.message));
@@ -26,6 +39,8 @@ async function boot(extra = "") {
       window.TextEncoder = TextEncoder;
       window.TextDecoder = TextDecoder;
       window.requestAnimationFrame = (cb) => { cb(0); return 0; };
+      window.CSS = cssShim;
+      shimImages(window);
       try { Object.defineProperty(window, "crypto", { value: webcrypto, configurable: true }); } catch {}
       let _i = 0; window.URL.createObjectURL = () => ("blob:fake/" + (_i++)); window.URL.revokeObjectURL = () => {};
     }});
@@ -34,15 +49,16 @@ async function boot(extra = "") {
   dom.window.document.body.appendChild(s);
   const buf = readFileSync(join(root, "test", "fixtures", "test-fixture.fxd"));
   await dom.window.__loadFxd(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+  await tick();
   return { window: dom.window, d: dom.window.document, errors };
 }
 
 test("supported import extensions include docx and pdf", async () => {
   const html = readFileSync(join(root, "index.html"), "utf8");
-  const scriptBody = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
+  const scriptBody = html.match(/<script>([\s\S]*?)<\/script>/)[1]
     .replace(/\/\/ ---- try to auto-load[\s\S]*$/, "")
     + "\nwindow.__isSupportedImport=isSupportedImport;window.__isNativeFxdFile=isNativeFxdFile;";
-  const domHtml = html.replace(/<script type="module">[\s\S]*?<\/script>/, "");
+  const domHtml = html.replace(/<script>[\s\S]*?<\/script>/, "");
   const dom = new JSDOM(domHtml, { runScripts: "dangerously" });
   const s = dom.window.document.createElement("script");
   s.textContent = scriptBody;
@@ -115,25 +131,27 @@ test("tampered file is blocked until override", async () => {
 // ---- editing tests ----
 async function bootEditable() {
   const html = readFileSync(join(root, "index.html"), "utf8");
-  const scriptBody = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
+  const scriptBody = html.match(/<script>([\s\S]*?)<\/script>/)[1]
     .replace(/\/\/ ---- try to auto-load[\s\S]*$/, "")
     + "\nwindow.__loadFxd=loadFxd;window.__setEditing=setEditing;window.__packFxd=packFxd;window.__DOC=()=>DOC;window.__DATASETS=()=>DATASETS;window.__pushUndo=pushUndo;window.__reindex=reindex;window.__undoClick=()=>$('#fmtUndo').click();window.__domToRuns=domToRuns;window.__addBlock=addBlock;window.__selectBlock=selectBlock;window.__moveBlock=moveBlock;window.__sel=()=>selectedBlock;window.__findNode=findNodeAnywhere;window.__splitBlockAtCaret=splitBlockAtCaret;window.__insertFootnote=insertFootnote;window.__render=render;window.__deleteBlock=deleteBlock;window.__ASSETS=()=>ASSETS;window.__setView=v=>{VIEW=v;render();};window.__validateSource=validateSource;";
-  const domHtml = html.replace(/<script type="module">[\s\S]*?<\/script>/, "");
+  const domHtml = html.replace(/<script>[\s\S]*?<\/script>/, "");
   const errors = [];
   const vc = new VirtualConsole();
   vc.on("jsdomError", e => errors.push(e.message));
   const dom = new JSDOM(domHtml, { runScripts: "dangerously", virtualConsole: vc,
-    beforeParse(w){ w.JSZip = JSZipNode; w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder; w.requestAnimationFrame = cb => { cb(0); return 0; }; try{Object.defineProperty(w,"crypto",{value:webcrypto,configurable:true});}catch{} let _i=0; w.URL.createObjectURL=()=>("blob:fake/"+(_i++)); w.URL.revokeObjectURL=()=>{}; }});
+    beforeParse(w){ w.JSZip = JSZipNode; w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder; w.requestAnimationFrame = cb => { cb(0); return 0; }; w.CSS = cssShim; shimImages(w); try{Object.defineProperty(w,"crypto",{value:webcrypto,configurable:true});}catch{} let _i=0; w.URL.createObjectURL=()=>("blob:fake/"+(_i++)); w.URL.revokeObjectURL=()=>{}; }});
   const s = dom.window.document.createElement("script"); s.textContent = scriptBody;
   dom.window.document.body.appendChild(s);
   const buf = readFileSync(join(root, "test", "fixtures", "test-fixture.fxd"));
   await dom.window.__loadFxd(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+  await tick();
   return { window: dom.window, d: dom.window.document, errors };
 }
 
 test("edit mode exposes editable blocks and cells", async () => {
   const { window, d } = await bootEditable();
   window.__setEditing(true);
+  await tick();
   assert.ok(d.body.classList.contains("editing"));
   assert.equal(d.querySelector("#saveBtn").hidden, false);
   assert.ok(d.querySelectorAll("[data-edit]").length >= 1);
@@ -198,6 +216,7 @@ test("saved edited file passes integrity on reload", async () => {
 test("editing preserves cross-references and footnote markers (no run collapse)", async () => {
   const { window, d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   const W = window;
   const pEl = d.querySelector('[data-edit="p_lead"]');
   assert.ok(pEl.querySelector('[data-run="ref"]'), "ref should be atomic in edit mode");
@@ -216,6 +235,7 @@ test("editing preserves cross-references and footnote markers (no run collapse)"
 test("preserved runs survive pack into the saved file", async () => {
   const { window, d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   const pEl = d.querySelector('[data-edit="p_lead"]');
   const runs = window.__domToRuns(pEl);
   window.__DOC().nodes.find(n => n.id === "p_lead").content = runs;
@@ -229,8 +249,10 @@ test("preserved runs survive pack into the saved file", async () => {
 test("add block appends a paragraph at the end", async () => {
   const { window, d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   const before = window.__DOC().nodes.length;
   window.__addBlock("paragraph");
+  await tick();
   const after = window.__DOC().nodes.length;
   assert.equal(after, before + 1);
   const last = window.__DOC().nodes[after - 1];
@@ -241,6 +263,7 @@ test("add block appends a paragraph at the end", async () => {
 test("added heading enters the outline after pack", async () => {
   const { window, d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   window.__addBlock("heading");
   const newH = window.__DOC().nodes[window.__DOC().nodes.length - 1];
   const blob = await window.__packFxd();
@@ -252,6 +275,7 @@ test("added heading enters the outline after pack", async () => {
 test("every top-level block gets a drag handle and insert button in edit mode", async () => {
   const { window, d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   assert.ok(d.querySelectorAll(".eb[data-block]").length >= 4);
   assert.ok(d.querySelectorAll(".eb-handle").length >= 4);
   assert.ok(d.querySelectorAll(".eb-insert").length >= 4);
@@ -292,15 +316,15 @@ test("reordered document still validates and packs", async () => {
 // ---- blank document + text editor tests ----
 async function bootBlank(extra = "") {
   const html = readFileSync(join(root, "index.html"), "utf8");
-  const scriptBody = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
+  const scriptBody = html.match(/<script>([\s\S]*?)<\/script>/)[1]
     .replace(/\/\/ ---- try to auto-load[\s\S]*$/, "")
     + "\nwindow.__newDocument=newDocument;window.__DOC=()=>DOC;window.__packFxd=packFxd;window.__EDITING=()=>EDITING;window.__domToRuns=domToRuns;window.__reindex=reindex;window.__render=render;window.__toHTML=toHTML;window.__loadFxd=loadFxd;" + extra;
-  const domHtml = html.replace(/<script type="module">[\s\S]*?<\/script>/, "");
+  const domHtml = html.replace(/<script>[\s\S]*?<\/script>/, "");
   const errors = [];
   const vc = new VirtualConsole();
   vc.on("jsdomError", e => errors.push(e.message));
   const dom = new JSDOM(domHtml, { runScripts: "dangerously", virtualConsole: vc,
-    beforeParse(w){ w.JSZip = JSZipNode; w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder; w.requestAnimationFrame = cb => { cb(0); return 0; }; try{Object.defineProperty(w,"crypto",{value:webcrypto,configurable:true});}catch{} let _i=0; w.URL.createObjectURL=()=>("blob:fake/"+(_i++)); w.URL.revokeObjectURL=()=>{}; }});
+    beforeParse(w){ w.JSZip = JSZipNode; w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder; w.requestAnimationFrame = cb => { cb(0); return 0; }; w.CSS = cssShim; shimImages(w); try{Object.defineProperty(w,"crypto",{value:webcrypto,configurable:true});}catch{} let _i=0; w.URL.createObjectURL=()=>("blob:fake/"+(_i++)); w.URL.revokeObjectURL=()=>{}; }});
   const s = dom.window.document.createElement("script"); s.textContent = scriptBody;
   dom.window.document.body.appendChild(s);
   return { window: dom.window, d: dom.window.document, errors };
@@ -309,6 +333,7 @@ async function bootBlank(extra = "") {
 test("New creates a blank editable document in edit mode with toolbar", async () => {
   const { window, d } = await bootBlank();
   window.__newDocument();
+  await tick();
   assert.equal(window.__EDITING(), true);
   assert.equal(d.querySelector("#fmtbar").hidden, false);
   assert.equal(window.__DOC().nodes.length, 2);
@@ -353,6 +378,7 @@ test("inline bold and italic parse into typed runs", async () => {
 test("toolbar is centered and has align + footnote tools", async () => {
   const { d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   assert.ok(d.querySelector(".fmtbar .fmtbar-inner"), "centered inner group");
   assert.equal(d.querySelectorAll("[data-align]").length, 3);
   assert.ok(d.querySelector('[data-cmd="footnote"]'));
@@ -361,8 +387,10 @@ test("toolbar is centered and has align + footnote tools", async () => {
 test("alignment applies and survives pack", async () => {
   const { window, d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   const node = window.__findNode("p_lead");
   node.align = "center"; window.__render();
+  await tick();
   assert.ok(d.querySelector('[data-edit="p_lead"]').getAttribute("style").includes("center"));
   const blob = await window.__packFxd();
   const zip = await JSZipNode.loadAsync(Buffer.from(await blob.arrayBuffer()));
@@ -373,6 +401,7 @@ test("alignment applies and survives pack", async () => {
 test("footnote tool adds a footnote node and a marker", async () => {
   const { window, d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   const before = window.__DOC().nodes.filter(n => n.type === "footnote").length;
   const el = d.querySelector('[data-edit="h_intro"]'); el.focus();
   window.__insertFootnote(el);
@@ -384,6 +413,7 @@ test("footnote tool adds a footnote node and a marker", async () => {
 test("Enter splits a block into a new paragraph at the end", async () => {
   const { window, d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   const nb = window.__DOC().nodes.length;
   const el = d.querySelector('[data-edit="p_lead"]'); el.focus();
   const r = d.createRange(); r.selectNodeContents(el); r.collapse(false);
@@ -397,6 +427,7 @@ test("Enter splits a block into a new paragraph at the end", async () => {
 test("Enter splits run content at the caret position", async () => {
   const { window, d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   const el = d.querySelector('[data-edit="h_intro"]'); el.focus();
   const tn = [...el.childNodes].find(n => n.nodeType === 3) || el.firstChild;
   const r = d.createRange(); r.setStart(tn, 9); r.collapse(true); // after "Quarterly"
@@ -437,6 +468,7 @@ test("exports clean standalone HTML with working anchors and resolved tables", a
 test("break run renders as <br> and round-trips through domToRuns", async () => {
   const { window, d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   // render path
   const html = window.__domToRuns ? null : null; // ensure helper present
   const p = d.createElement("p");
@@ -450,9 +482,11 @@ test("break run renders as <br> and round-trips through domToRuns", async () => 
 test("splitting a paragraph preserves an internal break", async () => {
   const { window, d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   const node = window.__findNode("p_lead");
   node.content = [{ type: "text", text: "alpha" }, { type: "break" }, { type: "text", text: "beta" }];
   window.__render();
+  await tick();
   const el = d.querySelector('[data-edit="p_lead"]');
   el.focus();
   const r = d.createRange(); r.selectNodeContents(el); r.collapse(false);
@@ -480,6 +514,7 @@ test("a document with break runs still packs and the break survives", async () =
 test("toolbar has undo, redo, Normal, and H1-H3 buttons", async () => {
   const { d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   assert.ok(d.querySelector("#fmtUndo"));
   assert.ok(d.querySelector("#fmtRedo"));
   const normal = d.querySelector('.fmtbar [data-block="paragraph"]');
@@ -490,6 +525,7 @@ test("toolbar has undo, redo, Normal, and H1-H3 buttons", async () => {
 test("toolbar undo reverts a change", async () => {
   const { window, d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   window.__pushUndo();
   window.__findNode("h_intro").content = [{ type: "text", text: "CHANGED" }];
   window.eval("updateHistoryButtons()");
@@ -501,6 +537,7 @@ test("toolbar undo reverts a change", async () => {
 test("Normal button converts a heading to a paragraph", async () => {
   const { window, d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   const h = d.querySelector('[data-edit="h_intro"]'); h.focus();
   const normal = d.querySelector('.fmtbar [data-block="paragraph"]');
   normal.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true }));
@@ -551,6 +588,7 @@ test("print HTML still renders resolved tables and footnotes", async () => {
 test("delete-block button removes a top-level node", async () => {
   const { window, d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   // sample now includes a list block "ul_points"
   assert.ok(window.__findNode("ul_points"));
   const before = window.__DOC().nodes.length;
@@ -562,6 +600,7 @@ test("delete-block button removes a top-level node", async () => {
 test("list items are individually editable and commit to the model", async () => {
   const { window, d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   const lis = d.querySelectorAll('li[data-list="ul_points"]');
   assert.equal(lis.length, 3);
   assert.ok([...lis].every(li => li.getAttribute("contenteditable") === "true"));
@@ -585,6 +624,7 @@ test("image assets hydrate to a blob-backed <img>", async () => {
 test("drag handle is the draggable source, not the block wrapper", async () => {
   const { d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   const wrappers = d.querySelectorAll(".eb[data-block]");
   const handles = d.querySelectorAll(".eb-handle[draggable]");
   assert.equal(handles.length, wrappers.length, "every block has a draggable handle");
@@ -594,6 +634,7 @@ test("drag handle is the draggable source, not the block wrapper", async () => {
 test("dragging a block's handle reorders it", async () => {
   const { window, d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   const order0 = window.__DOC().nodes.map(n => n.id);
   const firstId = order0[0], lastId = order0[order0.length - 1];
   const handle = d.querySelector(`.eb[data-block="${firstId}"] .eb-handle`);
@@ -622,6 +663,7 @@ test("the sample's embedded image renders as a visible <img>", async () => {
 test("adding an image inserts a node and an asset that survives save", async () => {
   const { window, d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   const pngBytes = readFileSync(join(here, "fixtures", "chart2.png"));
   const file = new window.File([pngBytes], "chart2.png", { type: "image/png" });
   const input = d.querySelector("#imgFile");
@@ -644,6 +686,7 @@ test("adding an image inserts a node and an asset that survives save", async () 
 test("adding a table creates a node + dataset, renders editable cells, and packs", async () => {
   const { window, d } = await bootEditable();
   d.querySelector("#editBtn").click();
+  await tick();
   const dsBefore = Object.keys(window.__DATASETS()).length;
   window.__addBlock("table");
   await new Promise(r => setTimeout(r, 60));
@@ -724,20 +767,24 @@ test("the rich demo sample.fxd loads with all feature types", async () => {
 // ---- page view: real block distribution (no clip overflow / duplication) ----
 test("page view distributes whole blocks across pages without duplication", async () => {
   const { window, d } = await bootEditable();
-  // simulate a browser layout: each block 200px tall, zero margins
+  // simulate a browser layout: each block 200px tall, zero margins; the
+  // pagination pass measures a stacked .doc container, so report its height
+  // as 200px per child block
   window.getComputedStyle = () => ({ marginTop: "0", marginBottom: "0" });
   window.Element.prototype.getBoundingClientRect = function () {
     if (this.classList?.contains("pageblock")) return { height: 200, width: 468 };
     if (this.classList?.contains("measure-foot")) return { height: 80, width: 468 };
+    if (this.classList?.contains("doc")) return { height: 200 * this.children.length, width: 468 };
     return { height: 0, width: 0 };
   };
   window.__setView("page");
+  await tick();
   const sheets = [...d.querySelectorAll(".page")];
   assert.ok(sheets.length > 1, "content spans multiple pages");
   // every block is emitted exactly once across all pages (body blocks + 1 footnote block)
   const docBlocks = window.__DOC().nodes.filter(n => n.type !== "footnote").length;
   let emitted = 0;
-  sheets.forEach(s => { emitted += s.querySelector(".page-body").children.length; });
+  sheets.forEach(s => { emitted += s.querySelector(".page-body .doc").children.length; });
   assert.equal(emitted, docBlocks + 1, "all blocks emitted once, none duplicated");
   // no leftover measuring container, no obsolete clip/flow nodes
   assert.equal(d.querySelectorAll(".page-clip, .page-flow").length, 0);
@@ -749,6 +796,7 @@ test("page view does not duplicate figure content (tables, vectors)", async () =
   const buf = readFileSync(join(root, "sample.fxd"));
   await window.__loadFxd(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
   window.__setView("page");
+  await tick();
   assert.equal(d.querySelectorAll("table.fxd").length, 2, "each table once (figure + standalone)");
   assert.equal(d.querySelectorAll("svg.vec").length, 1, "vector figure rendered once");
 });
