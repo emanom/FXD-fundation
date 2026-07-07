@@ -698,31 +698,71 @@
   .canvas-sw-btn svg { display: block; overflow: visible; }
   /* Color row label + swatches inline */
   .canvas-color-row { display: flex; align-items: center; gap: 3px; }
-  .canvas-page-shell {
-    display: flex; justify-content: center; overflow: auto; padding: 24px 16px 24px;
-    background: #edf0f4;
-    border-radius: 10px;
-    background-image: radial-gradient(circle, #b0bac4 1px, transparent 1px);
-    background-size: 20px 20px;
+  .vec-sketch { stroke-linecap: round; stroke-linejoin: round; }
+
+  /* ---- grid page layer — freely placed elements on the page sheet ---- */
+  /* The layer itself never intercepts events (flow blocks underneath stay
+     clickable); only the items and their chrome are interactive. */
+  .grid-layer {
+    position: absolute; left: 0; top: 0; z-index: 5;
+    pointer-events: none;
   }
-  .canvas-page {
-    position: relative; flex-shrink: 0;
-    background: #fff; border-radius: 3px;
-    box-shadow: 0 2px 4px #00000018, 0 8px 24px #00000018, 0 20px 48px -12px #0000001a;
-    touch-action: none; user-select: none;
+  .grid-guides { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0; transition: opacity .15s; }
+  .grid-layer.editing .grid-guides { opacity: 1; }
+  .grid-empty-hint {
+    position: absolute; left: 0; right: 0; top: 42%; text-align: center;
+    font-size: 13px; color: #aab1b8; pointer-events: none; user-select: none;
   }
-  .canvas-grid {
-    position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
+  .grid-ghost {
+    position: absolute; pointer-events: none; z-index: 1;
+    background: #1fb6a812; border: 1.5px dashed #1fb6a880; border-radius: 4px;
   }
-  .canvas-item {
-    position: absolute; box-sizing: border-box; pointer-events: none;
+  .grid-item {
+    position: absolute; box-sizing: border-box; min-height: 22px;
+    border-radius: 4px; pointer-events: auto;
   }
-  body.editing .canvas-item { pointer-events: auto; cursor: grab; }
-  body.editing .canvas-item.is-selected { outline: 2px solid var(--signal); outline-offset: 3px; cursor: move; border-radius: 2px; }
-  .canvas-item .vec, .canvas-item .vec-sketch {
+  .grid-item > .grid-item-body { min-height: inherit; }
+  .grid-item .grid-item-body > * { margin-top: 0; }
+  .grid-item-body [data-edit]:empty { min-height: 1.35em; }
+  .grid-item-body li[data-list]:empty { min-height: 1.2em; }
+  /* invisible borders until hover / selection (OneNote-style) */
+  .grid-layer.editing .grid-item:hover { outline: 1.5px dashed #b9c0c7; outline-offset: 3px; }
+  .grid-layer.editing .grid-item.is-selected { outline: 1.5px solid var(--signal); outline-offset: 3px; }
+  .grid-layer.editing .grid-item.is-drawing { outline: 1.5px solid var(--signal); outline-offset: 3px; cursor: crosshair; }
+  .grid-item .vec, .grid-item .vec-sketch {
     width: 100%; height: 100%; display: block; overflow: visible; pointer-events: none;
   }
-  .vec-sketch { stroke-linecap: round; stroke-linejoin: round; }
+  /* move grip along the top edge, visible on hover only */
+  .grid-item-grip {
+    position: absolute; left: 50%; top: -14px; transform: translateX(-50%);
+    width: 46px; height: 12px; border: 0; border-radius: 6px 6px 0 0;
+    background: #d7dce1; color: #6b737c; cursor: grab; padding: 0;
+    display: flex; align-items: center; justify-content: center;
+    opacity: 0; transition: opacity .12s, background .12s;
+  }
+  .grid-item-grip:active { cursor: grabbing; }
+  .grid-item:hover .grid-item-grip, .grid-item.is-selected .grid-item-grip { opacity: 1; }
+  .grid-item-grip:hover { background: var(--signal); color: #fff; }
+  .grid-item-grip svg { display: block; }
+  .grid-item-delete {
+    position: absolute; right: -8px; top: -14px; width: 16px; height: 16px; padding: 0;
+    border: 0; border-radius: 50%; background: #d7dce1; color: #4a5159;
+    font-size: 11px; line-height: 14px; cursor: pointer;
+    opacity: 0; transition: opacity .12s, background .12s, color .12s;
+  }
+  .grid-item:hover .grid-item-delete, .grid-item.is-selected .grid-item-delete { opacity: 1; }
+  .grid-item-delete:hover { background: var(--warn); color: #fff; }
+  .grid-handle {
+    position: absolute; width: 10px; height: 10px; box-sizing: border-box;
+    background: #fff; border: 2px solid var(--signal); border-radius: 2px;
+    box-shadow: 0 0 0 1px #ffffffcc; opacity: 0; transition: opacity .12s;
+  }
+  .grid-item.is-selected .grid-handle, .grid-item:hover .grid-handle { opacity: 1; }
+  .grid-handle[data-grid-handle="e"] { right: -5px; top: 50%; transform: translateY(-50%); cursor: ew-resize; }
+  .grid-handle[data-grid-handle="s"] { bottom: -5px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
+  .grid-handle[data-grid-handle="se"] { right: -5px; bottom: -5px; cursor: nwse-resize; }
+  .grid-item.is-dragging { opacity: .55; }
+  /* drawing preview overlay inside an active drawing element */
   .canvas-preview {
     position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible;
   }
@@ -733,7 +773,7 @@
     position: absolute; z-index: 2; outline: none; border: none; background: transparent;
     font-family: "Segoe UI", system-ui, -apple-system, sans-serif; color: #1e1e1e;
     padding: 2px 6px; min-width: 1em; cursor: text; pointer-events: auto;
-    white-space: pre-wrap; word-break: break-word; line-height: 1.35;
+    white-space: pre-wrap; word-break: break-word; line-height: 1.35; font-size: 16px;
   }
   .canvas-inline-text:focus {
     outline: 1.5px solid var(--signal); background: #ffffffcc;
@@ -742,30 +782,30 @@
   .canvas-inline-text:empty::before {
     content: attr(data-placeholder); color: #8a939c; pointer-events: none;
   }
-  .canvas-text-box { left: 0; top: 0; width: 100%; min-height: 100%; font-size: 20px; }
-  .canvas-shape-label {
-    left: 50%; top: 50%; transform: translate(-50%, -50%);
-    max-width: calc(100% - 12px); text-align: center; font-size: 16px;
+  /* floating drawing toolbar above the active drawing element */
+  .draw-toolbar-float {
+    position: absolute; z-index: 30; pointer-events: auto;
   }
-  body.editing .canvas-item.is-text-editing { cursor: text; }
-  body.editing .canvas-page.is-dragging { cursor: grabbing; }
-  body.editing .canvas-page.is-dragging .canvas-item { cursor: grabbing; }
-  .canvas-handles {
-    position: absolute; inset: 0; pointer-events: none; z-index: 4;
+  /* click-to-add chooser */
+  .grid-add-menu {
+    position: fixed; z-index: 320; background: var(--chrome-2); border: 1px solid var(--chrome-line);
+    border-radius: var(--radius); padding: 5px; min-width: 132px; box-shadow: 0 8px 24px -6px #000a;
   }
-  .canvas-handle {
-    position: absolute; width: 10px; height: 10px; box-sizing: border-box;
-    background: #fff; border: 2px solid var(--signal); border-radius: 2px;
-    pointer-events: auto; box-shadow: 0 0 0 1px #ffffffcc;
-    transform: translate(-50%, -50%);
+  .grid-add-menu[hidden] { display: none !important; }
+  .grid-add-menu button {
+    display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; font: inherit; font-size: 13px;
+    color: #cdd2d8; background: none; border: 0; padding: 8px 12px; border-radius: 5px; cursor: pointer;
   }
-  .canvas-handle[data-canvas-handle="start"],
-  .canvas-handle[data-canvas-handle="end"] { border-radius: 50%; width: 11px; height: 11px; }
-  .canvas-handle[data-canvas-handle="nw"], .canvas-handle[data-canvas-handle="se"] { cursor: nwse-resize; }
-  .canvas-handle[data-canvas-handle="ne"], .canvas-handle[data-canvas-handle="sw"] { cursor: nesw-resize; }
-  .canvas-handle[data-canvas-handle="n"], .canvas-handle[data-canvas-handle="s"] { cursor: ns-resize; }
-  .canvas-handle[data-canvas-handle="e"], .canvas-handle[data-canvas-handle="w"] { cursor: ew-resize; }
-  .canvas-handle[data-canvas-handle="start"], .canvas-handle[data-canvas-handle="end"] { cursor: crosshair; }
+  .grid-add-menu button:hover { background: var(--field); color: #fff; }
+  .grid-add-menu .hint-row {
+    font-size: 10.5px; color: #6b737c; padding: 4px 12px 5px; font-family: var(--mono);
+  }
+  .page-add-row { display: flex; justify-content: center; width: 100%; }
+  .page-add-btn {
+    font: inherit; font-size: 12.5px; color: #aeb6bf; background: transparent;
+    border: 1.5px dashed var(--chrome-line); border-radius: 8px; padding: 8px 22px; cursor: pointer;
+  }
+  .page-add-btn:hover { color: #fff; border-color: var(--signal); }
 
   /* ---- document typography (shared) ---- */
   .doc h1 { font-family: var(--serif); font-weight: 600; font-size: 27px; line-height: 1.18;
@@ -1084,7 +1124,6 @@
         <div class="viewtoggle" id="viewToggle" role="group" aria-label="View mode">
           <button data-view="page" aria-pressed="true" title="Paginated page view"><span class="dot"></span>Page</button>
           <button data-view="reflow" aria-pressed="false" title="Responsive reading column"><span class="dot"></span>Reflow</button>
-          <button data-view="canvas" aria-pressed="false" title="Canvas whiteboard — draw shapes like Excalidraw"><span class="dot"></span>Canvas</button>
           <button data-view="structure" aria-pressed="false" title="Document structure tree"><span class="dot"></span>Tree</button>
           <button data-view="source" aria-pressed="false" title="Raw JSON source"><span class="dot"></span>JSON</button>
         </div>
@@ -1195,7 +1234,7 @@
            Markdown, Word, HTML, LaTeX, PDF, and other supported formats.</p>
         <button class="pick" id="pickBtn">Choose file</button>
         <div class="or">or <a href="#" id="newDocLink" class="action-link">start a blank document</a>
-           · <a href="#" id="newCanvasLink" class="action-link">start a canvas</a></div>
+           · <a href="#" id="newBlankPageLink" class="action-link">start a blank page</a></div>
         <div class="shortcut-hint" id="openShortcut"></div>
       </div>
       <div class="meta-foot" id="emptyFoot"></div>
@@ -1208,7 +1247,7 @@
     </div>
   </main>
 </div>
-<div class="edit-hint" id="editHint">Editing — click any heading, paragraph, cell, or page header/footer to change it. Use + Add to insert blocks. Tokens: {page}, {pages}, {title}, {author}. Save when done.</div>
+<div class="edit-hint" id="editHint">Editing — click any text to change it, or click empty page space to place text or a drawing anywhere on the grid. Double-click a drawing to edit its shapes. Save when done.</div>
 <div class="saved-toast" id="savedToast">Saved</div>
 <div class="addmenu" id="addMenu" hidden>
   <button data-add="heading">Heading</button>
@@ -1219,6 +1258,12 @@
   <button data-add="table">Table</button>
   <button data-add="image">Image</button>
   <button data-add="footnote">Footnote</button>
+</div>
+<div class="grid-add-menu" id="gridAddMenu" hidden>
+  <button data-grid-add="paragraph">Text</button>
+  <button data-grid-add="heading">Heading</button>
+  <button data-grid-add="list">List</button>
+  <button data-grid-add="drawing">Drawing</button>
 </div>
 <div class="tablemenu" id="tableMenu" hidden>
   <button data-act="add-row-above">Add row above</button>
@@ -1362,7 +1407,7 @@ function flattenRenderableBlocks(nodes, editMode = false) {
       i = j;
       continue;
     }
-    if (n.type !== "footnote" && !isCanvasNode(n)) {
+    if (n.type !== "footnote" && !isPlacedNode(n)) {
       blocks.push({ id: n.id, html: editMode ? wrapEditBlock(n, renderNode(n)) : renderNode(n) });
     }
     i++;
@@ -1407,7 +1452,9 @@ function layoutDocument(doc, datasets = {}) {
   const W = lToPt(pg.width, unit), H = lToPt(pg.height, unit); const m = pg.margins || {};
   const mTop = lToPt(m.top ?? 72, unit), mBottom = lToPt(m.bottom ?? 72, unit), mLeft = lToPt(m.left ?? 72, unit), mRight = lToPt(m.right ?? 72, unit);
   const contentWidth = W - mLeft - mRight, contentTop = mTop, contentBottom = H - mBottom, contentHeight = contentBottom - contentTop;
-  const bodyNodes = doc.nodes.filter(n => n.type !== "footnote"); const footnotes = doc.nodes.filter(n => n.type === "footnote");
+  // Placed (grid/fixed) nodes never take part in the flow: they are positioned on
+  // their target page directly and must not consume vertical flow space.
+  const bodyNodes = doc.nodes.filter(n => n.type !== "footnote" && !isPlacedNode(n)); const footnotes = doc.nodes.filter(n => n.type === "footnote");
   const frags = bodyNodes.map(n => lMeasureBlock(n, datasets, contentWidth));
   const pages = []; let page = { index: 0, boxes: [] }; let y = contentTop;
   const pushPage = () => { pages.push(page); page = { index: pages.length, boxes: [] }; y = contentTop; };
@@ -1482,8 +1529,10 @@ let undoStack = [], redoStack = [];
 let tableCtx = null;
 const TAB_SELECTED_BY_GROUP = Object.create(null);
 
-// Canvas / whiteboard mode (fixed-placement vector nodes)
-const CANVAS_PT_SCALE = 96 / 72;
+// Grid page layer — freely placed elements (placement.mode "grid", legacy "fixed")
+// and the per-element drawing editor that replaced the old canvas mode.
+const GRID_DEFAULT_COLS = 5;
+const GRID_DEFAULT_GAP = 12; // pt between columns
 // 2 × 8 curated palette — compact enough to fit inline without wrapping
 const CANVAS_COLORS_ROW1 = [
   "#ffffff", "#d9d9d9", "#9e9e9e", "#424242", "#000000",
@@ -1494,16 +1543,17 @@ const CANVAS_COLORS_ROW2 = [
   "#ffc9c9", "#a5d8ff", "#b2f2bb", "#d0bfff",
 ];
 const CANVAS_SW_OPTIONS = [1, 2, 4, 6];
-let CANVAS_PAGE = 0;
-let CANVAS_TOOL = "select";
 let CANVAS_STROKE = "#212121";
 let CANVAS_FILL = "#a5d8ff";
 let CANVAS_SW = 2;
-let CANVAS_SELECTED = null;
-let CANVAS_DRAG = null;
-let CANVAS_TEXT_EDIT = null;
-let CANVAS_LAST_CLICK = { id: null, t: 0 };
-let CANVAS_SHOW_GRID = localStorage.getItem("fxd-canvas-grid") !== "false";
+let GRID_SELECTED = null;   // node id of the selected grid element
+let GRID_DRAG = null;       // active move/resize/draw drag state
+let GRID_ADD_PENDING = null; // { page, x, y } click point awaiting element choice
+let GRID_MIN_PAGES = 1;     // "+ Add page" raises this for the current session
+let DRAW_ACTIVE = null;     // node id of the drawing element in drawing mode
+let DRAW_TOOL = "pen";
+let DRAW_TEXT_EDIT = null;  // node id whose drawing has an open inline text editor
+let DRAW_TEXT_POS = null;   // { x, y } local point for a pending text shape
 
 function resetPageMeasureCache() {
   PAGE_MEASURE_CACHE = new Map();
@@ -1768,6 +1818,12 @@ function finishDocumentLoad() {
   resetPageMeasureCache();
   tableState = {};
   undoStack = []; redoStack = [];
+  GRID_SELECTED = null;
+  GRID_DRAG = null;
+  GRID_ADD_PENDING = null;
+  GRID_MIN_PAGES = 1;
+  DRAW_ACTIVE = null;
+  DRAW_TEXT_EDIT = null;
   empty.style.display = "none";
   hideIntegrityBlock();
   $("#exportDropdown").hidden = false;
@@ -2075,6 +2131,10 @@ function newDocument() {
   tableState = {};
   undoStack = []; redoStack = [];
   selectedBlock = null;
+  GRID_SELECTED = null;
+  GRID_MIN_PAGES = 1;
+  DRAW_ACTIVE = null;
+  DRAW_TEXT_EDIT = null;
   empty.style.display = "none";
   $("#exportDropdown").hidden = false;
   $("#editBtn").disabled = false;
@@ -2092,20 +2152,23 @@ function newDocument() {
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(focusTitle); else focusTitle();
 }
 
-function newCanvasDocument() {
+// A blank page: no flow content, a 5-column grid, click anywhere to place
+// text or drawing elements (OneNote-style free placement).
+function newBlankPage() {
   DOC = {
     version: "1.0", profile: "FXD-Core", engine: "0.1.0",
     meta: {
-      title: "Untitled canvas", authors: [], language: "en-AU",
+      title: "Untitled page", authors: [], language: "en-AU",
       created: new Date().toISOString(), modified: new Date().toISOString(),
       generator: "fxd-reader/0.1",
-      summary: "Canvas document with freeform vector shapes.",
-      topics: ["canvas", "whiteboard"],
+      summary: "Free-form page with grid-placed text and drawing elements.",
+      topics: ["page", "notes"],
     },
     styles: { tokens: {}, typeScale: {} },
     page: {
-      width: 792, height: 612, unit: "pt",
+      width: 612, height: 792, unit: "pt",
       margins: { top: 36, right: 36, bottom: 36, left: 36 },
+      grid: { cols: GRID_DEFAULT_COLS, rows: 1, gap: GRID_DEFAULT_GAP },
     },
     nodes: [],
   };
@@ -2122,12 +2185,12 @@ function newCanvasDocument() {
   tableState = {};
   undoStack = []; redoStack = [];
   selectedBlock = null;
-  CANVAS_PAGE = 0;
-  CANVAS_TOOL = "pen";
-  CANVAS_SELECTED = null;
-  CANVAS_DRAG = null;
-  CANVAS_TEXT_EDIT = null;
-  CANVAS_LAST_CLICK = { id: null, t: 0 };
+  GRID_SELECTED = null;
+  GRID_DRAG = null;
+  GRID_ADD_PENDING = null;
+  GRID_MIN_PAGES = 1;
+  DRAW_ACTIVE = null;
+  DRAW_TEXT_EDIT = null;
   empty.style.display = "none";
   $("#exportDropdown").hidden = false;
   $("#editBtn").disabled = false;
@@ -2135,7 +2198,7 @@ function newCanvasDocument() {
   syncDocumentTitle();
   reindex();
   renderSidebar();
-  VIEW = "canvas";
+  VIEW = "page";
   syncToggle();
   setEditing(true);
 }
@@ -2524,7 +2587,7 @@ function renderNodesWithUiHints(nodes, editMode = false) {
       i = j;
       continue;
     }
-    if (isCanvasNode(n)) { i++; continue; }
+    if (isPlacedNode(n)) { i++; continue; }
     out += editMode ? wrapEditBlock(n, renderNode(n)) : renderNode(n);
     i++;
   }
@@ -2669,80 +2732,89 @@ function renderFootnotes() {
   }</ol></div>`;
 }
 
-// ---- canvas / whiteboard view ------------------------------------------------
-function isCanvasNode(n) {
-  return n?.placement?.mode === "fixed" && n.type === "vector";
+// ---- grid page layer: freely placed elements + per-element drawing editor ----
+// A node with placement.mode "grid" (or legacy "fixed") floats on the page sheet
+// instead of flowing. Grid nodes snap horizontally to the page's column grid
+// (page.grid, default 5 columns) and sit at a free vertical position in points.
+const PT_TO_PX = 96 / 72;
+function isPlacedNode(n) {
+  const m = n?.placement?.mode;
+  return m === "grid" || m === "fixed";
 }
-function canvasNodes(page = CANVAS_PAGE) {
+function placedNodes(page) {
   if (!DOC?.nodes) return [];
-  return DOC.nodes.filter(n => isCanvasNode(n) && (n.placement.page ?? 0) === page);
+  return DOC.nodes.filter(n => isPlacedNode(n) && (n.placement.page ?? 0) === page);
 }
-function flowNodeCount() {
-  return (DOC?.nodes || []).filter(n => !isCanvasNode(n)).length;
-}
-function canvasPageMetrics() {
-  const L = resolveLayout();
-  const scale = CANVAS_PT_SCALE * DOC_ZOOM;
-  return {
-    pageW: L.pageWidth,
-    pageH: L.pageHeight,
-    drawW: L.pageWidth * scale,
-    drawH: L.pageHeight * scale,
-    scale,
-  };
-}
-function canvasPageScale(pageEl) {
-  const m = canvasPageMetrics();
-  const r = pageEl?.getBoundingClientRect();
-  if (!r?.width || !r?.height) return { sx: m.scale, sy: m.scale, ...m };
-  return { sx: r.width / m.pageW, sy: r.height / m.pageH, ...m };
-}
-function canvasNewId() {
-  const used = new Set((DOC?.nodes || []).map(n => n.id));
-  let i = 0, id;
-  do { id = `cv_${(i++).toString(36)}`; } while (used.has(id));
-  return id;
-}
-function findCanvasNode(id) {
+function findPlacedNode(id) {
   const n = DOC?.nodes?.find(x => x.id === id);
-  return isCanvasNode(n) ? n : null;
+  return n && isPlacedNode(n) ? n : null;
 }
-function canvasBoundsFromPlacement(n) {
-  const p = n.placement || {};
+function docGridSpec() {
+  const g = DOC?.page?.grid;
   return {
-    x: p.x || 0, y: p.y || 0,
-    w: p.w || 100, h: p.h || 100,
+    cols: Math.max(1, g?.cols || GRID_DEFAULT_COLS),
+    gap: g?.gap != null ? g.gap : GRID_DEFAULT_GAP,
   };
 }
-function canvasCommitNode(node, bounds, shapes) {
-  node.viewBox = `0 0 ${bounds.w} ${bounds.h}`;
-  node.shapes = shapes;
-  node.placement = {
-    mode: "fixed",
-    page: CANVAS_PAGE,
-    x: bounds.x,
-    y: bounds.y,
-    w: bounds.w,
-    h: bounds.h,
+function gridGeometry() {
+  const L = resolveLayout();
+  const m = L.margins || { top: 72, right: 72, bottom: 72, left: 72 };
+  const { cols, gap } = docGridSpec();
+  const contentW = L.pageWidth - m.left - m.right;
+  const colW = (contentW - gap * (cols - 1)) / cols;
+  return {
+    pageW: L.pageWidth, pageH: L.pageHeight,
+    contentX: m.left, contentY: m.top,
+    contentW, contentH: L.pageHeight - m.top - m.bottom,
+    cols, gap, colW,
   };
-  if (!node.alt) node.alt = "Canvas element";
 }
-function canvasNodeKind(n) {
-  if (n.canvas?.kind) return n.canvas.kind;
-  const s = n.shapes || [];
-  if (s.length === 1 && s[0].type === "text") return "text";
-  if (s.some(x => x.type === "line") && s.some(x => x.type === "path" && x.fill && x.fill !== "none")) return "arrow";
-  if (s.some(x => x.type === "rect")) return "rect";
-  if (s.some(x => x.type === "ellipse")) return "ellipse";
-  if (s.some(x => x.type === "path")) return "pen";
-  return "shape";
+function gridColX(g, col) { return g.contentX + col * (g.colW + g.gap); }
+function gridSpanW(g, span) { return span * g.colW + (span - 1) * g.gap; }
+function gridColFromX(g, xPt) {
+  return Math.max(0, Math.min(g.cols - 1, Math.floor((xPt - g.contentX) / (g.colW + g.gap))));
 }
-function canvasNodeText(n) {
-  if (canvasNodeKind(n) === "text") {
-    return (n.shapes || []).find(s => s.type === "text")?.text || "";
+function gridNearestCol(g, xPt) {
+  return Math.max(0, Math.min(g.cols - 1, Math.round((xPt - g.contentX) / (g.colW + g.gap))));
+}
+function gridSpanFromW(g, wPt) {
+  return Math.max(1, Math.min(g.cols, Math.round((wPt + g.gap) / (g.colW + g.gap))));
+}
+function placedBoundsPt(n, g) {
+  const p = n.placement || {};
+  if (p.mode === "grid") {
+    const col = Math.max(0, Math.min(p.col || 0, g.cols - 1));
+    const span = Math.max(1, Math.min(p.colSpan || 1, g.cols - col));
+    return {
+      x: gridColX(g, col), y: p.y != null ? p.y : g.contentY,
+      w: gridSpanW(g, span), h: p.h != null ? p.h : null,
+      col, span,
+    };
   }
-  if (n.canvas?.label) return n.canvas.label;
-  return (n.shapes || []).find(s => s.type === "text")?.text || "";
+  // legacy fixed placement (old canvas-mode shapes): free x/y/w/h
+  return { x: p.x || 0, y: p.y || 0, w: p.w || 100, h: p.h != null ? p.h : 100, col: null, span: null };
+}
+// Snap a node into the column grid. Legacy fixed nodes migrate to grid placement
+// the first time they are moved or resized.
+function commitGridPlacement(node, g, page, col, span, y, h) {
+  col = Math.max(0, Math.min(col, g.cols - 1));
+  span = Math.max(1, Math.min(span, g.cols - col));
+  const placement = { mode: "grid", page, col, colSpan: span, y: Math.round(y * 100) / 100 };
+  if (h != null) placement.h = Math.round(h * 100) / 100;
+  node.placement = placement;
+}
+function vectorViewBox(n) {
+  const p = (n.viewBox || "0 0 100 100").split(/\s+/).map(Number);
+  return { w: p[2] || 100, h: p[3] || 100 };
+}
+function pointerToLocalPt(itemEl, node, clientX, clientY) {
+  const r = itemEl.getBoundingClientRect();
+  const vb = vectorViewBox(node);
+  if (!r.width || !r.height) return { x: 0, y: 0 };
+  return {
+    x: Math.max(0, Math.min(vb.w, (clientX - r.left) / r.width * vb.w)),
+    y: Math.max(0, Math.min(vb.h, (clientY - r.top) / r.height * vb.h)),
+  };
 }
 function canvasArrowShapes(lx1, ly1, lx2, ly2, stroke, sw) {
   const dx = lx2 - lx1, dy = ly2 - ly1;
@@ -2762,135 +2834,6 @@ function canvasArrowShapes(lx1, ly1, lx2, ly2, stroke, sw) {
     { type: "path", d: headD, fill: stroke, stroke, strokeWidth: 1 },
   ];
 }
-function canvasArrowBounds(a, b, pad = 10) {
-  const bx = Math.min(a.x, b.x) - pad, by = Math.min(a.y, b.y) - pad;
-  const bw = Math.abs(b.x - a.x) + pad * 2, bh = Math.abs(b.y - a.y) + pad * 2;
-  return { x: bx, y: by, w: bw, h: bh };
-}
-function canvasMigrateArrow(node) {
-  if (!node || canvasNodeKind(node) !== "arrow") return;
-  if (node.canvas?.ax != null) return;
-  const line = (node.shapes || []).find(s => s.type === "line");
-  if (!line || !node.placement) return;
-  const ox = node.placement.x, oy = node.placement.y;
-  const ax = line.x1 + ox, ay = line.y1 + oy;
-  let bx = line.x2 + ox, by = line.y2 + oy;
-  const path = (node.shapes || []).find(s => s.type === "path");
-  if (path?.d) {
-    const nums = path.d.match(/[\d.]+/g)?.map(Number);
-    if (nums && nums.length >= 6) { bx = nums[2] + ox; by = nums[3] + oy; }
-  }
-  if (!node.canvas) node.canvas = {};
-  Object.assign(node.canvas, { kind: "arrow", ax, ay, bx, by });
-}
-function canvasRebuildArrow(node) {
-  canvasMigrateArrow(node);
-  if (!node.canvas || node.canvas.ax == null) return;
-  const { ax, ay, bx, by } = node.canvas;
-  const geom = (node.shapes || []).filter(s => s.type === "line" || (s.type === "path" && s.fill));
-  const stroke = geom.find(s => s.stroke)?.stroke || CANVAS_STROKE;
-  const sw = geom.find(s => s.strokeWidth)?.strokeWidth || CANVAS_SW;
-  const bounds = canvasArrowBounds({ x: ax, y: ay }, { x: bx, y: by });
-  const shapes = canvasArrowShapes(ax - bounds.x, ay - bounds.y, bx - bounds.x, by - bounds.y, stroke, sw);
-  canvasCommitNode(node, bounds, shapes);
-  node.canvas.kind = "arrow";
-  node.canvas.ax = ax;
-  node.canvas.ay = ay;
-  node.canvas.bx = bx;
-  node.canvas.by = by;
-}
-function canvasRebuildBox(node, x, y, w, h, kind) {
-  const geom = (node.shapes || []).filter(s => s.type !== "text");
-  const stroke = geom[0]?.stroke || CANVAS_STROKE;
-  const sw = geom[0]?.strokeWidth || CANVAS_SW;
-  const fill = geom[0]?.fill ?? CANVAS_FILL;
-  let shapes;
-  if (kind === "rect") {
-    shapes = [{ type: "rect", x: 0, y: 0, width: w, height: h, rx: 4, fill, stroke, strokeWidth: sw }];
-  } else {
-    shapes = [{ type: "ellipse", cx: w / 2, cy: h / 2, rx: w / 2, ry: h / 2, fill, stroke, strokeWidth: sw }];
-  }
-  canvasCommitNode(node, { x, y, w, h }, shapes);
-  canvasSyncLabelShape(node);
-}
-function canvasGetHandlePositions(node) {
-  const kind = canvasNodeKind(node);
-  if (kind === "arrow") {
-    canvasMigrateArrow(node);
-    const { ax, ay, bx, by } = node.canvas;
-    return [
-      { id: "start", x: ax, y: ay },
-      { id: "end", x: bx, y: by },
-    ];
-  }
-  if (kind === "rect" || kind === "ellipse") {
-    const b = canvasBoundsFromPlacement(node);
-    return [
-      { id: "nw", x: b.x, y: b.y }, { id: "n", x: b.x + b.w / 2, y: b.y },
-      { id: "ne", x: b.x + b.w, y: b.y }, { id: "e", x: b.x + b.w, y: b.y + b.h / 2 },
-      { id: "se", x: b.x + b.w, y: b.y + b.h }, { id: "s", x: b.x + b.w / 2, y: b.y + b.h },
-      { id: "sw", x: b.x, y: b.y + b.h }, { id: "w", x: b.x, y: b.y + b.h / 2 },
-    ];
-  }
-  return [];
-}
-function canvasApplyHandle(node, handle, pt, orig) {
-  const kind = canvasNodeKind(node);
-  const min = 12;
-  if (kind === "arrow") {
-    if (!node.canvas) node.canvas = { kind: "arrow" };
-    if (handle === "start") { node.canvas.ax = pt.x; node.canvas.ay = pt.y; }
-    else if (handle === "end") { node.canvas.bx = pt.x; node.canvas.by = pt.y; }
-    canvasRebuildArrow(node);
-    return;
-  }
-  let { x, y, w, h } = orig;
-  if (handle === "se") { w = pt.x - x; h = pt.y - y; }
-  else if (handle === "sw") { w = orig.x + orig.w - pt.x; h = pt.y - y; x = pt.x; }
-  else if (handle === "ne") { w = pt.x - x; h = orig.y + orig.h - pt.y; y = pt.y; }
-  else if (handle === "nw") { x = pt.x; y = pt.y; w = orig.x + orig.w - pt.x; h = orig.y + orig.h - pt.y; }
-  else if (handle === "n") { y = pt.y; h = orig.y + orig.h - pt.y; }
-  else if (handle === "s") { h = pt.y - y; }
-  else if (handle === "w") { x = pt.x; w = orig.x + orig.w - pt.x; }
-  else if (handle === "e") { w = pt.x - x; }
-  if (w < min) w = min;
-  if (h < min) h = min;
-  canvasRebuildBox(node, x, y, w, h, kind);
-}
-function renderCanvasHandles(m) {
-  if (!EDITING || !CANVAS_SELECTED || CANVAS_TEXT_EDIT) return "";
-  const node = findCanvasNode(CANVAS_SELECTED);
-  if (!node) return "";
-  const handles = canvasGetHandlePositions(node);
-  if (!handles.length) return "";
-  const ps = m.scale;
-  return handles.map(h =>
-    `<div class="canvas-handle" data-canvas-handle="${h.id}" data-canvas-target="${esc(node.id)}" style="left:${h.x * ps}px;top:${h.y * ps}px"></div>`
-  ).join("");
-}
-function canvasRefreshItemEl(node) {
-  const pageEl = $("#canvasPage");
-  if (!pageEl || !node) return;
-  const ps = canvasPageScale(pageEl);
-  const el = pageEl.querySelector(`[data-canvas-id="${node.id}"]`);
-  if (!el) return;
-  const b = canvasBoundsFromPlacement(node);
-  const kind = canvasNodeKind(node);
-  const textEditing = CANVAS_TEXT_EDIT === node.id;
-  const canLabel = kind === "text" || kind === "rect" || kind === "ellipse";
-  const hideSvgText = textEditing && canLabel;
-  el.style.left = `${b.x * ps.sx}px`;
-  el.style.top = `${b.y * ps.sy}px`;
-  el.style.width = `${b.w * ps.sx}px`;
-  el.style.height = `${b.h * ps.sy}px`;
-  el.innerHTML = renderVector(node, { sketch: true, hideText: hideSvgText })
-    + (textEditing && canLabel ? canvasInlineTextLayer(node, kind) : "");
-}
-function canvasRefreshHandles() {
-  const layer = $("#canvasHandles");
-  if (!layer) return;
-  layer.innerHTML = renderCanvasHandles(canvasPageMetrics());
-}
 function canvasArrowPreview(a, b, stroke, sw) {
   const shapes = canvasArrowShapes(a.x, a.y, b.x, b.y, stroke, sw);
   return shapes.map(s => {
@@ -2899,111 +2842,6 @@ function canvasArrowPreview(a, b, stroke, sw) {
     }
     return `<path d="${esc(s.d)}" fill="${esc(stroke)}" stroke="${esc(stroke)}" stroke-width="1"/>`;
   }).join("");
-}
-function canvasSyncLabelShape(node) {
-  const label = (node.canvas?.label || "").trim();
-  const geom = (node.shapes || []).filter(s => s.type !== "text");
-  if (!label) {
-    node.shapes = geom;
-    return;
-  }
-  const w = node.placement?.w || 100, h = node.placement?.h || 100;
-  const fontSize = Math.min(18, Math.max(12, Math.min(w, h) / 5));
-  node.shapes = [...geom, {
-    type: "text", x: w / 2, y: h / 2 + fontSize * 0.32,
-    text: label, fontSize, fill: CANVAS_STROKE, textAnchor: "middle",
-  }];
-}
-function commitCanvasText(node, text, role) {
-  const trimmed = text.replace(/\u200b/g, "").replace(/\n+$/, "").trim();
-  if (!node.canvas) node.canvas = {};
-  if (role === "body" || canvasNodeKind(node) === "text") {
-    node.canvas.kind = "text";
-    const fontSize = 20;
-    const display = trimmed;
-    const w = Math.max(48, display.length * fontSize * 0.52 + 20);
-    const h = Math.max(fontSize * 1.5, 28);
-    node.shapes = [{ type: "text", x: 4, y: fontSize, text: display, fontSize, fill: CANVAS_STROKE }];
-    node.placement.w = w;
-    node.placement.h = h;
-    node.viewBox = `0 0 ${w} ${h}`;
-    return trimmed.length > 0;
-  }
-  node.canvas.label = trimmed;
-  canvasSyncLabelShape(node);
-  return true;
-}
-function canvasBeginTextEdit(nodeId) {
-  const node = findCanvasNode(nodeId);
-  if (!node) return;
-  const kind = canvasNodeKind(node);
-  if (kind === "pen" || kind === "arrow") return;
-  CANVAS_SELECTED = nodeId;
-  CANVAS_TEXT_EDIT = nodeId;
-  CANVAS_LAST_CLICK = { id: null, t: 0 };
-  render();
-}
-function canvasTryDoubleClick(id) {
-  const now = Date.now();
-  if (CANVAS_LAST_CLICK.id === id && now - CANVAS_LAST_CLICK.t < 450) {
-    canvasBeginTextEdit(id);
-    return true;
-  }
-  CANVAS_LAST_CLICK = { id, t: now };
-  return false;
-}
-function canvasFocusTextEditor() {
-  const el = stage.querySelector(`[data-canvas-text-edit="${CANVAS_TEXT_EDIT}"]`);
-  if (!el) return;
-  requestAnimationFrame(() => {
-    el.focus();
-    try {
-      const range = document.createRange();
-      range.selectNodeContents(el);
-      range.collapse(false);
-      const sel = window.getSelection();
-      sel.removeAllRanges();
-      sel.addRange(range);
-    } catch {}
-  });
-}
-function canvasInlineTextLayer(n, kind) {
-  const textVal = canvasNodeText(n);
-  const role = kind === "text" ? "body" : "label";
-  const cls = kind === "text" ? "canvas-text-box" : "canvas-shape-label";
-  const placeholder = kind === "text" ? "Type here…" : "Label…";
-  return `<div class="canvas-inline-text ${cls}" contenteditable="true" data-canvas-text-edit="${esc(n.id)}" data-canvas-text-role="${role}" data-placeholder="${esc(placeholder)}" spellcheck="true">${esc(textVal)}</div>`;
-}
-function canvasAddNode(bounds, shapes, meta = {}) {
-  const node = { id: canvasNewId(), type: "vector", shapes: [], viewBox: "0 0 1 1" };
-  canvasCommitNode(node, bounds, shapes);
-  node.canvas = { kind: meta.kind || "shape", ...meta };
-  DOC.nodes.push(node);
-  CANVAS_SELECTED = node.id;
-  return node;
-}
-function canvasDeleteSelected() {
-  if (!CANVAS_SELECTED) return;
-  const i = DOC.nodes.findIndex(n => n.id === CANVAS_SELECTED);
-  if (i < 0) return;
-  pushUndo();
-  DOC.nodes.splice(i, 1);
-  CANVAS_SELECTED = null;
-  CANVAS_TEXT_EDIT = null;
-  render();
-}
-function canvasToolButtons() {
-  const tools = [
-    ["select", "Select (V)", `<svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 1l9 5-5 1-2 5z"/></svg>`],
-    ["pen", "Pen (P)", `<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12l2-2 7-7-2-2-7 7z"/><line x1="9" y1="1" x2="13" y2="5"/></svg>`],
-    ["rect", "Rectangle (R)", `<svg width="14" height="12" viewBox="0 0 14 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="1" y="1" width="12" height="10" rx="1.5"/></svg>`],
-    ["ellipse", "Ellipse (E)", `<svg width="14" height="12" viewBox="0 0 14 12" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="7" cy="6" rx="6" ry="5"/></svg>`],
-    ["arrow", "Arrow (A)", `<svg width="15" height="12" viewBox="0 0 15 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="1" y1="6" x2="12" y2="6"/><path d="M8 2l4 4-4 4"/></svg>`],
-    ["text", "Text (T)", `<svg width="13" height="14" viewBox="0 0 13 14" fill="currentColor"><path d="M0 1h13v2.5H8.5V13h-4V3.5H0z"/></svg>`],
-  ];
-  return tools.map(([id, label, icon]) =>
-    `<button type="button" class="canvas-tool canvas-tool-icon" data-canvas-tool="${id}" aria-pressed="${CANVAS_TOOL === id ? "true" : "false"}" title="${esc(label)}" aria-label="${esc(label)}">${icon}</button>`
-  ).join("");
 }
 function canvasIsLightColor(c) {
   return ["#ffffff","#d9d9d9","#ffc9c9","#a5d8ff","#b2f2bb","#d0bfff","#f9c74f","#fff3bf","#ffd8a8"].includes(c);
@@ -3036,55 +2874,31 @@ function canvasStrokeWidthButtons() {
     </button>`;
   }).join("");
 }
-function canvasGridSvg(w, h) {
-  const step = 20;
-  let lines = "";
-  for (let x = step; x < w; x += step) {
-    lines += `<line x1="${x}" y1="0" x2="${x}" y2="${h}" stroke="#e0e4e8" stroke-width="0.5"/>`;
-  }
-  for (let y = step; y < h; y += step) {
-    lines += `<line x1="0" y1="${y}" x2="${w}" y2="${y}" stroke="#e0e4e8" stroke-width="0.5"/>`;
-  }
-  return `<svg class="canvas-grid" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>`;
+
+// ---- per-element drawing editor -------------------------------------------
+function drawToolButtons() {
+  const tools = [
+    ["pen", "Pen (P)", `<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12l2-2 7-7-2-2-7 7z"/><line x1="9" y1="1" x2="13" y2="5"/></svg>`],
+    ["rect", "Rectangle (R)", `<svg width="14" height="12" viewBox="0 0 14 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="1" y="1" width="12" height="10" rx="1.5"/></svg>`],
+    ["ellipse", "Ellipse (E)", `<svg width="14" height="12" viewBox="0 0 14 12" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="7" cy="6" rx="6" ry="5"/></svg>`],
+    ["arrow", "Arrow (A)", `<svg width="15" height="12" viewBox="0 0 15 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><line x1="1" y1="6" x2="12" y2="6"/><path d="M8 2l4 4-4 4"/></svg>`],
+    ["text", "Text (T)", `<svg width="13" height="14" viewBox="0 0 13 14" fill="currentColor"><path d="M0 1h13v2.5H8.5V13h-4V3.5H0z"/></svg>`],
+  ];
+  return tools.map(([id, label, icon]) =>
+    `<button type="button" class="canvas-tool canvas-tool-icon" data-canvas-tool="${id}" aria-pressed="${DRAW_TOOL === id ? "true" : "false"}" title="${esc(label)}" aria-label="${esc(label)}">${icon}</button>`
+  ).join("");
 }
-function renderCanvasItem(n, m) {
-  const b = canvasBoundsFromPlacement(n);
-  const kind = canvasNodeKind(n);
-  const textEditing = EDITING && CANVAS_TEXT_EDIT === n.id;
-  const canLabel = kind === "text" || kind === "rect" || kind === "ellipse";
-  const sel = CANVAS_SELECTED === n.id ? " is-selected" : "";
-  const textCls = textEditing ? " is-text-editing" : "";
-  const hideSvgText = textEditing && canLabel;
-  const inner = renderVector(n, { sketch: true, hideText: hideSvgText });
-  const textLayer = textEditing && canLabel ? canvasInlineTextLayer(n, kind) : "";
-  return `<div class="canvas-item${sel}${textCls}" data-canvas-id="${esc(n.id)}" data-canvas-kind="${esc(kind)}" style="left:${b.x * m.scale}px;top:${b.y * m.scale}px;width:${b.w * m.scale}px;height:${b.h * m.scale}px">${inner}${textLayer}</div>`;
-}
-function renderCanvasView() {
-  const m = canvasPageMetrics();
-  const items = canvasNodes().map(n => renderCanvasItem(n, m)).join("");
-  const flowN = flowNodeCount();
-  const strokeSwatch = `<div style="width:18px;height:18px;border-radius:3px;border:2.5px solid ${esc(CANVAS_STROKE)};background:transparent;flex-shrink:0"></div>`;
-  const fillSwatch = CANVAS_FILL === "none"
-    ? `<div style="width:18px;height:18px;border-radius:3px;border:1.5px solid #aeb5bc;background:transparent;position:relative;overflow:hidden;flex-shrink:0"><svg width="18" height="18" viewBox="0 0 18 18" style="position:absolute;inset:0"><line x1="2" y1="16" x2="16" y2="2" stroke="#e03131" stroke-width="1.5"/></svg></div>`
-    : `<div style="width:18px;height:18px;border-radius:3px;border:1.5px solid rgba(0,0,0,0.15);background:${esc(CANVAS_FILL)};flex-shrink:0"></div>`;
-  const toolbar = EDITING ? `<div class="canvas-toolbar" id="canvasToolbar">
-    <div class="canvas-toolbar-group" style="align-self:center">
-      ${canvasToolButtons()}
-    </div>
+function renderDrawToolbar(n) {
+  return `<div class="canvas-toolbar draw-toolbar-float" data-draw-toolbar="${esc(n.id)}" style="left:0;bottom:calc(100% + 12px)">
+    <div class="canvas-toolbar-group" style="align-self:center">${drawToolButtons()}</div>
     <div class="canvas-toolbar-sep"></div>
     <div class="canvas-toolbar-group" style="flex-direction:column;align-items:flex-start;gap:3px;justify-content:center">
-      <div style="display:flex;align-items:center;gap:4px">
-        ${strokeSwatch}
-        <span class="canvas-toolbar-label">Stroke</span>
-      </div>
+      <span class="canvas-toolbar-label">Stroke</span>
       ${canvasColorSwatches("stroke")}
     </div>
     <div class="canvas-toolbar-sep"></div>
     <div class="canvas-toolbar-group" style="flex-direction:column;align-items:flex-start;gap:3px;justify-content:center">
-      <div style="display:flex;align-items:center;gap:4px">
-        ${fillSwatch}
-        <span class="canvas-toolbar-label">Fill</span>
-      </div>
+      <span class="canvas-toolbar-label">Fill</span>
       ${canvasColorSwatches("fill")}
     </div>
     <div class="canvas-toolbar-sep"></div>
@@ -3094,42 +2908,11 @@ function renderCanvasView() {
     </div>
     <div class="canvas-toolbar-sep"></div>
     <div class="canvas-toolbar-group" style="align-self:center">
-      <button type="button" class="canvas-tool canvas-tool-icon" data-canvas-action="grid" aria-pressed="${CANVAS_SHOW_GRID ? "true" : "false"}" title="Toggle grid (G)" aria-label="Toggle grid">
-        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2"><line x1="5" y1="0" x2="5" y2="14"/><line x1="9" y1="0" x2="9" y2="14"/><line x1="0" y1="5" x2="14" y2="5"/><line x1="0" y1="9" x2="14" y2="9"/></svg>
-      </button>
-      <button type="button" class="canvas-tool canvas-tool-icon" data-canvas-action="delete" title="Delete selected (Del)" aria-label="Delete selected" ${CANVAS_SELECTED ? "" : "disabled"}>
-        <svg width="13" height="14" viewBox="0 0 13 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="1,3 12,3"/><path d="M4.5 3V1.5h4V3"/><path d="M2 3l1 9.5h7L11 3"/><line x1="5" y1="6" x2="5" y2="10"/><line x1="8" y1="6" x2="8" y2="10"/></svg>
-      </button>
-    </div>
-  </div>` : "";
-  const hint = flowN && !EDITING
-    ? `<p class="canvas-hint">This file also has ${flowN} flow block${flowN === 1 ? "" : "s"} — switch to Reflow or Page for prose and tables. Canvas shows freeform shapes only.</p>`
-    : (EDITING ? `<p class="canvas-hint">Draw shapes and drag to move · Double-click to add text · Resize with handles · Keys: <strong>V</strong> select &nbsp;<strong>R</strong> rect &nbsp;<strong>E</strong> ellipse &nbsp;<strong>A</strong> arrow &nbsp;<strong>P</strong> pen &nbsp;<strong>T</strong> text &nbsp;<strong>G</strong> grid &nbsp;<strong>Esc</strong> deselect · Del to remove</p>` : "");
-  stage.innerHTML = `<div class="canvas-wrap">
-    ${hint}
-    ${toolbar}
-    <div class="canvas-page-shell">
-      <div class="canvas-page" id="canvasPage" data-canvas-page="${CANVAS_PAGE}" style="width:${m.drawW}px;height:${m.drawH}px">
-        ${CANVAS_SHOW_GRID ? canvasGridSvg(m.pageW, m.pageH) : ""}
-        ${items}
-        <div class="canvas-handles" id="canvasHandles">${renderCanvasHandles(m)}</div>
-        <svg class="canvas-preview" id="canvasPreview" viewBox="0 0 ${m.pageW} ${m.pageH}" preserveAspectRatio="none"></svg>
-      </div>
+      <button type="button" class="canvas-tool" data-draw-done="1" title="Finish drawing (Esc)">Done</button>
     </div>
   </div>`;
-  wireCanvasInteractions();
-  if (CANVAS_TEXT_EDIT) canvasFocusTextEditor();
-  scheduleOutlineUpdate();
 }
-function pointerToCanvasPt(pageEl, clientX, clientY) {
-  const ps = canvasPageScale(pageEl);
-  const r = pageEl.getBoundingClientRect();
-  return {
-    x: Math.max(0, Math.min(ps.pageW, (clientX - r.left) / ps.sx)),
-    y: Math.max(0, Math.min(ps.pageH, (clientY - r.top) / ps.sy)),
-  };
-}
-function canvasPreviewShape(tool, a, b) {
+function drawPreviewShape(tool, a, b) {
   const sw = CANVAS_SW;
   const stroke = CANVAS_STROKE;
   const fill = CANVAS_FILL === "none" ? "none" : CANVAS_FILL;
@@ -3146,398 +2929,484 @@ function canvasPreviewShape(tool, a, b) {
   }
   return "";
 }
-function canvasCreateFromDrag(tool, a, b) {
-  const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
-  const w = Math.abs(b.x - a.x), h = Math.abs(b.y - a.y);
-  const sw = CANVAS_SW;
+// Append the shape(s) a completed draw gesture produced to the drawing element.
+function drawCommitGesture(node, drag) {
   const stroke = CANVAS_STROKE;
   const fill = CANVAS_FILL === "none" ? "none" : CANVAS_FILL;
-  if (tool === "rect" && w > 4 && h > 4) {
-    return canvasAddNode({ x, y, w, h }, [{
-      type: "rect", x: 0, y: 0, width: w, height: h, rx: 4,
-      fill, stroke, strokeWidth: sw,
-    }], { kind: "rect" });
+  const sw = CANVAS_SW;
+  const a = drag.from, b = drag.to;
+  const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+  const w = Math.abs(b.x - a.x), h = Math.abs(b.y - a.y);
+  let added = null;
+  if (drag.tool === "pen" && drag.points.length >= 2) {
+    const d = drag.points.map((p, i) => `${i ? "L" : "M"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+    added = [{ type: "path", d, fill: "none", stroke, strokeWidth: sw }];
+  } else if (drag.tool === "rect" && w > 3 && h > 3) {
+    added = [{ type: "rect", x, y, width: w, height: h, rx: 4, fill, stroke, strokeWidth: sw }];
+  } else if (drag.tool === "ellipse" && w > 3 && h > 3) {
+    added = [{ type: "ellipse", cx: x + w / 2, cy: y + h / 2, rx: w / 2, ry: h / 2, fill, stroke, strokeWidth: sw }];
+  } else if (drag.tool === "arrow" && Math.hypot(b.x - a.x, b.y - a.y) >= 6) {
+    added = canvasArrowShapes(a.x, a.y, b.x, b.y, stroke, sw);
   }
-  if (tool === "ellipse" && w > 4 && h > 4) {
-    return canvasAddNode({ x, y, w, h }, [{
-      type: "ellipse", cx: w / 2, cy: h / 2, rx: w / 2, ry: h / 2,
-      fill, stroke, strokeWidth: sw,
-    }], { kind: "ellipse" });
-  }
-  if (tool === "arrow") {
-    const len = Math.hypot(b.x - a.x, b.y - a.y);
-    if (len < 6) return null;
-    const bounds = canvasArrowBounds(a, b);
-    const shapes = canvasArrowShapes(a.x - bounds.x, a.y - bounds.y, b.x - bounds.x, b.y - bounds.y, stroke, sw);
-    return canvasAddNode(bounds, shapes, { kind: "arrow", ax: a.x, ay: a.y, bx: b.x, by: b.y });
-  }
-  return null;
-}
-function canvasCreatePen(points) {
-  if (points.length < 2) return null;
-  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-  for (const p of points) {
-    minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
-    maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
-  }
-  const pad = 4;
-  minX -= pad; minY -= pad; maxX += pad; maxY += pad;
-  const w = maxX - minX, h = maxY - minY;
-  const d = points.map((p, i) => `${i ? "L" : "M"} ${(p.x - minX).toFixed(1)} ${(p.y - minY).toFixed(1)}`).join(" ");
-  return canvasAddNode({ x: minX, y: minY, w, h }, [{
-    type: "path", d, fill: "none", stroke: CANVAS_STROKE, strokeWidth: CANVAS_SW,
-  }], { kind: "pen" });
-}
-function canvasCreateEmptyText(pt) {
-  const fontSize = 20;
-  const w = 160, h = fontSize * 1.6;
-  return canvasAddNode({ x: pt.x, y: pt.y, w, h }, [{
-    type: "text", x: 4, y: fontSize, text: "", fontSize, fill: CANVAS_STROKE,
-  }], { kind: "text" });
-}
-function syncCanvasSelectionUI(page) {
-  if (!page) return;
-  page.querySelectorAll(".canvas-item").forEach(el => {
-    el.classList.toggle("is-selected", el.dataset.canvasId === CANVAS_SELECTED);
-  });
-  const del = $("#canvasToolbar")?.querySelector("[data-canvas-action=delete]");
-  if (del) del.disabled = !CANVAS_SELECTED;
-  canvasRefreshHandles();
-}
-function canvasStartMove(page, item, pt) {
-  CANVAS_SELECTED = item.dataset.canvasId;
-  const node = findCanvasNode(CANVAS_SELECTED);
-  if (!node) return false;
-  syncCanvasSelectionUI(page);
-  const orig = { x: node.placement.x, y: node.placement.y };
-  if (canvasNodeKind(node) === "arrow") {
-    canvasMigrateArrow(node);
-    orig.ax = node.canvas.ax;
-    orig.ay = node.canvas.ay;
-    orig.bx = node.canvas.bx;
-    orig.by = node.canvas.by;
-  }
-  CANVAS_DRAG = {
-    kind: "move", node, startPt: pt, orig,
-  };
+  if (!added) return false;
+  pushUndo();
+  node.shapes = [...(node.shapes || []), ...added];
+  if (!node.canvas) node.canvas = { kind: "drawing" };
   return true;
 }
-function wireCanvasInteractions() {
-  const page = $("#canvasPage");
-  const preview = $("#canvasPreview");
-  const toolbar = $("#canvasToolbar");
-  if (!page) return;
-
-  toolbar?.addEventListener("click", e => {
-    const toolBtn = e.target.closest("[data-canvas-tool]");
-    if (toolBtn) {
-      CANVAS_TOOL = toolBtn.dataset.canvasTool;
-      CANVAS_TEXT_EDIT = null;
-      render();
-      return;
-    }
-    const swBtn = e.target.closest("[data-canvas-sw]");
-    if (swBtn) {
-      CANVAS_SW = Number(swBtn.dataset.canvasSw);
-      const node = findCanvasNode(CANVAS_SELECTED);
-      if (node) {
-        pushUndo();
-        (node.shapes || []).forEach(s => { if (s.strokeWidth != null) s.strokeWidth = CANVAS_SW; });
-      }
-      render();
-      return;
-    }
-    const strokeBtn = e.target.closest("[data-canvas-stroke]");
-    if (strokeBtn) {
-      CANVAS_STROKE = strokeBtn.dataset.canvasStroke;
-      const node = findCanvasNode(CANVAS_SELECTED);
-      if (node) {
-        pushUndo();
-        (node.shapes || []).forEach(s => {
-          if (s.stroke) s.stroke = CANVAS_STROKE;
-          if (s.type === "path" && s.fill && s.fill !== "none") s.fill = CANVAS_STROKE;
-        });
-        const t = (node.shapes || []).find(s => s.type === "text");
-        if (t) t.fill = CANVAS_STROKE;
-      }
-      render();
-      return;
-    }
-    const fillBtn = e.target.closest("[data-canvas-fill]");
-    if (fillBtn && !e.target.closest("[data-canvas-custom-fill]")) {
-      CANVAS_FILL = fillBtn.dataset.canvasFill;
-      const node = findCanvasNode(CANVAS_SELECTED);
-      if (node && (canvasNodeKind(node) === "rect" || canvasNodeKind(node) === "ellipse")) {
-        pushUndo();
-        const fill = CANVAS_FILL === "none" ? "none" : CANVAS_FILL;
-        (node.shapes || []).forEach(s => { if (s.type === "rect" || s.type === "ellipse") s.fill = fill; });
-        render();
-      }
-      return;
-    }
-    if (e.target.closest("[data-canvas-action=delete]")) {
-      canvasDeleteSelected();
-      return;
-    }
-    if (e.target.closest("[data-canvas-action=grid]")) {
-      CANVAS_SHOW_GRID = !CANVAS_SHOW_GRID;
-      localStorage.setItem("fxd-canvas-grid", CANVAS_SHOW_GRID ? "true" : "false");
-      render();
-    }
-  });
-  // Custom colour pickers — input[type=color] change
-  toolbar?.addEventListener("input", e => {
-    const strokeInput = e.target.closest("[data-canvas-custom-input-stroke]");
-    if (strokeInput) {
-      CANVAS_STROKE = strokeInput.value;
-      const node = findCanvasNode(CANVAS_SELECTED);
-      if (node) {
-        pushUndo();
-        (node.shapes || []).forEach(s => {
-          if (s.stroke) s.stroke = CANVAS_STROKE;
-          if (s.type === "path" && s.fill && s.fill !== "none") s.fill = CANVAS_STROKE;
-        });
-        const t = (node.shapes || []).find(s => s.type === "text");
-        if (t) t.fill = CANVAS_STROKE;
-      }
-      render();
-      return;
-    }
-    const fillInput = e.target.closest("[data-canvas-custom-input-fill]");
-    if (fillInput) {
-      CANVAS_FILL = fillInput.value;
-      const node = findCanvasNode(CANVAS_SELECTED);
-      if (node && (canvasNodeKind(node) === "rect" || canvasNodeKind(node) === "ellipse")) {
-        pushUndo();
-        (node.shapes || []).forEach(s => { if (s.type === "rect" || s.type === "ellipse") s.fill = CANVAS_FILL; });
-        render();
-      }
-      return;
-    }
-  });
-
-  stage.querySelectorAll("[data-canvas-text-edit]").forEach(el => {
-    el.addEventListener("focus", () => { el._before = el.textContent; });
-    el.addEventListener("input", () => {
-      if (el.textContent === "\n") el.textContent = "";
-    });
-    el.addEventListener("keydown", e => {
-      e.stopPropagation();
-      if (e.key === "Escape") {
-        e.preventDefault();
-        const before = el._before || "";
-        el.textContent = before;
-        CANVAS_TEXT_EDIT = null;
-        el.blur();
-        render();
-      }
-    });
-    el.addEventListener("blur", () => {
-      const id = el.dataset.canvasTextEdit;
-      const node = findCanvasNode(id);
-      if (!node) { CANVAS_TEXT_EDIT = null; return; }
-      const role = el.dataset.canvasTextRole;
-      const text = el.textContent || "";
-      if (text === (el._before || "") && CANVAS_TEXT_EDIT === id) {
-        CANVAS_TEXT_EDIT = null;
-        if (role === "body" && !text.trim()) {
-          const i = DOC.nodes.findIndex(n => n.id === id);
-          if (i >= 0) { pushUndo(); DOC.nodes.splice(i, 1); CANVAS_SELECTED = null; }
-        }
-        render();
-        return;
-      }
-      pushUndo();
-      const kept = commitCanvasText(node, text, role);
-      if (!kept && role === "body") {
-        const i = DOC.nodes.findIndex(n => n.id === id);
-        if (i >= 0) DOC.nodes.splice(i, 1);
-        CANVAS_SELECTED = null;
-      }
-      CANVAS_TEXT_EDIT = null;
-      render();
-    });
-  });
-
-  const onMove = e => {
-    if (!CANVAS_DRAG || !EDITING) return;
-    const pageEl = $("#canvasPage");
-    if (!pageEl) return;
-    const pt = pointerToCanvasPt(pageEl, e.clientX, e.clientY);
-    if (CANVAS_DRAG.kind === "draw") {
-      CANVAS_DRAG.to = pt;
-      if (preview && CANVAS_DRAG.tool !== "pen") {
-        preview.innerHTML = canvasPreviewShape(CANVAS_DRAG.tool, CANVAS_DRAG.from, pt);
-      } else if (preview && CANVAS_DRAG.tool === "pen") {
-        CANVAS_DRAG.points.push(pt);
-        const d = CANVAS_DRAG.points.map((p, i) => `${i ? "L" : "M"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
-        preview.innerHTML = `<path d="${d}" stroke="${esc(CANVAS_STROKE)}" stroke-width="${CANVAS_SW}" fill="none"/>`;
-      }
-    } else if (CANVAS_DRAG.kind === "move" && CANVAS_DRAG.node) {
-      const pageEl = $("#canvasPage");
-      const ps = canvasPageScale(pageEl);
-      const dx = pt.x - CANVAS_DRAG.startPt.x;
-      const dy = pt.y - CANVAS_DRAG.startPt.y;
-      if (!CANVAS_DRAG.moved && Math.hypot(dx, dy) < 4) return;
-      CANVAS_DRAG.moved = true;
-      pageEl.classList.add("is-dragging");
-      const p = CANVAS_DRAG.node.placement;
-      if (CANVAS_DRAG.orig.ax != null) {
-        const node = CANVAS_DRAG.node;
-        node.canvas.ax = CANVAS_DRAG.orig.ax + dx;
-        node.canvas.ay = CANVAS_DRAG.orig.ay + dy;
-        node.canvas.bx = CANVAS_DRAG.orig.bx + dx;
-        node.canvas.by = CANVAS_DRAG.orig.by + dy;
-        canvasRebuildArrow(node);
-        canvasRefreshItemEl(node);
-        canvasRefreshHandles();
-      } else {
-        p.x = Math.max(0, Math.min(ps.pageW - (p.w || 0), CANVAS_DRAG.orig.x + dx));
-        p.y = Math.max(0, Math.min(ps.pageH - (p.h || 0), CANVAS_DRAG.orig.y + dy));
-        const el = pageEl.querySelector(`[data-canvas-id="${CANVAS_DRAG.node.id}"]`);
-        if (el) {
-          el.style.left = `${p.x * ps.sx}px`;
-          el.style.top = `${p.y * ps.sy}px`;
-        }
-      }
-    } else if (CANVAS_DRAG.kind === "handle" && CANVAS_DRAG.node) {
-      canvasApplyHandle(CANVAS_DRAG.node, CANVAS_DRAG.handle, pt, CANVAS_DRAG.orig);
-      canvasRefreshItemEl(CANVAS_DRAG.node);
-      canvasRefreshHandles();
-    }
-  };
-
-  const endDrag = () => {
-    if (!CANVAS_DRAG || !EDITING) return;
-    const drag = CANVAS_DRAG;
-    CANVAS_DRAG = null;
-    $("#canvasPage")?.classList.remove("is-dragging");
-    if (preview) preview.innerHTML = "";
-    if (drag.kind === "draw") {
-      pushUndo();
-      let created = null;
-      if (drag.tool === "pen") created = canvasCreatePen(drag.points);
-      else if (drag.to) created = canvasCreateFromDrag(drag.tool, drag.from, drag.to);
-      if (!created) undoStack.pop();
-      render();
-    } else if (drag.kind === "move") {
-      const p = drag.node?.placement;
-      let skipRender = false;
-      if (drag.moved && p && (p.x !== drag.orig.x || p.y !== drag.orig.y || drag.orig.ax != null)) {
-        pushUndo();
-      } else if (drag.node && !drag.moved) {
-        skipRender = canvasTryDoubleClick(drag.node.id);
-      }
-      if (!skipRender) render();
-    } else if (drag.kind === "handle") {
-      render();
-    }
-    window.removeEventListener("mousemove", onMove);
-    window.removeEventListener("mouseup", endDrag);
-  };
-
-  page.addEventListener("dblclick", e => {
-    if (!EDITING) return;
-    if (e.target.closest("[data-canvas-text-edit]")) return;
-    const item = e.target.closest("[data-canvas-id]");
-    if (!item) return;
-    e.preventDefault();
+function drawTextLayer(n) {
+  const vb = vectorViewBox(n);
+  const pos = DRAW_TEXT_POS || { x: 8, y: 12 };
+  const leftPct = Math.min(92, pos.x / vb.w * 100);
+  const topPct = Math.min(92, pos.y / vb.h * 100);
+  return `<div class="canvas-inline-text" contenteditable="true" data-draw-text="${esc(n.id)}" data-placeholder="Type…" style="left:${leftPct}%;top:${topPct}%" spellcheck="true"></div>`;
+}
+function wireDrawTextEditor(el) {
+  el.addEventListener("keydown", e => {
     e.stopPropagation();
-    CANVAS_DRAG = null;
-    window.removeEventListener("mousemove", onMove);
-    window.removeEventListener("mouseup", endDrag);
-    page.classList.remove("is-dragging");
-    canvasBeginTextEdit(item.dataset.canvasId);
+    if (e.key === "Escape") {
+      e.preventDefault();
+      el.textContent = "";
+      el.blur();
+    } else if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      el.blur();
+    }
   });
-
-  page.addEventListener("mousedown", e => {
-    if (!EDITING) return;
-    if (e.button !== 0) return;
-    if (e.target.closest("[data-canvas-text-edit]")) return;
-    if (CANVAS_TEXT_EDIT) {
-      const ed = stage.querySelector(`[data-canvas-text-edit="${CANVAS_TEXT_EDIT}"]`);
-      if (ed && !e.target.closest("[data-canvas-text-edit]")) {
-        ed.blur();
-        e.preventDefault();
-        return;
-      }
-    }
-    const activeEd = stage.querySelector("[data-canvas-text-edit]");
-    if (activeEd && document.activeElement === activeEd && !e.target.closest("[data-canvas-text-edit]")) {
-      activeEd.blur();
-      e.preventDefault();
-      return;
-    }
-    const pt = pointerToCanvasPt(page, e.clientX, e.clientY);
-
-    const handle = e.target.closest("[data-canvas-handle]");
-    if (handle) {
-      const node = findCanvasNode(handle.dataset.canvasTarget);
-      if (!node) return;
+  el.addEventListener("mousedown", e => e.stopPropagation());
+  el.addEventListener("blur", () => {
+    const node = findPlacedNode(el.dataset.drawText);
+    const text = (el.textContent || "").replace(/\u200b/g, "").trim();
+    const pos = DRAW_TEXT_POS || { x: 8, y: 12 };
+    DRAW_TEXT_EDIT = null;
+    DRAW_TEXT_POS = null;
+    if (node && text) {
       pushUndo();
-      const h = handle.dataset.canvasHandle;
-      const kind = canvasNodeKind(node);
-      let orig;
-      if (kind === "arrow") {
-        canvasMigrateArrow(node);
-        orig = { ax: node.canvas.ax, ay: node.canvas.ay, bx: node.canvas.bx, by: node.canvas.by };
-      } else {
-        const b = canvasBoundsFromPlacement(node);
-        orig = { x: b.x, y: b.y, w: b.w, h: b.h };
-      }
-      CANVAS_SELECTED = node.id;
-      syncCanvasSelectionUI(page);
-      CANVAS_DRAG = { kind: "handle", node, handle: h, startPt: pt, orig };
-      window.addEventListener("mousemove", onMove);
-      window.addEventListener("mouseup", endDrag);
-      e.preventDefault();
-      return;
+      const fontSize = 14;
+      node.shapes = [...(node.shapes || []), {
+        type: "text", x: pos.x, y: pos.y + fontSize, text, fontSize, fill: CANVAS_STROKE,
+      }];
+      if (!node.canvas) node.canvas = { kind: "drawing" };
     }
-
-    const item = e.target.closest("[data-canvas-id]");
-
-    if (item && CANVAS_TOOL !== "text") {
-      if (canvasStartMove(page, item, pt)) {
-        CANVAS_DRAG.moved = false;
-        window.addEventListener("mousemove", onMove);
-        window.addEventListener("mouseup", endDrag);
-      }
-      return;
-    }
-
-    if (CANVAS_TOOL === "select") {
-      CANVAS_SELECTED = null;
-      CANVAS_TEXT_EDIT = null;
-      CANVAS_LAST_CLICK = { id: null, t: 0 };
-      syncCanvasSelectionUI(page);
-      e.preventDefault();
-      return;
-    }
-
-    if (CANVAS_TOOL === "text") {
-      pushUndo();
-      const node = canvasCreateEmptyText(pt);
-      CANVAS_TEXT_EDIT = node.id;
-      render();
-      return;
-    }
-
-    CANVAS_SELECTED = null;
-    CANVAS_TEXT_EDIT = null;
-    CANVAS_LAST_CLICK = { id: null, t: 0 };
-    syncCanvasSelectionUI(page);
-    CANVAS_DRAG = {
-      kind: "draw",
-      tool: CANVAS_TOOL,
-      from: pt,
-      to: pt,
-      points: [pt],
-    };
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", endDrag);
-    e.preventDefault();
+    render();
   });
 }
+
+// ---- grid layer rendering ---------------------------------------------------
+function gridGuidesSvg(g) {
+  let lines = "";
+  for (let c = 0; c <= g.cols; c++) {
+    const x1 = c === 0 ? g.contentX : gridColX(g, c - 1) + g.colW;
+    const x2 = c === 0 || c === g.cols ? x1 : gridColX(g, c);
+    lines += `<line x1="${x1}" y1="${g.contentY}" x2="${x1}" y2="${g.contentY + g.contentH}" stroke="#dfe3e8" stroke-width="0.75" stroke-dasharray="3 5"/>`;
+    if (x2 !== x1) lines += `<line x1="${x2}" y1="${g.contentY}" x2="${x2}" y2="${g.contentY + g.contentH}" stroke="#dfe3e8" stroke-width="0.75" stroke-dasharray="3 5"/>`;
+  }
+  return `<svg class="grid-guides" viewBox="0 0 ${g.pageW} ${g.pageH}" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>`;
+}
+function gridItemChrome(n) {
+  if (!EDITING) return "";
+  const isVector = n.type === "vector";
+  const handles = isVector
+    ? `<div class="grid-handle" data-grid-handle="e"></div><div class="grid-handle" data-grid-handle="s"></div><div class="grid-handle" data-grid-handle="se"></div>`
+    : `<div class="grid-handle" data-grid-handle="e"></div>`;
+  return `<button type="button" class="grid-item-grip" title="Drag to move" aria-label="Drag to move element">
+      <svg width="18" height="6" viewBox="0 0 18 6" fill="currentColor" aria-hidden="true"><circle cx="2" cy="1.5" r="1.2"/><circle cx="9" cy="1.5" r="1.2"/><circle cx="16" cy="1.5" r="1.2"/><circle cx="2" cy="4.5" r="1.2"/><circle cx="9" cy="4.5" r="1.2"/><circle cx="16" cy="4.5" r="1.2"/></svg>
+    </button>
+    <button type="button" class="grid-item-delete" title="Delete element" aria-label="Delete element">×</button>
+    ${handles}`;
+}
+function renderGridItem(n, g, pxPerPt, displayScale) {
+  const b = placedBoundsPt(n, g);
+  const left = b.x * pxPerPt, top = b.y * pxPerPt, w = b.w * pxPerPt;
+  const hStyle = b.h != null ? `height:${b.h * pxPerPt}px;` : "";
+  const selected = EDITING && GRID_SELECTED === n.id ? " is-selected" : "";
+  const drawing = EDITING && DRAW_ACTIVE === n.id ? " is-drawing" : "";
+  let inner;
+  if (n.type === "vector") {
+    const vb = vectorViewBox(n);
+    const active = EDITING && DRAW_ACTIVE === n.id;
+    inner = renderVector(n, { sketch: true })
+      + (active ? `<svg class="canvas-preview" viewBox="0 0 ${vb.w} ${vb.h}" preserveAspectRatio="none" data-draw-preview="${esc(n.id)}"></svg>` : "")
+      + (active && DRAW_TEXT_EDIT === n.id ? drawTextLayer(n) : "")
+      + (active ? renderDrawToolbar(n) : "");
+  } else {
+    const zoom = displayScale !== 1 ? `zoom:${displayScale};` : "";
+    inner = `<div class="doc grid-item-body" style="width:${b.w * PT_TO_PX}px;${zoom}">${renderNode(n)}</div>`;
+  }
+  return `<div class="grid-item${selected}${drawing}" data-grid-id="${esc(n.id)}" style="left:${left}px;top:${top}px;width:${w}px;${hStyle}">${inner}${gridItemChrome(n)}</div>`;
+}
+function renderGridLayer(pageIdx, drawPageW, drawPageH, pxPerPt, displayScale, pageIsEmpty) {
+  const g = gridGeometry();
+  const items = placedNodes(pageIdx).map(n => renderGridItem(n, g, pxPerPt, displayScale)).join("");
+  const guides = EDITING ? gridGuidesSvg(g) : "";
+  const hint = EDITING && pageIsEmpty && !items
+    ? `<div class="grid-empty-hint">Click anywhere to add text or a drawing</div>` : "";
+  return `<div class="grid-layer${EDITING ? " editing" : ""}" data-grid-page="${pageIdx}" style="width:${drawPageW}px;height:${drawPageH}px">${guides}${hint}${items}<div class="grid-ghost" hidden></div></div>`;
+}
+
+// ---- grid layer interactions --------------------------------------------------
+let GRID_PENDING_FOCUS = null; // node id to focus after the next page render
+
+function pageIndexOf(pageEl) {
+  return [...stage.querySelectorAll(".page")].indexOf(pageEl);
+}
+function pagePt(pageEl, clientX, clientY) {
+  const g = gridGeometry();
+  const r = pageEl.getBoundingClientRect();
+  if (!r.width || !r.height) return { x: 0, y: 0 };
+  return {
+    x: Math.max(0, Math.min(g.pageW, (clientX - r.left) / r.width * g.pageW)),
+    y: Math.max(0, Math.min(g.pageH, (clientY - r.top) / r.height * g.pageH)),
+  };
+}
+function layerPt(layer, clientX, clientY) {
+  const g = gridGeometry();
+  const r = layer.getBoundingClientRect();
+  if (!r.width || !r.height) return { x: 0, y: 0 };
+  return { x: (clientX - r.left) / r.width * g.pageW, y: (clientY - r.top) / r.height * g.pageH };
+}
+function setGridSelection(id) {
+  GRID_SELECTED = id;
+  stage.querySelectorAll(".grid-item").forEach(el =>
+    el.classList.toggle("is-selected", !!id && el.dataset.gridId === id));
+}
+function showGridGhost(layer, g, xPt, yPt, wPt, hPt) {
+  const ghost = layer.querySelector(".grid-ghost");
+  if (!ghost) return;
+  const r = layer.getBoundingClientRect();
+  const k = r.width / g.pageW;
+  ghost.hidden = false;
+  ghost.style.left = `${xPt * k}px`;
+  ghost.style.top = `${yPt * k}px`;
+  ghost.style.width = `${wPt * k}px`;
+  ghost.style.height = `${Math.max(24, hPt || 40) * k}px`;
+}
+function hideGridGhost() {
+  stage.querySelectorAll(".grid-ghost").forEach(el => { el.hidden = true; });
+}
+function deleteGridNode(id) {
+  const i = DOC.nodes.findIndex(n => n.id === id);
+  if (i < 0) return;
+  pushUndo();
+  DOC.nodes.splice(i, 1);
+  if (GRID_SELECTED === id) GRID_SELECTED = null;
+  if (DRAW_ACTIVE === id) { DRAW_ACTIVE = null; DRAW_TEXT_EDIT = null; }
+  render();
+}
+function hideGridAddMenu(clearPending = true) {
+  const m = $("#gridAddMenu");
+  if (m) m.hidden = true;
+  if (clearPending) { GRID_ADD_PENDING = null; hideGridGhost(); }
+}
+function openGridAddMenuAt(e, pageEl) {
+  const g = gridGeometry();
+  const pt = pagePt(pageEl, e.clientX, e.clientY);
+  GRID_ADD_PENDING = { page: pageIndexOf(pageEl), x: pt.x, y: pt.y };
+  const layer = pageEl.querySelector(".grid-layer");
+  if (layer) {
+    const col = gridColFromX(g, pt.x);
+    const span = Math.min(2, g.cols - col);
+    showGridGhost(layer, g, gridColX(g, col), Math.min(pt.y, g.pageH - 60), gridSpanW(g, span), 48);
+  }
+  const m = $("#gridAddMenu");
+  m.hidden = false;
+  m.style.left = Math.min(e.clientX + 2, window.innerWidth - 150) + "px";
+  m.style.top = Math.min(e.clientY + 2, window.innerHeight - 190) + "px";
+}
+function gridAddElementAt(kind, page, pt) {
+  const g = gridGeometry();
+  const col = gridColFromX(g, pt.x);
+  const span = Math.min(2, g.cols - col);
+  const y = Math.max(0, Math.min(pt.y, g.pageH - 48));
+  pushUndo();
+  let node;
+  if (kind === "heading") node = { id: newId("h"), type: "heading", level: 2, content: [{ type: "text", text: "" }] };
+  else if (kind === "list") node = { id: newId("ul"), type: "list", ordered: false, items: [[{ type: "text", text: "" }]] };
+  else if (kind === "drawing") {
+    const w = Math.round(gridSpanW(g, span));
+    node = { id: newId("draw"), type: "vector", alt: "Drawing", viewBox: `0 0 ${w} 180`, shapes: [], canvas: { kind: "drawing" } };
+  } else node = { id: newId("p"), type: "paragraph", content: [{ type: "text", text: "" }] };
+  node.placement = { mode: "grid", page, col, colSpan: span, y: Math.round(y * 100) / 100 };
+  if (kind === "drawing") node.placement.h = 180;
+  DOC.nodes.push(node);
+  GRID_SELECTED = node.id;
+  if (kind === "drawing") { DRAW_ACTIVE = node.id; DRAW_TOOL = "pen"; }
+  else GRID_PENDING_FOCUS = node.id;
+  GRID_ADD_PENDING = null;
+  reindex(); renderSidebar(); render();
+}
+// Blank text elements evaporate when left empty (OneNote-style containers).
+function maybeRemoveEmptyGridText(node) {
+  if (!node || node.type === "vector") return false;
+  const text = node.type === "list"
+    ? (node.items || []).map(it => plain(it)).join("")
+    : plain(node.content || []);
+  if (text.replace(/\u200b/g, "").trim()) return false;
+  const i = DOC.nodes.findIndex(x => x.id === node.id);
+  if (i < 0) return false;
+  DOC.nodes.splice(i, 1);
+  if (GRID_SELECTED === node.id) GRID_SELECTED = null;
+  return true;
+}
+// Per-render wiring: focus pending elements, inline drawing text editors, add-page.
+function wireGridLayers() {
+  stage.querySelectorAll("[data-draw-text]").forEach(wireDrawTextEditor);
+  stage.querySelectorAll(".grid-item [data-edit], .grid-item li[data-list]").forEach(el => {
+    el.addEventListener("blur", () => {
+      const id = el.dataset.edit || el.dataset.list;
+      const node = findPlacedNode(id);
+      // let the shared commit handler run first, then drop the node if still empty
+      setTimeout(() => {
+        if (document.activeElement === el) return;
+        if (node && maybeRemoveEmptyGridText(node)) render();
+      }, 0);
+    });
+  });
+  const addBtn = $("#pageAddBtn");
+  if (addBtn) addBtn.addEventListener("click", () => {
+    GRID_MIN_PAGES = stage.querySelectorAll(".page").length + 1;
+    render();
+  });
+  if (DRAW_TEXT_EDIT) {
+    const ed = stage.querySelector(`[data-draw-text="${CSS.escape(DRAW_TEXT_EDIT)}"]`);
+    if (ed) requestAnimationFrame(() => { ed.focus(); placeCaretEnd(ed); });
+  }
+  if (GRID_PENDING_FOCUS) {
+    const id = GRID_PENDING_FOCUS;
+    GRID_PENDING_FOCUS = null;
+    requestAnimationFrame(() => {
+      const el = stage.querySelector(`.grid-item [data-edit="${CSS.escape(id)}"], .grid-item li[data-list="${CSS.escape(id)}"]`);
+      if (el) { el.focus(); placeCaretEnd(el); }
+    });
+  }
+}
+
+// drag state machines: move / resize (window-scoped while active)
+function startGridMove(e, item) {
+  const node = findPlacedNode(item.dataset.gridId);
+  const layer = item.closest(".grid-layer");
+  if (!node || !layer) return;
+  e.preventDefault();
+  const g = gridGeometry();
+  const b = placedBoundsPt(node, g);
+  setGridSelection(node.id);
+  const layerRect = layer.getBoundingClientRect();
+  const measuredH = item.getBoundingClientRect().height / layerRect.height * g.pageH;
+  GRID_DRAG = {
+    kind: "move", node, item, layer, g,
+    page: +layer.dataset.gridPage,
+    start: layerPt(layer, e.clientX, e.clientY),
+    orig: b,
+    hPt: b.h != null ? b.h : measuredH,
+    span: b.span != null ? b.span : gridSpanFromW(g, b.w),
+    col: b.col != null ? b.col : gridNearestCol(g, b.x),
+    y: b.y,
+    moved: false,
+  };
+  item.classList.add("is-dragging");
+  window.addEventListener("mousemove", onGridDragMove);
+  window.addEventListener("mouseup", endGridDrag);
+}
+function startGridResize(e, item, handle) {
+  const node = findPlacedNode(item.dataset.gridId);
+  const layer = item.closest(".grid-layer");
+  if (!node || !layer) return;
+  e.preventDefault();
+  const g = gridGeometry();
+  const b = placedBoundsPt(node, g);
+  setGridSelection(node.id);
+  GRID_DRAG = {
+    kind: "resize", node, item, layer, g, handle,
+    page: +layer.dataset.gridPage,
+    start: layerPt(layer, e.clientX, e.clientY),
+    orig: b,
+    span: b.span != null ? b.span : gridSpanFromW(g, b.w),
+    col: b.col != null ? b.col : gridNearestCol(g, b.x),
+    h: b.h,
+    moved: false,
+  };
+  window.addEventListener("mousemove", onGridDragMove);
+  window.addEventListener("mouseup", endGridDrag);
+}
+function onGridDragMove(e) {
+  const d = GRID_DRAG;
+  if (!d) return;
+  const pt = layerPt(d.layer, e.clientX, e.clientY);
+  const dx = pt.x - d.start.x, dy = pt.y - d.start.y;
+  if (!d.moved && Math.hypot(dx, dy) < 3) return;
+  d.moved = true;
+  const layerRect = d.layer.getBoundingClientRect();
+  const k = layerRect.width / d.g.pageW;
+  if (d.kind === "move") {
+    const newX = d.orig.x + dx;
+    d.y = Math.max(0, Math.min(d.g.pageH - 24, d.orig.y + dy));
+    d.col = Math.max(0, Math.min(d.g.cols - d.span, gridNearestCol(d.g, newX)));
+    d.item.style.left = `${newX * k}px`;
+    d.item.style.top = `${d.y * k}px`;
+    showGridGhost(d.layer, d.g, gridColX(d.g, d.col), d.y, gridSpanW(d.g, d.span), d.hPt);
+  } else {
+    if (d.handle === "e" || d.handle === "se") {
+      const wRaw = Math.max(d.g.colW * 0.6, d.orig.w + dx);
+      d.span = Math.max(1, Math.min(d.g.cols - d.col, gridSpanFromW(d.g, wRaw)));
+      d.item.style.width = `${wRaw * k}px`;
+    }
+    if (d.handle === "s" || d.handle === "se") {
+      d.h = Math.max(24, (d.orig.h != null ? d.orig.h : 100) + dy);
+      d.item.style.height = `${d.h * k}px`;
+    }
+    const hGhost = d.h != null ? d.h : d.item.getBoundingClientRect().height / k;
+    showGridGhost(d.layer, d.g, gridColX(d.g, d.col), d.orig.y, gridSpanW(d.g, d.span), hGhost);
+  }
+}
+function endGridDrag() {
+  const d = GRID_DRAG;
+  GRID_DRAG = null;
+  if (!d) return;
+  window.removeEventListener("mousemove", onGridDragMove);
+  window.removeEventListener("mouseup", endGridDrag);
+  d.item.classList.remove("is-dragging");
+  hideGridGhost();
+  if (!d.moved) { render(); return; }
+  pushUndo();
+  const keepH = d.kind === "resize" ? d.h : (d.node.placement?.h != null ? d.node.placement.h : (d.node.type === "vector" ? d.hPt : null));
+  const y = d.kind === "move" ? d.y : d.orig.y;
+  commitGridPlacement(d.node, d.g, d.page, d.col, d.span, y, keepH);
+  render();
+}
+
+// drawing gesture inside an active drawing element
+function startDrawDrag(e, item) {
+  const node = findPlacedNode(item.dataset.gridId);
+  if (!node || node.type !== "vector") return;
+  if (e.target.closest(".canvas-inline-text")) return;
+  const local = pointerToLocalPt(item, node, e.clientX, e.clientY);
+  if (DRAW_TOOL === "text") {
+    e.preventDefault();
+    DRAW_TEXT_EDIT = node.id;
+    DRAW_TEXT_POS = local;
+    render();
+    return;
+  }
+  e.preventDefault();
+  GRID_DRAG = { kind: "draw", node, itemId: node.id, tool: DRAW_TOOL, from: local, to: local, points: [local] };
+  window.addEventListener("mousemove", onDrawMove);
+  window.addEventListener("mouseup", endDrawDrag);
+}
+function onDrawMove(e) {
+  const d = GRID_DRAG;
+  if (!d || d.kind !== "draw") return;
+  const item = stage.querySelector(`.grid-item[data-grid-id="${CSS.escape(d.itemId)}"]`);
+  const preview = item?.querySelector("[data-draw-preview]");
+  if (!item || !preview) return;
+  const pt = pointerToLocalPt(item, d.node, e.clientX, e.clientY);
+  d.to = pt;
+  if (d.tool === "pen") {
+    d.points.push(pt);
+    const path = d.points.map((p, i) => `${i ? "L" : "M"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+    preview.innerHTML = `<path d="${path}" stroke="${esc(CANVAS_STROKE)}" stroke-width="${CANVAS_SW}" fill="none"/>`;
+  } else {
+    preview.innerHTML = drawPreviewShape(d.tool, d.from, pt);
+  }
+}
+function endDrawDrag() {
+  const d = GRID_DRAG;
+  GRID_DRAG = null;
+  window.removeEventListener("mousemove", onDrawMove);
+  window.removeEventListener("mouseup", endDrawDrag);
+  if (!d || d.kind !== "draw") return;
+  drawCommitGesture(d.node, d);
+  render();
+}
+
+// delegated pointer handling for the page grid (registered once)
+stage.addEventListener("mousedown", e => {
+  if (!EDITING || VIEW !== "page" || !DOC || e.button !== 0) return;
+  if (e.target.closest(".draw-toolbar-float")) return;
+  if (e.target.closest("[data-draw-text]")) return;
+  const item = e.target.closest(".grid-item");
+  if (item) {
+    const id = item.dataset.gridId;
+    if (e.target.closest(".grid-item-delete")) { e.preventDefault(); deleteGridNode(id); return; }
+    if (e.target.closest(".grid-item-grip")) { startGridMove(e, item); return; }
+    const handle = e.target.closest("[data-grid-handle]");
+    if (handle) { startGridResize(e, item, handle.dataset.gridHandle); return; }
+    if (DRAW_ACTIVE === id) { startDrawDrag(e, item); return; }
+    if (GRID_SELECTED !== id) setGridSelection(id);
+    // vector elements have no text caret: grab anywhere to move them
+    const node = findPlacedNode(id);
+    if (node?.type === "vector" && DRAW_ACTIVE !== id) { startGridMove(e, item); return; }
+    return; // text elements: let the caret land in the contenteditable
+  }
+  const page = e.target.closest(".page");
+  if (!page) { hideGridAddMenu(); return; }
+  // ignore clicks on flow blocks, chrome, and running bands
+  if (e.target.closest(".eb, [contenteditable='true'], button, a, .tbl-wrap, .page-header, .page-footer, mark")) return;
+  hideGridAddMenu();
+  if (DRAW_ACTIVE || GRID_SELECTED) {
+    DRAW_ACTIVE = null; DRAW_TEXT_EDIT = null;
+    setGridSelection(null);
+    render();
+    return;
+  }
+  openGridAddMenuAt(e, page);
+});
+stage.addEventListener("dblclick", e => {
+  if (!EDITING || VIEW !== "page" || !DOC) return;
+  const item = e.target.closest(".grid-item");
+  if (item) {
+    const node = findPlacedNode(item.dataset.gridId);
+    if (node?.type === "vector" && DRAW_ACTIVE !== node.id) {
+      e.preventDefault();
+      GRID_SELECTED = node.id;
+      DRAW_ACTIVE = node.id;
+      if (!["pen", "rect", "ellipse", "arrow", "text"].includes(DRAW_TOOL)) DRAW_TOOL = "pen";
+      render();
+    }
+    return;
+  }
+  const page = e.target.closest(".page");
+  if (!page) return;
+  if (e.target.closest(".eb, [contenteditable='true'], button, a, .tbl-wrap, .page-header, .page-footer")) return;
+  e.preventDefault();
+  hideGridAddMenu();
+  gridAddElementAt("paragraph", pageIndexOf(page), pagePt(page, e.clientX, e.clientY));
+});
+// drawing toolbar (delegated — the toolbar floats inside the active drawing element)
+stage.addEventListener("click", e => {
+  const tb = e.target.closest("[data-draw-toolbar]");
+  if (!tb || !EDITING) return;
+  e.stopPropagation();
+  const toolBtn = e.target.closest("[data-canvas-tool]");
+  if (toolBtn) { DRAW_TOOL = toolBtn.dataset.canvasTool; render(); return; }
+  const swBtn = e.target.closest("[data-canvas-sw]");
+  if (swBtn) { CANVAS_SW = Number(swBtn.dataset.canvasSw); render(); return; }
+  const strokeBtn = e.target.closest("[data-canvas-stroke]");
+  if (strokeBtn) { CANVAS_STROKE = strokeBtn.dataset.canvasStroke; render(); return; }
+  const fillBtn = e.target.closest("[data-canvas-fill]");
+  if (fillBtn && !e.target.closest("[data-canvas-custom-fill]")) { CANVAS_FILL = fillBtn.dataset.canvasFill; render(); return; }
+  if (e.target.closest("[data-draw-done]")) { DRAW_ACTIVE = null; DRAW_TEXT_EDIT = null; render(); return; }
+});
+stage.addEventListener("input", e => {
+  if (!e.target.closest("[data-draw-toolbar]")) return;
+  const s = e.target.closest("[data-canvas-custom-input-stroke]");
+  if (s) { CANVAS_STROKE = s.value; return; }
+  const f = e.target.closest("[data-canvas-custom-input-fill]");
+  if (f) { CANVAS_FILL = f.value; }
+});
+// click-to-add chooser
+$("#gridAddMenu").addEventListener("click", e => {
+  const btn = e.target.closest("[data-grid-add]");
+  if (!btn) return;
+  e.stopPropagation();
+  const pending = GRID_ADD_PENDING;
+  hideGridAddMenu();
+  if (!pending) return;
+  gridAddElementAt(btn.dataset.gridAdd, pending.page, { x: pending.x, y: pending.y });
+});
+document.addEventListener("mousedown", e => {
+  if (e.target.closest("#gridAddMenu") || e.target.closest(".page")) return;
+  hideGridAddMenu();
+});
 
 // ---- main render dispatch ----
 function render() {
@@ -3555,14 +3424,8 @@ function render() {
   }
   syncDocumentTitle();
   stage.classList.toggle("reflow", VIEW === "reflow");
-  stage.classList.toggle("canvas-mode", VIEW === "canvas");
   if (VIEW === "structure") return renderStructure();
   if (VIEW === "source") return renderSource();
-
-  if (VIEW === "canvas") {
-    $("#fmtbar").hidden = !(EDITING && DOC);
-    return renderCanvasView();
-  }
 
   const bodyHtml = renderNodesWithUiHints(DOC.nodes, EDITING) + renderFootnotes();
 
@@ -3693,8 +3556,15 @@ async function renderPageView() {
   stage.removeChild(measure);
   if (gen !== PAGE_RENDER_GEN) return;
 
+  // page count covers flow content AND freely placed (grid/fixed) elements
+  const placedMax = (DOC.nodes || []).reduce(
+    (m, n) => isPlacedNode(n) ? Math.max(m, (n.placement.page ?? 0) + 1) : m, 0);
+  const minPages = Math.max(1, placedMax, GRID_MIN_PAGES);
+  while (pages.length < minPages) pages.push([]);
+
   // 4) emit the page sheets
   const total = pages.length;
+  const pxPerPt = scale * displayScale;
   const showPageChrome = pageBandIsEmpty(footerSpec);
   const pageZoom = displayScale !== 1 ? `zoom:${displayScale};` : "";
   const bandWrap = html => `<div class="page-band-wrap" style="width:${contentW}px;${pageZoom}">${html}</div>`;
@@ -3720,11 +3590,16 @@ async function renderPageView() {
         : `left:${drawPadL}px;bottom:${drawPadB}px;width:${drawContentW}px;height:${drawFooterH}px`;
       sheets += `<div class="page-footer${bandEdit ? " is-editable" : ""}" style="${fStyle}">${bandWrap(bands.footer)}</div>`;
     }
+    sheets += renderGridLayer(i, drawPageW, drawPageH, pxPerPt, displayScale, blocks.length === 0);
     sheets += `</div>`;
   });
+  if (EDITING) {
+    sheets += `<div class="page-add-row"><button type="button" class="page-add-btn" id="pageAddBtn">+ Add page</button></div>`;
+  }
   stage.innerHTML = sheets;
   $("#docTitle").dataset.pages = total;
   wireDocInteractions();
+  wireGridLayers();
   applySearchHighlight();
   syncRenderedTabs(stage);
   scheduleOutlineUpdate();
@@ -4350,7 +4225,8 @@ function scheduleOutlineUpdate() {
 
 stage.addEventListener("scroll", () => {
   hideTableMenu();
-  if (VIEW === "reflow" || VIEW === "page" || VIEW === "canvas") scheduleOutlineUpdate();
+  hideGridAddMenu();
+  if (VIEW === "reflow" || VIEW === "page") scheduleOutlineUpdate();
 }, { passive: true });
 window.addEventListener("resize", () => {
   if (VIEW === "page" && DISPLAY_MODE === "fit" && DOC) render();
@@ -4648,12 +4524,17 @@ function setEditing(on) {
   document.body.classList.toggle("editing", on);
   $("#editBtn").setAttribute("aria-pressed", on ? "true" : "false");
   $("#editBtn").textContent = on ? "Done editing" : "Edit";
-  $("#fmtbar").hidden = !(on && DOC && VIEW !== "canvas");
-  if (!on) $("#addMenu").hidden = true;
+  $("#fmtbar").hidden = !(on && DOC);
+  if (!on) {
+    $("#addMenu").hidden = true;
+    hideGridAddMenu();
+    GRID_SELECTED = null;
+    DRAW_ACTIVE = null;
+    DRAW_TEXT_EDIT = null;
+  }
   if (!on && VIEW === "source") { VIEW = "reflow"; syncToggle(); }
   if (on && VIEW === "structure") { VIEW = "reflow"; syncToggle(); }
   if (on && VIEW === "reflow") { VIEW = "page"; syncToggle(); }
-  if (on && VIEW === "canvas") { CANVAS_TOOL = CANVAS_TOOL || "select"; }
   updateHistoryButtons();
   render();
 }
@@ -4663,8 +4544,8 @@ $("#editBtn").addEventListener("click", () => setEditing(!EDITING));
 $("#newBtn").addEventListener("click", () => newDocument());
 const newDocLink = $("#newDocLink");
 if (newDocLink) newDocLink.addEventListener("click", e => { e.preventDefault(); newDocument(); });
-const newCanvasLink = $("#newCanvasLink");
-if (newCanvasLink) newCanvasLink.addEventListener("click", e => { e.preventDefault(); newCanvasDocument(); });
+const newBlankPageLink = $("#newBlankPageLink");
+if (newBlankPageLink) newBlankPageLink.addEventListener("click", e => { e.preventDefault(); newBlankPage(); });
 $("#docTitle").addEventListener("click", () => beginTitleEdit());
 $("#docTitle").addEventListener("keydown", e => {
   if (!TITLE_EDITING) return;
@@ -5424,12 +5305,43 @@ function footnotesToHTML() {
   return `<section class="footnotes"><hr><h2>Notes</h2><ol>${items}</ol></section>`;
 }
 
+// Freely placed (grid/fixed) elements export as absolutely positioned items inside
+// fixed-size page containers, so the exported HTML/PDF matches the page editor.
+function placedPagesToHTML(forPrint) {
+  const placed = DOC.nodes.filter(isPlacedNode);
+  if (!placed.length) return "";
+  const g = gridGeometry();
+  const byPage = new Map();
+  for (const n of placed) {
+    const p = n.placement.page ?? 0;
+    if (!byPage.has(p)) byPage.set(p, []);
+    byPage.get(p).push(n);
+  }
+  const pageStyle = forPrint
+    ? "position:relative;overflow:hidden;page-break-after:always;break-after:page;"
+    : "position:relative;overflow:hidden;margin:28px auto;border:1px solid #ddd;box-shadow:0 2px 10px rgba(0,0,0,.08);background:#fff;";
+  let out = "";
+  for (const pageIdx of [...byPage.keys()].sort((a, b) => a - b)) {
+    const items = byPage.get(pageIdx).map(n => {
+      const b = placedBoundsPt(n, g);
+      const h = b.h != null ? `height:${b.h}pt;` : "";
+      const inner = n.type === "vector" ? renderVector(n, { sketch: true }) : nodeToHTML(n);
+      return `<div class="fxd-grid-item" style="left:${b.x}pt;top:${b.y}pt;width:${b.w}pt;${h}">${inner}</div>`;
+    }).join("\n");
+    out += `<section class="fxd-grid-page" data-page="${pageIdx}" style="${pageStyle}width:${g.pageW}pt;height:${g.pageH}pt">\n${items}\n</section>\n`;
+  }
+  return out;
+}
+
 function toHTML(opts = {}) {
   reindex();
   const forPrint = !!opts.forPrint;
   const meta = DOC.meta || {};
   const title = htmlEsc(meta.title || "Untitled");
-  const body = DOC.nodes.map(nodeToHTML).join("\n") + footnotesToHTML();
+  const flowNodes = DOC.nodes.filter(n => !isPlacedNode(n));
+  const body = flowNodes.map(nodeToHTML).join("\n")
+    + footnotesToHTML()
+    + placedPagesToHTML(forPrint);
 
   // page geometry from the document spec, converted to a CSS @page size + margins
   const pg = DOC.page || { width: 612, height: 792, unit: "pt", margins: {} };
@@ -5472,6 +5384,10 @@ function toHTML(opts = {}) {
     thead th { border-bottom: 2px solid #999; }
     tfoot td { border-top: 2px solid #999; border-bottom: none; }
     figure { margin: 1.2em 0; } figcaption { font-size: .85em; color: #555; font-family: -apple-system, system-ui, sans-serif; margin-top: .4em; }
+    .fxd-grid-item { position: absolute; box-sizing: border-box; }
+    .fxd-grid-item svg { display: block; width: 100%; height: 100%; overflow: visible; stroke-linecap: round; stroke-linejoin: round; }
+    .fxd-grid-item > h1, .fxd-grid-item > h2, .fxd-grid-item > h3,
+    .fxd-grid-item > p, .fxd-grid-item > ul, .fxd-grid-item > ol { margin-top: 0; }
     .footnotes { margin-top: 2.5em; font-size: .85em; color: #444; }
     .footnotes hr { border: none; border-top: 1px solid #ccc; }
     sup.fnref a { text-decoration: none; }
@@ -5568,31 +5484,26 @@ document.addEventListener("keydown", e => {
     $("#file").click();
     return;
   }
-  if (VIEW === "canvas" && EDITING) {
+  if (VIEW === "page" && EDITING) {
     const t = e.target;
     const inInput = t && (t.isContentEditable || t.tagName === "INPUT" || t.tagName === "TEXTAREA");
-    if ((e.key === "Delete" || e.key === "Backspace") && CANVAS_SELECTED && !inInput) {
-      e.preventDefault();
-      canvasDeleteSelected();
-      return;
-    }
-    if (!inInput && !e.metaKey && !e.ctrlKey && !e.altKey) {
-      const toolMap = { v: "select", p: "pen", r: "rect", e: "ellipse", a: "arrow", t: "text", g: null };
-      if (e.key === "g") {
-        CANVAS_SHOW_GRID = !CANVAS_SHOW_GRID;
-        localStorage.setItem("fxd-canvas-grid", CANVAS_SHOW_GRID ? "true" : "false");
-        render(); return;
+    if (!inInput) {
+      if ((e.key === "Delete" || e.key === "Backspace") && GRID_SELECTED && !DRAW_ACTIVE) {
+        e.preventDefault();
+        deleteGridNode(GRID_SELECTED);
+        return;
       }
       if (e.key === "Escape") {
-        if (CANVAS_TEXT_EDIT) return;
-        CANVAS_SELECTED = null;
-        CANVAS_TOOL = "select";
-        render(); return;
+        hideGridAddMenu();
+        if (DRAW_ACTIVE) { DRAW_ACTIVE = null; DRAW_TEXT_EDIT = null; render(); return; }
+        if (GRID_SELECTED) { setGridSelection(null); return; }
       }
-      const newTool = toolMap[e.key];
-      if (newTool !== undefined && newTool !== null) {
-        CANVAS_TOOL = newTool;
-        render(); return;
+      if (DRAW_ACTIVE && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        const toolMap = { p: "pen", r: "rect", e: "ellipse", a: "arrow", t: "text" };
+        if (toolMap[e.key]) {
+          DRAW_TOOL = toolMap[e.key];
+          render(); return;
+        }
       }
     }
   }

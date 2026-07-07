@@ -367,7 +367,7 @@
           "description": "Optional drawing-editor metadata. Readers that support interactive drawing use this to re-open shapes with the right tool semantics; it never affects static rendering.",
           "additionalProperties": false,
           "properties": {
-            "kind": { "type": "string", "enum": ["rect", "ellipse", "arrow", "pen", "text", "shape"], "description": "Which drawing tool created this vector." },
+            "kind": { "type": "string", "enum": ["drawing", "rect", "ellipse", "arrow", "pen", "text", "shape"], "description": "What this vector represents to a drawing editor: a whole drawing surface, or a single legacy shape." },
             "ax": { "type": "number", "description": "Arrow start x (element-local pt)." },
             "ay": { "type": "number", "description": "Arrow start y (element-local pt)." },
             "bx": { "type": "number", "description": "Arrow end x (element-local pt)." },
