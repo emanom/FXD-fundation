@@ -1,0 +1,81 @@
+{
+  "version": "1.0",
+  "profile": "FXD-Tables",
+  "meta": {
+    "title": "Quarterly Revenue Report",
+    "authors": ["Manny"],
+    "language": "en-AU",
+    "generator": "fxd-writer/0.1",
+    "summary": "Q1-Q2 revenue by region with a computed total."
+  },
+  "styles": {
+    "tokens": { "accent": "#378ADD", "ink": "#04342C" },
+    "typeScale": {
+      "h1": { "size": 24, "weight": 700, "color": "$ink" },
+      "body": { "size": 11, "weight": 400, "lineHeight": 1.5 }
+    }
+  },
+  "page": {
+    "width": 612, "height": 792, "unit": "pt",
+    "margins": { "top": 72, "right": 72, "bottom": 72, "left": 72 },
+    "grid": { "cols": 12, "rows": 20, "gap": 8 }
+  },
+  "datasets": {
+    "revenue": {
+      "columns": [
+        { "id": "region", "name": "Region", "type": "text" },
+        { "id": "q1", "name": "Q1", "type": "currency", "format": "AUD", "aggregate": "sum" },
+        { "id": "q2", "name": "Q2", "type": "currency", "format": "AUD", "aggregate": "sum" },
+        { "id": "total", "name": "Total", "type": "formula" }
+      ],
+      "rows": [
+        { "region": { "value": "APAC" }, "q1": { "value": 1200 }, "q2": { "value": 1500 }, "total": { "formula": "=q1+q2" } },
+        { "region": { "value": "EMEA" }, "q1": { "value": 800 },  "q2": { "value": 950 },  "total": { "formula": "=q1+q2" } }
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "id": "h_intro",
+      "type": "heading",
+      "level": 1,
+      "style": "h1",
+      "index": ["revenue", "report"],
+      "content": [ { "type": "text", "text": "Quarterly Revenue Report" } ]
+    },
+    {
+      "id": "p_lead",
+      "type": "paragraph",
+      "style": "body",
+      "content": [
+        { "type": "text", "text": "Revenue grew across both regions this half. See " },
+        { "type": "ref", "text": "Table 1", "target": "fig_tbl" },
+        { "type": "text", "text": " for the breakdown." },
+        { "type": "footnoteMarker", "target": "fn_1" }
+      ]
+    },
+    {
+      "id": "fig_tbl",
+      "type": "figure",
+      "label": "Table 1",
+      "content": {
+        "id": "tbl_rev",
+        "type": "table",
+        "dataset": "revenue",
+        "sortable": true,
+        "reorderableColumns": true,
+        "defaultSort": { "column": "total", "dir": "desc" }
+      },
+      "caption": [ { "type": "text", "text": "Revenue by region (AUD, thousands)." } ]
+    },
+    {
+      "id": "fn_1",
+      "type": "footnote",
+      "content": [ { "type": "text", "text": "Figures are unaudited." } ]
+    }
+  ],
+  "index": {
+    "outline": [ { "nodeId": "h_intro", "level": 1, "title": "Quarterly Revenue Report" } ],
+    "entries": [ { "term": "revenue", "nodes": ["h_intro"] } ]
+  }
+}

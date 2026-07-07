@@ -1,0 +1,514 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://fxd.format/schema/fxd-core-1.0.json",
+  "title": "FXD-Core Document",
+  "description": "FXD conformance profiles. FXD-Core: text, hierarchy, footnotes, indexes, images, vectors, and data-model tables with literal cell values. FXD-Tables extends Core with formula cells (optional evaluation). The semantic layer is the source of truth; the layout layer is derived.",
+  "type": "object",
+  "required": ["version", "profile", "page", "nodes"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "type": "string",
+      "const": "1.0",
+      "description": "FXD format version."
+    },
+    "profile": {
+      "type": "string",
+      "enum": ["FXD-Core", "FXD-Media", "FXD-Tables"],
+      "description": "Conformance profile. FXD-Core is the base inert profile. FXD-Tables adds formula cell evaluation."
+    },
+    "engine": {
+      "type": "string",
+      "description": "Pinned layout engine version for deterministic rendering. Optional in authoring, required when a layout layer is present.",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "meta": { "$ref": "#/$defs/meta" },
+    "styles": { "$ref": "#/$defs/styles" },
+    "page": { "$ref": "#/$defs/pageSpec" },
+    "datasets": {
+      "type": "object",
+      "description": "Named table datasets, kept separate from the body for independent streaming. Keyed by dataset id.",
+      "additionalProperties": { "$ref": "#/$defs/dataset" }
+    },
+    "nodes": {
+      "type": "array",
+      "description": "Ordered list of top-level nodes in reading order. Section headings may optionally carry nested `children`; when absent, reading order is this flat array.",
+      "items": { "$ref": "#/$defs/node" }
+    },
+    "index": { "$ref": "#/$defs/indexSpec" }
+  },
+
+  "$defs": {
+
+    "meta": {
+      "type": "object",
+      "description": "Document-level metadata.",
+      "additionalProperties": true,
+      "properties": {
+        "title": { "type": "string" },
+        "authors": { "type": "array", "items": { "type": "string" } },
+        "language": { "type": "string", "description": "BCP-47 tag, e.g. en-AU." },
+        "created": { "type": "string", "format": "date-time" },
+        "modified": { "type": "string", "format": "date-time" },
+        "generator": { "type": "string", "description": "Tool/agent that produced the file." },
+        "summary": { "type": "string", "description": "Precomputed plain-text summary for cheap machine ingestion (llms.txt-style)." },
+        "topics": { "type": "array", "items": { "type": "string" }, "description": "Topic tags for downstream agents and search." },
+        "entities": { "type": "array", "items": { "type": "string" }, "description": "Named entities referenced in the document." },
+        "agent-hints": { "type": "object", "description": "Structured hints for AI pipelines (e.g. preferred chunking, sensitivity)." }
+      }
+    },
+
+    "styles": {
+      "type": "object",
+      "description": "Design tokens and named styles. Layout resolves these into concrete values.",
+      "additionalProperties": false,
+      "properties": {
+        "tokens": {
+          "type": "object",
+          "description": "Theme tokens (colors, spacing) referenced by name as $token elsewhere.",
+          "additionalProperties": { "type": "string" }
+        },
+        "typeScale": {
+          "type": "object",
+          "description": "Named text styles keyed by name (e.g. h1, body, caption).",
+          "additionalProperties": { "$ref": "#/$defs/textStyle" }
+        }
+      }
+    },
+
+    "textStyle": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "family": { "type": "string" },
+        "size": { "type": "number", "description": "Point size." },
+        "weight": { "type": "integer", "enum": [100,200,300,400,500,600,700,800,900] },
+        "italic": { "type": "boolean" },
+        "color": { "type": "string", "description": "Hex or $token reference." },
+        "lineHeight": { "type": "number" },
+        "letterSpacing": { "type": "number" }
+      }
+    },
+
+    "pageSpec": {
+      "type": "object",
+      "description": "Physical page geometry and default grid.",
+      "required": ["width", "height", "unit"],
+      "additionalProperties": false,
+      "properties": {
+        "width": { "type": "number", "exclusiveMinimum": 0 },
+        "height": { "type": "number", "exclusiveMinimum": 0 },
+        "unit": { "type": "string", "enum": ["pt", "px", "mm", "in"] },
+        "margins": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "top": { "type": "number" }, "right": { "type": "number" },
+            "bottom": { "type": "number" }, "left": { "type": "number" }
+          }
+        },
+        "grid": { "$ref": "#/$defs/gridSpec" },
+        "header": { "$ref": "#/$defs/pageBandSpec", "description": "Running header on every page (page view / print)." },
+        "footer": { "$ref": "#/$defs/pageBandSpec", "description": "Running footer on every page (page view / print)." }
+      }
+    },
+
+    "pageBandSpec": {
+      "type": "object",
+      "description": "A running header or footer band. Use left/center/right zones, or a single content array with align. Text runs may include {page}, {pages}, {title}, and {author}.",
+      "additionalProperties": false,
+      "properties": {
+        "left": { "type": "array", "items": { "$ref": "#/$defs/inlineRun" } },
+        "center": { "type": "array", "items": { "$ref": "#/$defs/inlineRun" } },
+        "right": { "type": "array", "items": { "$ref": "#/$defs/inlineRun" } },
+        "content": { "type": "array", "items": { "$ref": "#/$defs/inlineRun" }, "description": "Single-zone band (alternative to left/center/right)." },
+        "align": { "type": "string", "enum": ["left", "center", "right"], "default": "center", "description": "Alignment when using content." },
+        "border": { "type": "boolean", "default": true, "description": "Draw a rule separating the band from the body." }
+      }
+    },
+
+    "gridSpec": {
+      "type": "object",
+      "description": "Optional layout grid that nodes may snap or bind to.",
+      "required": ["cols", "rows"],
+      "additionalProperties": false,
+      "properties": {
+        "cols": { "type": "integer", "minimum": 1 },
+        "rows": { "type": "integer", "minimum": 1 },
+        "gap": { "type": "number", "minimum": 0 }
+      }
+    },
+
+    "placement": {
+      "type": "object",
+      "description": "How a node is positioned. A node flows in reading order unless it carries fixed coords or a grid binding. The three modes can combine: a grid binding resolves to coords, then offset is applied.",
+      "additionalProperties": false,
+      "properties": {
+        "mode": { "type": "string", "enum": ["flow", "fixed", "grid"], "default": "flow" },
+        "page": { "type": "integer", "minimum": 0, "description": "Target page for fixed/grid placement." },
+        "x": { "type": "number" }, "y": { "type": "number" },
+        "w": { "type": "number" }, "h": { "type": "number" },
+        "col": { "type": "integer", "minimum": 0 },
+        "row": { "type": "integer", "minimum": 0 },
+        "colSpan": { "type": "integer", "minimum": 1, "default": 1 },
+        "rowSpan": { "type": "integer", "minimum": 1, "default": 1 }
+      }
+    },
+
+    "node": {
+      "type": "object",
+      "description": "Base node. Discriminated by `type`.",
+      "required": ["id", "type"],
+      "properties": {
+        "id": { "type": "string", "description": "Stable, document-unique node id. Survives edits; used for refs and diffing.", "minLength": 1 },
+        "type": { "type": "string" },
+        "placement": { "$ref": "#/$defs/placement" },
+        "style": { "type": "string", "description": "Name of a typeScale style to apply." },
+        "align": { "type": "string", "enum": ["left", "center", "right", "justify"], "description": "Horizontal text alignment for block content." },
+        "ui": { "$ref": "#/$defs/uiHints" },
+        "index": {
+          "type": "array",
+          "description": "Back-of-book index entry terms this node should appear under.",
+          "items": { "type": "string" }
+        },
+        "provenance": { "$ref": "#/$defs/provenance" }
+      },
+      "oneOf": [
+        { "$ref": "#/$defs/headingNode" },
+        { "$ref": "#/$defs/paragraphNode" },
+        { "$ref": "#/$defs/listNode" },
+        { "$ref": "#/$defs/imageNode" },
+        { "$ref": "#/$defs/vectorNode" },
+        { "$ref": "#/$defs/tableNode" },
+        { "$ref": "#/$defs/footnoteNode" },
+        { "$ref": "#/$defs/figureNode" },
+        { "$ref": "#/$defs/codeblockNode" }
+      ]
+    },
+
+    "provenance": {
+      "type": "object",
+      "description": "Optional per-node origin metadata for auditing human vs machine-generated content.",
+      "additionalProperties": false,
+      "properties": {
+        "source": { "type": "string" },
+        "author": { "type": "string" },
+        "generatedBy": { "type": "string" },
+        "timestamp": { "type": "string", "format": "date-time" }
+      }
+    },
+
+    "uiHints": {
+      "type": "object",
+      "description": "Optional presentation hints for interactive readers. These hints never alter canonical reading order: nodes remain sequential in `nodes[]` and must render sequentially when hints are unsupported.",
+      "additionalProperties": false,
+      "properties": {
+        "group": { "type": "string", "description": "Reader-defined grouping key for related nodes (e.g. tabset or accordion group)." },
+        "role": { "type": "string", "enum": ["tab", "tablist", "tabpanel", "accordion", "accordion-item", "accordion-panel"], "description": "Optional UI role hint for enhanced presentation." },
+        "label": { "type": "string", "description": "Display label for a tab/accordion item in interactive views." },
+        "defaultOpen": { "type": "boolean", "description": "Hint for initial open state in accordion-like presentations." },
+        "defaultSelected": { "type": "boolean", "description": "Hint for initial selected state in tab-like presentations." }
+      }
+    },
+
+    "inlineRun": {
+      "type": "object",
+      "description": "A run of inline content within a block. Text, links, references, footnote markers, inline math/code.",
+      "required": ["type"],
+      "oneOf": [
+        {
+          "properties": {
+            "type": { "const": "text" },
+            "text": { "type": "string" },
+            "weight": { "type": "integer", "enum": [100,200,300,400,500,600,700,800,900] },
+            "italic": { "type": "boolean" },
+            "underline": { "type": "boolean" },
+            "strike": { "type": "boolean" },
+            "sub": { "type": "boolean" },
+            "sup": { "type": "boolean" },
+            "color": { "type": "string" },
+            "code": { "type": "boolean" }
+          },
+          "required": ["type", "text"],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "type": { "const": "link" },
+            "text": { "type": "string" },
+            "href": { "type": "string", "description": "External URL." }
+          },
+          "required": ["type", "text", "href"],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "type": { "const": "ref" },
+            "text": { "type": "string", "description": "Display text, e.g. 'Figure 3'." },
+            "target": { "type": "string", "description": "Node id this cross-reference points to." }
+          },
+          "required": ["type", "target"],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "type": { "const": "footnoteMarker" },
+            "target": { "type": "string", "description": "id of the footnote node this marker links to." }
+          },
+          "required": ["type", "target"],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "type": { "const": "math" },
+            "tex": { "type": "string", "description": "Inline math in TeX notation." }
+          },
+          "required": ["type", "tex"],
+          "additionalProperties": false
+        },
+        {
+          "properties": {
+            "type": { "const": "break" }
+          },
+          "required": ["type"],
+          "additionalProperties": false,
+          "description": "A soft line break within a block (renders as <br>), distinct from a paragraph boundary."
+        },
+        {
+          "properties": {
+            "type": { "const": "image" },
+            "src": { "type": "string", "description": "Path into assets/ or an external URL." },
+            "alt": { "type": "string", "description": "Accessibility text." },
+            "width": { "type": "number", "exclusiveMinimum": 0 },
+            "height": { "type": "number", "exclusiveMinimum": 0 }
+          },
+          "required": ["type", "src", "alt"],
+          "additionalProperties": false,
+          "description": "Inline image run (e.g. a logo in a page header)."
+        }
+      ]
+    },
+
+    "headingNode": {
+      "properties": {
+        "type": { "const": "heading" },
+        "level": { "type": "integer", "minimum": 1, "maximum": 6 },
+        "content": { "type": "array", "items": { "$ref": "#/$defs/inlineRun" } },
+        "children": {
+          "type": "array",
+          "description": "Optional nested blocks belonging to this section. When present, these blocks are structurally contained under the heading.",
+          "items": { "$ref": "#/$defs/node" }
+        }
+      },
+      "required": ["type", "level", "content"]
+    },
+
+    "codeblockNode": {
+      "properties": {
+        "type": { "const": "codeblock" },
+        "lang": { "type": "string", "description": "Language identifier (e.g. javascript, python)." },
+        "text": { "type": "string", "description": "Source code text." }
+      },
+      "required": ["type", "text"]
+    },
+
+    "paragraphNode": {
+      "properties": {
+        "type": { "const": "paragraph" },
+        "content": { "type": "array", "items": { "$ref": "#/$defs/inlineRun" } }
+      },
+      "required": ["type", "content"]
+    },
+
+    "listNode": {
+      "properties": {
+        "type": { "const": "list" },
+        "ordered": { "type": "boolean", "default": false },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "description": "Each item is an array of inline runs.",
+            "items": { "$ref": "#/$defs/inlineRun" }
+          }
+        }
+      },
+      "required": ["type", "items"]
+    },
+
+    "imageNode": {
+      "properties": {
+        "type": { "const": "image" },
+        "src": { "type": "string", "description": "Path into assets/ or a content-hash ref." },
+        "alt": { "type": "string", "description": "Accessibility text. Required for conformance." },
+        "variants": {
+          "type": "array",
+          "description": "Responsive/progressive alternates.",
+          "items": {
+            "type": "object",
+            "required": ["src", "width"],
+            "properties": {
+              "src": { "type": "string" },
+              "width": { "type": "integer" }
+            }
+          }
+        }
+      },
+      "required": ["type", "src", "alt"]
+    },
+
+    "vectorNode": {
+      "properties": {
+        "type": { "const": "vector" },
+        "alt": { "type": "string" },
+        "viewBox": { "type": "string", "description": "minX minY width height." },
+        "shapes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": { "type": "string", "enum": ["path", "rect", "line", "circle", "ellipse", "text"], "description": "Shape primitive; defaults to path when omitted." },
+              "d": { "type": "string", "description": "Path geometry (SVG path-data subset), for type=path." },
+              "x": { "type": "number" }, "y": { "type": "number" },
+              "x1": { "type": "number" }, "y1": { "type": "number" },
+              "x2": { "type": "number" }, "y2": { "type": "number" },
+              "width": { "type": "number" }, "height": { "type": "number" },
+              "rx": { "type": "number" }, "ry": { "type": "number" },
+              "cx": { "type": "number" }, "cy": { "type": "number" }, "r": { "type": "number" },
+              "text": { "type": "string", "description": "Text content, for type=text." },
+              "fontSize": { "type": "number" },
+              "fill": { "type": "string" },
+              "stroke": { "type": "string" },
+              "strokeWidth": { "type": "number" }
+            }
+          }
+        }
+      },
+      "required": ["type", "shapes"]
+    },
+
+    "figureNode": {
+      "description": "A captioned container wrapping an image/vector/table with a caption and number.",
+      "properties": {
+        "type": { "const": "figure" },
+        "label": { "type": "string", "description": "e.g. 'Figure 3'. Targetable by refs." },
+        "content": { "$ref": "#/$defs/node" },
+        "caption": { "type": "array", "items": { "$ref": "#/$defs/inlineRun" } }
+      },
+      "required": ["type", "content"]
+    },
+
+    "footnoteNode": {
+      "properties": {
+        "type": { "const": "footnote" },
+        "content": { "type": "array", "items": { "$ref": "#/$defs/inlineRun" } }
+      },
+      "required": ["type", "content"]
+    },
+
+    "dataset": {
+      "type": "object",
+      "description": "Tabular data backing a table node. Separated so large tables stream independently.",
+      "required": ["columns", "rows"],
+      "additionalProperties": false,
+      "properties": {
+        "columns": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/column" }
+        },
+        "rows": {
+          "type": "array",
+          "description": "Each row is a map of columnId -> cell.",
+          "items": {
+            "type": "object",
+            "additionalProperties": { "$ref": "#/$defs/cell" }
+          }
+        },
+        "resolved": {
+          "type": "object",
+          "description": "Optional pack-time cache of computed cell values (A1 addr -> value). Writers may include this for faster first paint; it is not part of the editable semantic model.",
+          "additionalProperties": true
+        }
+      }
+    },
+
+    "column": {
+      "type": "object",
+      "required": ["id", "type"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "description": "Stable column id, referenced by cells and formulas." },
+        "name": { "type": "string", "description": "Display header." },
+        "type": { "type": "string", "enum": ["text", "number", "currency", "date", "boolean", "formula"] },
+        "format": { "type": "string", "description": "Display format hint, e.g. currency code or date pattern." },
+        "width": { "type": "number" },
+        "aggregate": { "type": "string", "enum": ["sum", "avg", "count", "min", "max"], "description": "Optional footer aggregate." }
+      }
+    },
+
+    "cell": {
+      "type": "object",
+      "description": "A single table cell. FXD-Core: literal value only. FXD-Tables: may also hold a formula string (evaluation is optional for conforming readers).",
+      "additionalProperties": false,
+      "properties": {
+        "value": { "description": "Literal value (string|number|boolean)." },
+        "formula": { "type": "string", "description": "FXD-Tables extension: formula beginning with '='. Core readers may expose this as raw text without evaluation." },
+        "addr": { "type": "string", "description": "Explicit A1-style address override." }
+      }
+    },
+
+    "tableNode": {
+      "properties": {
+        "type": { "const": "table" },
+        "dataset": { "type": "string", "description": "Key into the top-level datasets map." },
+        "caption": { "type": "array", "items": { "$ref": "#/$defs/inlineRun" } },
+        "frozenHeader": { "type": "boolean", "default": true },
+        "frozenColumns": { "type": "integer", "minimum": 0, "default": 0 },
+        "sortable": { "type": "boolean", "default": true },
+        "reorderableColumns": { "type": "boolean", "default": true },
+        "defaultSort": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "column": { "type": "string" },
+            "dir": { "type": "string", "enum": ["asc", "desc"] }
+          }
+        }
+      },
+      "required": ["type", "dataset"]
+    },
+
+    "indexSpec": {
+      "type": "object",
+      "description": "Generated navigation. Outline is built from headings; entries are the back-of-book index.",
+      "additionalProperties": false,
+      "properties": {
+        "outline": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["nodeId", "level"],
+            "properties": {
+              "nodeId": { "type": "string" },
+              "level": { "type": "integer" },
+              "title": { "type": "string" }
+            }
+          }
+        },
+        "entries": {
+          "type": "array",
+          "description": "Index term -> list of node ids where it appears.",
+          "items": {
+            "type": "object",
+            "required": ["term", "nodes"],
+            "properties": {
+              "term": { "type": "string" },
+              "nodes": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    }
+  }
+}

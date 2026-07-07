@@ -1,0 +1,412 @@
+# FXD — Foundation (schema, tooling, Pandoc bridge)
+
+Reference implementation of the **FXD (Flexible eXchange Document)** format: a ZIP-of-JSON
+semantic document model with stable node IDs, typed table datasets, integrity manifest,
+and a Pandoc conversion path. Code is Apache 2.0; the specification is CC-BY 4.0
+(see `LICENSE` and `SPEC-LICENSE`).
+
+**Strategic direction:** FXD is a Pandoc-aligned output format. Use Pandoc's 45+ input
+readers to produce `.fxd`; FXD adds typed tables, enforced IDs, content-addressed assets,
+and SHA-256 integrity on top.
+
+```bash
+npm test                  # 151 tests across all JS modules
+npm run validate          # validate sample against schema
+npm run corpus:build      # build conformance corpus
+npm run fixtures:rebuild  # regenerate reader test fixture from writer
+npm run convert -- corpus/sources/minimal.md -o out.fxd
+npm run api               # reader + conversion API on http://localhost:3920
+pandoc doc.md -t pandoc/fxd-writer.lua -o doc.fxd
+```
+
+## What's here
+
+```
+fxd-foundation/
+├── schema/
+│   ├── fxd-core.schema.json   # FXD JSON Schema (CC-BY 4.0)
+│   └── sample.fxd.json
+├── engine/
+│   └── fxd-formula-engine.mjs # FXD-Tables extension: formula evaluation
+├── writer/
+│   ├── fxd-writer.mjs         # Build & package .fxd containers
+│   └── index-derive.mjs       # Auto back-of-book index terms from headings
+├── reader/
+│   └── index.html             # Browser reader + editor
+├── editor/
+│   └── fxd-editor.mjs         # Programmatic edit API
+├── layout/
+│   ├── fxd-layout.mjs         # Deterministic pagination (Latin scripts)
+│   └── layout-cache.mjs       # layout/pages.bin encode/decode
+├── pandoc/
+│   ├── fxd-writer.lua         # Pandoc custom writer → .fxd
+│   ├── fxd-reader.lua         # Pandoc custom reader (FXD → AST)
+│   ├── promote-headings.lua   # DOCX/ODT: Title styles + numbered lines → headings
+│   └── pack-json.mjs          # JSON model → zip packer
+├── pandoc-fxd/                # Haskell reader/writer (upstream PR path)
+├── conversion/
+│   └── convert.mjs            # Shared convert logic (Pandoc + pdftotext)
+├── cli/
+│   └── convert-to-fxd.mjs     # fxd-convert CLI
+├── api/
+│   └── server.mjs             # Local REST conversion API (:3920)
+├── corpus/
+│   ├── build.mjs              # 10-file conformance corpus
+│   └── files/                 # Generated .fxd test files
+└── validate.mjs
+```
+
+## Conversion CLI & API
+
+Convert documents to `.fxd` via Pandoc (PDF via `pdftotext` → Pandoc).
+
+**CLI:**
+```bash
+npm run convert -- report.docx -o report.fxd
+# or after npm link: fxd-convert notes.md
+```
+
+**Local API + web reader** (Phase 3 MVP):
+```bash
+npm run api   # http://localhost:3920 — reader UI + POST /convert
+
+# Open http://localhost:3920 in a browser and use **Open** to load .fxd or convert
+# Markdown, Word, HTML, LaTeX, PDF, etc. in one step (POST /convert on same origin).
+
+curl -X POST http://localhost:3920/convert \
+  -H "X-Filename: minimal.md" \
+  --data-binary @corpus/sources/minimal.md \
+  -o out.fxd
+```
+
+Supported inputs: `md`, `html`, `docx`, `latex`, `rst`, `org`, `odt`, `epub`, `txt`, `pdf`.
+
+Requires **pandoc**; **pdftotext** (poppler) for PDF.
+
+**Word / ODT import:** `promote-headings.lua` runs automatically for `docx` and `odt`.
+It promotes Word Title/Subtitle custom styles, numbered section lines (`1. Executive Summary`),
+single-item ordered lists that look like section titles, and (for cover pages) the first two
+short title lines to headings so the reader **outline** populates. On pack, headings without
+explicit `index` tags get **auto-derived back-of-book index terms** (section numbers stripped;
+em-dash subtitles split).
+
+## (1) FXD-Core schema
+
+A JSON Schema (draft 2020-12) defining the **semantic layer** — the editable source
+of truth from which fixed layout is later derived. Highlights:
+
+- **Node model**: `heading` (optional `children` for section nesting), `paragraph`,
+  `codeblock`, `list`, `image`, `vector`, `table`, `figure`, `footnote`. Every node has a
+  stable `id` (for refs + diffing).
+- **Inline runs**: text with styling, `link`, `ref`, `footnoteMarker`, inline `math`.
+- **Tables as data**: a `table` node points at a named dataset. Cells hold a literal
+  `value` in `FXD-Core`; `FXD-Tables` adds `formula` cells evaluated by the engine.
+- **Profiles**: `FXD-Core` (inert base), `FXD-Media`, `FXD-Tables` (formula evaluation).
+- **AI metadata**: `meta.topics`, `meta.entities`, `meta.agent-hints` for downstream agents.
+- **UI hints (optional)**: nodes may include `ui` presentation hints (`group`, `role`,
+  `label`, `defaultOpen`, `defaultSelected`) for interactive readers (tabs/accordions).
+  These hints are non-canonical: `nodes[]` remains sequential source-of-truth and
+  unsupported readers must render in plain reading order.
+
+Validate:
+```bash
+node validate.mjs        # -> "SAMPLE VALID against FXD-Core schema"
+```
+
+## (2) Formula engine (`FXD-Tables` extension)
+
+A dependency-graph evaluator for table cells. Pure ESM, zero runtime deps.
+
+Pipeline: **tokenize → Pratt parse → AST → collect deps → topological sort
+(Kahn) → evaluate in order**. Cycles are detected and yield `#CYCLE!`; errors
+(`#DIV/0!`, `#VALUE!`, `#NAME?`, `#REF!`, `#ERROR!`) propagate through dependents.
+Bad user input never throws.
+
+Supported: `+ - * / ^`, unary minus, parentheses, comparisons (`= <> < <= > >=`),
+string concat (`&`), `SUM AVG COUNT MIN MAX ROUND ABS IF`, A1 refs (`A1`, `$A$1`),
+ranges (`A1:B3`), and dataset column-id refs (`=q1+q2`, rewritten per row).
+
+Public API:
+```js
+import { Workbook, evalFormula } from "./fxd-formula-engine.mjs";
+
+// One-off:
+evalFormula("=SUM(A1:A3)", { A1: 1, A2: 2, A3: 3 });   // 6
+
+// Stateful workbook:
+const wb = new Workbook();
+wb.setValue("A1", 10);
+wb.setFormula("A2", "=A1*2");
+wb.get("A2");                                            // 20
+
+// From an FXD dataset:
+wb.loadDataset(doc.datasets.revenue).recompute();
+wb.get("D1");                                            // computed total
+```
+
+Run tests / demo:
+```bash
+cd engine && node --test    # 21 passing
+node engine/demo.mjs        # evaluates sample.fxd.json totals -> 2700, 1750
+```
+
+## (3) Writer library
+
+A fluent builder that turns an authoring API into a packaged `.fxd` file.
+
+Pipeline: **builder API → semantic model → derive index (outline + back-of-book)
+→ resolve formulas (via the engine) → validate against the schema → zip container
+with integrity manifest.**
+
+```js
+import { FxdDocument, text, ref, fnMarker } from "./fxd-writer.mjs";
+
+const d = new FxdDocument({ title: "Quarterly Revenue Report", authors: ["Manny"] });
+d.heading(1, "Quarterly Revenue Report", { index: ["revenue"] });
+const fn = d.footnote("Figures are unaudited.");
+d.dataset("revenue", columns, rows);              // rows may contain {formula:"=q1+q2"}
+const tbl = d.table("revenue", { sortable: true });
+d.paragraph([ text("See "), ref(figId, "Table 1"), fnMarker(fn) ]);
+
+const buf = await d.pack({ pretty: true });        // -> validated zip Buffer
+```
+
+Container layout produced (matches the format plan):
+```
+sample.fxd (zip)
+├── manifest.json            # format/version/profile + integrity hashes of every part
+├── model/document.json      # body nodes, meta, styles, page (datasets stripped out)
+├── model/data/<key>.json    # each dataset split out for independent streaming
+├── index/outline.json       # derived from headings
+├── index/entries.json       # back-of-book index (node.index tags + auto from headings)
+├── layout/pages.bin         # cached deterministic layout (engine version pinned)
+└── assets/<hash>.<ext>      # content-addressed, deduped
+```
+
+Key behaviours, all covered by tests:
+- **Auto IDs** when not supplied; **outline derived** from headings; **index entries**
+  from explicit `node.index` tags or auto-derived heading titles (`index-derive.mjs`).
+- **Formulas resolved** at pack time; resolved values cached per dataset (`datasets.<key>.resolved`, optional schema field).
+- **Layout cached** at pack time in `layout/pages.bin` for fast reload.
+- **Schema-validated** before packaging; `pack()` throws on an invalid model.
+- **Integrity manifest** (sha256 per part); `openFxd()` verifies it and **detects
+  tampering** (`integrityOk`, optional `strictIntegrity`). `openFxd(buffer)` round-trips
+  a file back into its parts (including `layoutCache` when present).
+
+Run / generate:
+```bash
+cd writer && node --test          # 19 passing
+npm run fixtures:rebuild          # reader/test/fixtures/test-fixture.fxd
+node make-sample.mjs              # writes sample.fxd
+```
+
+## (4) Web reader
+
+A single self-contained `index.html` (the formula engine is bundled inline) that
+opens `.fxd` files and converts other supported formats in the browser. **Recommended:**
+run `npm run api` and open `http://localhost:3920` so **Open** can POST uploads to
+`/convert` on the same origin (falls back to `http://localhost:3920` when opened as a
+static file). Drop a file on the page or use **Open** — native `.fxd` loads directly;
+everything else is converted via Pandoc server-side.
+
+Four views of the same document, toggled in the top bar:
+- **Page** — real multi-page sheets via the layout engine, sized to the page spec.
+- **Reflow** — responsive reading column; the same semantic model, re-flowed. Also the
+  editing surface.
+- **Tree** — the raw node tree and datasets, so you can see what PDF hides:
+  every node's type, id, hierarchy, the dataset schema, and the actual row values with
+  resolved formulas.
+- **JSON** — the raw document model as editable JSON. Edit by hand, **Validate**
+  against the core structural rules (node types, required fields, unique ids, dataset
+  references), and **Apply** to update the live document. Leans directly on the format's
+  premise that the file *is* clean, inspectable JSON.
+
+Live behaviours, all test-covered (58 jsdom tests):
+- **Tables recompute through the bundled engine** on every render — formula cells
+  are evaluated live, not read from a cache. This is the thesis made interactive.
+- **Click a header to sort** (asc → desc → clear); sorting is by *resolved* value,
+  so formula columns sort correctly.
+- **Drag headers to reorder columns**; the data model makes this trivial.
+- **Aggregate footer** (sum/avg/count/min/max) per column, recomputed on sort.
+- **Cross-references and footnote markers** scroll to and flash their target.
+- **Sidebar** outline + back-of-book index, both navigable. Outline and index are
+  re-derived on load (`reindex()`); index terms are auto-generated from heading titles
+  when nodes lack explicit `index` tags. Document title falls back to the first H1 when
+  `meta.title` is missing or "Untitled". Pandoc horizontal rules render as `<hr>`.
+- **In-document search** with live highlighting.
+- **Integrity check** verifies every part's hash against the manifest on open.
+  Tampered files are **blocked by default** with a visible status pill and an explicit
+  "Open anyway (unsafe)" override. Export sanitization blocks `javascript:`/`data:` links;
+  alignment is restricted to left/center/right; heading levels are clamped to 1–6.
+- **JSZip** is bundled locally (`reader/jszip.min.js`) — no CDN dependency.
+
+Image nodes resolve `src` against hydrated `assets/` blob URLs when present; missing
+assets show a labelled placeholder.
+
+Run / use:
+```bash
+npm run api                     # reader + conversion at http://localhost:3920
+cd reader && node --test        # 58 jsdom tests
+```
+
+## (5) Editing layer
+
+FXD documents are editable — this is the headline difference from PDF, and it works
+because the semantic model is the source of truth, so editing is "mutate the node
+tree and re-derive," never "reconstruct a page."
+
+Two ways to edit, both built and tested:
+
+**Programmatic** (`editor/fxd-editor.mjs`) — round-trips a packed `.fxd` into a live
+`EditableDocument`, mutate it, re-pack:
+```js
+import { editFxd } from "./fxd-editor.mjs";
+const ed = await editFxd(buffer);          // open a packed .fxd into a live doc
+ed.setText("h_intro", "New Title");        // edit a heading
+ed.setCellValue("revenue", "q1", 0, 2000); // edit a cell -> formulas recompute on pack
+ed.setCellFormula("revenue", "q2", 0, "=q1*2");
+ed.addRow("revenue", { region: "LATAM", q1: 500, q2: 700, total: { formula: "=q1+q2" } });
+ed.insertNode({ type: "paragraph", content: [{ type: "text", text: "..." }] }, { after: "h_intro" });
+ed.moveNode(id, 0); ed.deleteNode(id);
+ed.undo(); ed.redo();                       // history with transactions
+const buf = await ed.pack();                // re-derives index, resolves formulas, re-hashes
+```
+Mutators: `setText/setContent`, `setHeadingLevel`, `setCellValue/setCellFormula`,
+`addRow/deleteRow`, `insertNode/deleteNode/moveNode`, `setTitle`. `locate(id)` finds a
+node anywhere (top level or inside a figure); new ids never collide with existing ones.
+`transaction(fn)` groups several mutations into one undo step.
+
+**Interactive** (in the reader) — the top bar has three button groups:
+- **Edit** toggle (greyed out until a document is loaded); **New** creates a fresh document.
+- **Open** — native `.fxd` / `.zip`, or convert from Markdown, Word, HTML, LaTeX, PDF,
+  and other Pandoc-supported formats (requires `npm run api` for non-FXD files).
+- **Save FXD** (enabled once a document is loaded, ⌘/Ctrl+S); **Export ▾** dropdown —
+  **Export HTML** and **Export PDF** (both available whenever a document is open).
+
+Click `Edit` (or use "start a blank document" from the empty state) to enter editing:
+- A fresh document — a title heading and a paragraph — is created already in edit mode.
+- A **centered formatting toolbar** (shown in edit mode) provides bold, italic, inline
+  code, heading levels H1–H3, body/paragraph, **left/center/right alignment**, link
+  insertion, and a **footnote tool** that creates a footnote and drops its marker at the
+  cursor. ⌘/Ctrl+B and ⌘/Ctrl+I are shortcuts; buttons reflect the caret's current
+  block type, alignment, and inline styles.
+- **Enter behaves like Word**: in a paragraph, Enter inserts a soft line break (a
+  `break` run, rendered `<br>`); pressing Enter again on an empty line ends the
+  paragraph and starts a new one. In a heading, Enter creates a new paragraph below.
+  Shift+Enter always inserts a soft break. Line breaks are preserved through editing,
+  packing, and HTML export.
+- Headings, paragraphs, and footnotes are `contenteditable`; cells are editable
+  (type `=q1+q2` into a cell to make it a formula). Inline runs — cross-references,
+  footnote markers, links, bold/italic/code — are preserved on edit, never flattened.
+- **+ Add** inserts a new heading, paragraph, list, or footnote after the selected
+  block (any block is selectable, including tables/figures) or at the end. Every block
+  has a drag handle to reorder and a + button to insert directly below it.
+- Tables recompute live; the outline re-derives when a heading changes.
+- Undo/redo (⌘/Ctrl+Z, ⌘/Ctrl+Shift+Z) and **Save FXD** (⌘/Ctrl+S) re-pack entirely
+  client-side — index re-derived, formulas resolved, every part re-hashed — to a valid
+  file that passes integrity on reload.
+- **Export ▾ → Export HTML** produces a clean, self-contained `.html` from the semantic
+  model: inline runs become semantic tags, cross-references and footnotes become working
+  in-page anchor links, tables resolve their formulas to values (honouring the default
+  sort and currency formatting), and minimal inline CSS (with dark-mode support) makes
+  the file stand alone in any browser. One-way presentation export — the `.fxd` keeps
+  the editable model, live tables, and integrity manifest.
+- **Export ▾ → Export PDF** renders a print-optimised version (using the document's own
+  page size and margins via CSS `@page`, with break-avoidance so tables, figures, and
+  headings don't split awkwardly) into a hidden iframe and opens the browser's print
+  dialog — choose "Save as PDF" for a faithful PDF with selectable text and real
+  pagination. Going through the browser's print engine gives better fidelity than
+  reimplementing layout, and because the PDF is generated from the semantic model the
+  structure (headings, tables, reading order) is intact rather than reconstructed.
+
+## (6) Layout engine
+
+A deterministic pagination engine scoped to **Latin scripts** using a built-in character-width
+table. CJK, bidirectional, and complex scripts are not yet in the supported set.
+
+It handles word-wrap, flows blocks across pages, and applies layout rules: paragraphs
+and lists split across page boundaries; tables split with their header repeated on each
+slice and the aggregate footer shown once on the last slice; figures and images are
+kept together (never split); a heading is never orphaned at the foot of a page. Page
+geometry comes from the document's own `page` spec, with unit conversion (pt/px/mm/in).
+
+The reader's **Page view** uses the layout engine for page geometry (size, margins,
+page count) and loads a cached `layout/pages.bin` when present. Block placement on
+screen still measures rendered DOM heights for fidelity with browser fonts; painting
+directly from `layout.pages[].boxes` is the path to pixel-exact pages.
+
+```js
+import { layoutDocument, paginate } from "./fxd-layout.mjs";
+import { encodeLayoutCache, decodeLayoutCache, LAYOUT_CACHE_PATH } from "./layout-cache.mjs";
+const layout = layoutDocument(doc, datasets);
+// -> { engine, pageWidth, pageHeight, margins, contentWidth, pageCount, pages:[{index,boxes}] }
+const bytes = encodeLayoutCache(layout);  // -> layout/pages.bin payload
+```
+Run: `cd layout && node --test` (16 passing).
+
+Known limitations: Page view clips the live HTML flow into page windows, so visual line
+positions approximate the engine's deterministic model (CSS rendering ≠ the width
+table); for pixel-exact pages, render directly from `layout.pages[].boxes`. Footnotes
+are collected at the document end rather than per-page.
+
+## Security & integrity
+
+- **Inert by default** — no executable content in FXD-Core; documents are data only.
+- **Declarative UI hints only** — optional `node.ui` fields are presentation metadata,
+  not executable behavior.
+- **SHA-256 manifest** on every container part; writer, editor, and reader verify hashes.
+- **Fail-closed reader** — tampered loads blocked unless the user explicitly overrides.
+- **Export hardening** — unsafe link schemes stripped; alignment and heading levels validated.
+- **Pinned JSZip** — reader loads `jszip.min.js` from the repo, not a CDN.
+
+`openFxd(buffer, { strictIntegrity: true })` throws on tampered containers (used by
+conversion API and strict tooling). The editor hydrates binary assets on round-trip.
+
+**Not yet done:** automated parity tests between the reader's inlined formula/layout
+code and the canonical `engine/` + `layout/` modules (logic is duplicated today for the
+single-file reader).
+
+## Handoff: roadmap
+
+1. ~~**Writer library**~~ — **DONE** (`writer/`).
+2. ~~**Web reader**~~ — **DONE** (`reader/`).
+3. ~~**Editing layer**~~ — **DONE** (`editor/` + interactive editing).
+4. ~~**Layout engine**~~ — **DONE** (`layout/`).
+5. ~~**Layout cache**~~ — **DONE** (`layout/pages.bin` at pack time).
+6. ~~**Pandoc Lua writer**~~ — **DONE** (`pandoc/fxd-writer.lua`).
+7. ~~**Conformance corpus**~~ — **DONE** (`corpus/`, 10 files).
+8. ~~**Conversion CLI + local API**~~ — **DONE** (`cli/convert-to-fxd.mjs`, `api/server.mjs`).
+9. **Pandoc core integration** — Haskell library in [`pandoc-fxd/`](pandoc-fxd/) with upstream module paths (`Text.Pandoc.Readers.FXD` / `Writers.FXD`), corpus round-trip tests, and Lua `fxd-reader.lua` for Pandoc 3. Upstream PR pending.
+10. **Hosted conversion API** — deploy `api/server.mjs` with auth, quotas, SLA (Phase 3 commercial).
+
+### Deprioritized
+
+- **Standalone PDF→FXD heuristic converter** — replaced by Pandoc-first acquisition.
+  PDF-to-FXD is an API entry point via Pandoc, not a bespoke in-repo converter.
+- **Visual editor expansion** — deferred per strategic plan.
+
+### Known limitations / TODO in the engine
+- Column-id refs (`q1`) only resolve inside `loadDataset` context; standalone
+  `evalFormula` treats digit-suffixed barewords as A1 refs. Fine for current scope.
+- No string functions beyond `&` concat (no `LEFT/MID/CONCATENATE`), no date math,
+  no `VLOOKUP`-style lookups yet.
+- `IF` evaluates both branches' ASTs lazily (only the taken branch), but does not
+  short-circuit dependency collection — both branches' deps are in the graph. Safe,
+  but a cycle in an untaken branch still flags `#CYCLE!`. Revisit if needed.
+- Recompute is full-graph, not incremental. Fine to ~10k cells; add dirty-subgraph
+  recompute for very large datasets.
+
+## Test summary
+
+| Module | Tests |
+|--------|------:|
+| `engine/` | 21 |
+| `layout/` | 16 |
+| `writer/` | 23 (includes `index-derive`) |
+| `editor/` | 17 |
+| `reader/` | 58 |
+| `pandoc/` (JS) | 12 |
+| `conversion/` | 8 |
+| **Total (JS)** | **151** |
+
+Haskell `pandoc-fxd`: `cd pandoc-fxd && cabal test` (12 round-trip tests; requires corpus).

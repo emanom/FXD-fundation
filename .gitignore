@@ -1,0 +1,12 @@
+node_modules/
+dist/
+*.log
+
+# Local conversion / example outputs
+fxd-example.fxd
+out.fxd
+sample-rich.fxd
+writer/test-fixture.fxd
+
+# Haskell build artifacts
+pandoc-fxd/dist-newstyle/

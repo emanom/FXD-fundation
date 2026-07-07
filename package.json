@@ -1,0 +1,67 @@
+{
+  "name": "@fxd/foundation",
+  "version": "1.0.0",
+  "description": "FXD document format — reference schema, writer, reader, editor, layout engine, and Pandoc bridge",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./writer/fxd-writer.mjs",
+    "./writer": "./writer/fxd-writer.mjs",
+    "./editor": "./editor/fxd-editor.mjs",
+    "./layout": "./layout/fxd-layout.mjs",
+    "./engine": "./engine/fxd-formula-engine.mjs",
+    "./schema": "./schema/fxd-core.schema.json",
+    "./convert": "./conversion/convert.mjs"
+  },
+  "bin": {
+    "fxd-convert": "./cli/convert-to-fxd.mjs",
+    "fxd-to-okf": "./cli/fxd-to-okf.mjs"
+  },
+  "files": [
+    "schema/",
+    "writer/",
+    "editor/",
+    "layout/",
+    "engine/",
+    "reader/",
+    "pandoc/",
+    "corpus/",
+    "conversion/",
+    "cli/",
+    "api/",
+    "validate.mjs",
+    "LICENSE",
+    "SPEC-LICENSE",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test engine/test/engine.test.mjs layout/test/layout.test.mjs writer/test/writer.test.mjs writer/test/index-derive.test.mjs editor/test/editor.test.mjs reader/test/reader.test.mjs pandoc/test/pack-json.test.mjs pandoc/test/pandoc-integration.test.mjs conversion/test/convert.test.mjs",
+    "fixtures:rebuild": "node writer/make-fixture.mjs",
+    "convert": "node cli/convert-to-fxd.mjs",
+    "okf": "node cli/fxd-to-okf.mjs",
+    "api": "node api/server.mjs",
+    "validate": "node validate.mjs",
+    "corpus:build": "node corpus/build.mjs",
+    "sample:rich": "node writer/make-rich-sample.mjs",
+    "sample:showcase": "node writer/make-fxd-showcase.mjs",
+    "validate:corpus": "node corpus/validate.mjs",
+    "pandoc:example": "pandoc corpus/sources/minimal.md -t pandoc/fxd-writer.lua -o fxd-example.fxd"
+  },
+  "keywords": [
+    "fxd",
+    "document",
+    "pandoc",
+    "semantic",
+    "zip"
+  ],
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "cbor-x": "^1.6.4",
+    "jsdom": "^26.1.0",
+    "jszip": "^3.10.1"
+  }
+}
