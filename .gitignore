@@ -23,3 +23,7 @@ pandoc-fxd/dist-newstyle/
 app/node_modules/
 app/build/
 app/dist/
+
+# Playwright
+playwright-report/
+test-results/

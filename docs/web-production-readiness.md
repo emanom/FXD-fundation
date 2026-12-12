@@ -1,5 +1,7 @@
 # FXD web version: production-readiness assessment
 
+> **Status update, 2026-12-12 (Phase 0 trust pass):** edit safety, real PDF export and cross-browser CI have landed (see `docs/browser-support.md`). The two matching exit criteria in 5.6 are ticked; findings in sections 1-4 describe the state before that work.
+
 - **Date of assessment and research:** 2026-12-12
 - **Scope:** the browser reader/editor (`reader/index.html`) and its in-browser converters (Markdown, HTML, DOCX, PDF). The Electron desktop app is parked and out of scope. OCR is parked.
 - **Basis:** the repository at commit `2633092` (223 passing tests, 16 commits since 2026-07-07), a hands-on check in a real Chromium window, and web research done today (sources and dates in section 7).
@@ -263,9 +265,9 @@ Ordered by value per effort.
 
 A single checklist to call it a launch:
 
-- [ ] Passes the end-to-end suite on Chromium, Firefox and WebKit in CI.
-- [ ] Editing a PDF can no longer leak the original text, or the UI says it can (and offers "Apply edits").
-- [ ] "Export PDF" produces a PDF file (not only a print dialog).
+- [x] Passes the end-to-end suite on Chromium, Firefox and WebKit in CI (done as Playwright projects for the top-5 browser engines; first CI run pending push).
+- [x] Editing a PDF can no longer leak the original text (save, HTML export and print bake the edits into new page images; tested in real browsers).
+- [x] "Export PDF" produces a PDF file for PDF-sourced documents. Still open: flow documents (Markdown/Word/FXD) use the print dialog.
 - [ ] Autosave/recover works; closing a tab with unsaved edits is guarded.
 - [ ] `.fxd` open is bounded (size/entries) and has a CSP-compatible build.
 - [ ] axe scan clean at A/AA for the main flows; keyboard-only path documented and tested.

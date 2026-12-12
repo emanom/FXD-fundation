@@ -20,6 +20,38 @@ jobs:
       - run: npm run corpus:build
       - run: npm run validate:corpus
 
+  # The five most-used browsers (Chrome, Safari, Edge, Firefox, Samsung Internet) run on three
+  # engines. WebKit stands in for Safari and Pixel-7 emulation on Chromium stands in for Samsung
+  # Internet; neither is the real browser. See docs/browser-support.md.
+  browsers:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { project: chromium, install: chromium }
+          - { project: msedge, install: msedge }
+          - { project: firefox, install: firefox }
+          - { project: webkit, install: webkit }
+          - { project: mobile-chrome, install: chromium }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps ${{ matrix.install }}
+      - run: npx playwright test -c e2e/playwright.config.mjs --project=${{ matrix.project }}
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-${{ matrix.project }}
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+
   pandoc-fxd:
     runs-on: ubuntu-latest
     steps:

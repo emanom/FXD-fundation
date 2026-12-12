@@ -1,0 +1,116 @@
+import { test, expect } from "@playwright/test";
+import {
+  makePdf, openPdf, replaceParagraph, download, fxdEntries, contains, regionDeviation,
+  SECRET, KEEP, REPLACEMENT,
+} from "./helpers.mjs";
+
+// Edited text in an imported PDF must not be recoverable from anything the user can save or export.
+
+async function editedParagraph(page) {
+  return page.evaluate((needle) => {
+    const n = DOC.nodes.find(x => x.pdf && (x.content || []).some(r => (r.text || "").includes(needle)));
+    const img = DOC.nodes.find(isFullBleedPageImage);
+    return { rect: { ...n.placement }, pageWidth: DOC.page.width, imgSrc: img.src };
+  }, REPLACEMENT);
+}
+
+test.describe("PDF edit safety", () => {
+  test("a saved .fxd has no trace of the replaced text", async ({ page }) => {
+    await openPdf(page, await makePdf());
+    // control: the untouched import does carry the secret ink, so the pixel check can fail
+    const before = await page.evaluate((needle) => {
+      const n = DOC.nodes.find(x => x.pdf && (x.content || []).some(r => (r.text || "").includes(needle)));
+      return { rect: { ...n.placement }, pageWidth: DOC.page.width, bytes: Array.from(ASSET_BYTES[DOC.nodes.find(isFullBleedPageImage).src]) };
+    }, "CONFIDENTIAL");
+    expect(await regionDeviation(page, Buffer.from(before.bytes), before.rect, before.pageWidth)).toBeGreaterThan(60);
+
+    await replaceParagraph(page, "CONFIDENTIAL", REPLACEMENT);
+    const info = await editedParagraph(page);
+
+    const { bytes } = await download(page, () => page.click("#saveBtn"));
+    const entries = await fxdEntries(bytes);
+    for (const [path, data] of Object.entries(entries)) {
+      expect(contains(data, SECRET), `${path} still contains the replaced text`).toBe(false);
+    }
+    const doc = JSON.parse(Buffer.from(entries["model/document.json"]).toString());
+    const text = JSON.stringify(doc.nodes);
+    expect(text).toContain(REPLACEMENT);
+    expect(text).toContain(KEEP);
+
+    const img = doc.nodes.find(n => n.type === "image" && n.src === doc.nodes.find(m => m.type === "image").src);
+    const raster = entries[img.src];
+    expect(raster, "page image missing from the saved file").toBeTruthy();
+    expect(await regionDeviation(page, raster, info.rect, info.pageWidth)).toBeLessThan(12);
+    // the untouched paragraph must still be in the raster
+    const keepRect = await page.evaluate((needle) => ({ ...DOC.nodes.find(x => x.pdf && (x.content || []).some(r => (r.text || "").includes(needle))).placement }), KEEP);
+    expect(await regionDeviation(page, raster, keepRect, info.pageWidth)).toBeGreaterThan(60);
+
+    // saving is non-destructive: the live document keeps its original lines for undo
+    const live = await page.evaluate((s) => JSON.stringify(DOC.nodes).includes(s), SECRET);
+    expect(live).toBe(true);
+  });
+
+  test("a saved .fxd reopens with the edit intact", async ({ page }) => {
+    await openPdf(page, await makePdf());
+    await replaceParagraph(page, "CONFIDENTIAL", REPLACEMENT);
+    const { bytes, name } = await download(page, () => page.click("#saveBtn"));
+    await page.goto("/reader/index.html");
+    await page.setInputFiles("#file", { name, mimeType: "application/zip", buffer: bytes });
+    await page.locator(".pdf-line", { hasText: REPLACEMENT }).first().waitFor();
+    expect(await page.locator("body").innerText()).not.toContain(SECRET);
+    expect(await page.locator("body").innerText()).toContain(KEEP);
+  });
+
+  test("exported HTML has no trace of the replaced text", async ({ page }) => {
+    await openPdf(page, await makePdf());
+    await replaceParagraph(page, "CONFIDENTIAL", REPLACEMENT);
+    const info = await editedParagraph(page);
+    await page.click("#exportToggleBtn");
+    const { bytes } = await download(page, () => page.click("#exportHtmlBtn"));
+    const html = Buffer.from(bytes).toString();
+    expect(html).not.toContain(SECRET);
+    expect(html).toContain(REPLACEMENT);
+    const m = /<img src="data:image\/(?:png|jpeg);base64,([^"]+)"/.exec(html);
+    expect(m, "page image not embedded").toBeTruthy();
+    expect(await regionDeviation(page, Buffer.from(m[1], "base64"), info.rect, info.pageWidth)).toBeLessThan(12);
+  });
+
+  test("Export PDF produces a real PDF without the replaced text", async ({ page }) => {
+    await openPdf(page, await makePdf());
+    await replaceParagraph(page, "CONFIDENTIAL", REPLACEMENT);
+    const info = await editedParagraph(page);
+    await page.click("#exportToggleBtn");
+    await expect(page.locator("#exportPdfLabel")).toHaveText("Export PDF");
+    const { bytes, name } = await download(page, () => page.click("#exportPdfBtn"));
+    expect(name).toMatch(/\.pdf$/);
+    expect(Buffer.from(bytes).subarray(0, 5).toString()).toBe("%PDF-");
+    expect(Buffer.from(bytes).includes(Buffer.from(SECRET))).toBe(false);
+
+    const res = await page.evaluate(async ({ b64, rect }) => {
+      if (!window.pdfjsLib) {
+        await new Promise((ok, no) => { const s = document.createElement("script"); s.src = "vendor/pdf.min.js"; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+      }
+      pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("vendor/pdf.worker.min.js", location.href).href;
+      const bin = atob(b64); const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const doc = await pdfjsLib.getDocument({ data: u8 }).promise;
+      const pg = await doc.getPage(1);
+      const text = (await pg.getTextContent()).items.map(i => i.str).join("\n");
+      const vp = pg.getViewport({ scale: 2 });
+      const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      await pg.render({ canvasContext: ctx, viewport: vp }).promise;
+      // right-hand 45% of the edited paragraph: the old text reached there, the new (shorter) text does not
+      const x = Math.round((rect.x + rect.w * 0.55) * 2), y = Math.round(rect.y * 2), w = Math.round(rect.w * 0.45 * 2), h = Math.round(rect.h * 2);
+      const d = ctx.getImageData(x, y, w, h).data;
+      let min = 255;
+      for (let i = 0; i < d.length; i += 4) min = Math.min(min, d[i], d[i + 1], d[i + 2]);
+      return { pages: doc.numPages, text, minRight: min };
+    }, { b64: Buffer.from(bytes).toString("base64"), rect: info.rect });
+    expect(res.pages).toBe(1);
+    expect(res.text).toContain(REPLACEMENT);
+    expect(res.text).toContain(KEEP);
+    expect(res.text).not.toContain(SECRET);
+    expect(res.minRight, "old ink still visible in the exported page").toBeGreaterThan(200);
+  });
+});
