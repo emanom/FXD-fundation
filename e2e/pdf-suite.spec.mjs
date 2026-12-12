@@ -133,13 +133,17 @@ test.describe("PDF suite baselines (forms + signing)", () => {
   test("Edit mode can create text, checkbox and choice form fields", async ({ page }) => {
     await openPdf(page, await makePdf());
     await page.click("#editBtn");
+    await expect(page.locator("#formBtn")).toBeVisible();
 
-    // Drive authoring through the same helpers the click-to-add menu uses (avoids
-    // landing the open-menu click on a pdf-text overlay in CI viewports).
+    // Toolbar Form menu is the discoverable path; create one field via UI, then the rest via helper.
+    page.once("dialog", d => d.accept("Applicant"));
+    await page.click("#formBtn");
+    await page.locator("#formPop").locator("[data-form-add='text']").click();
+    await expect(page.locator(".pdf-form-item")).toHaveCount(1);
+
     await page.evaluate(() => {
-      const answers = ["Applicant", "Agree", "Status: Draft, Review, Done"];
+      const answers = ["Agree", "Status: Draft, Review, Done"];
       window.prompt = () => answers.shift();
-      gridAddFormAt("text", 0, { x: 72, y: 420 });
       gridAddFormAt("checkbox", 0, { x: 72, y: 460 });
       gridAddFormAt("choice", 0, { x: 72, y: 500 });
     });

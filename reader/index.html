@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-fZNMK2ZgPRu89cGSaIgjZXzlgmIKQpIN45xh2WQMcI4='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-K/HvY3fXu5uJ1JBdzGs94oKSx+pr6uqRA2Nua91IsJ8='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -1370,6 +1370,8 @@
       title="Draw a black box over text to remove. Saving burns it into the page image.">Redact</button>
     <button type="button" class="fmt-redact" id="signBtn" hidden aria-pressed="false"
       title="Place a typed or drawn signature. Saving burns it into the page image.">Sign</button>
+    <button type="button" class="fmt-redact" id="formBtn" hidden aria-expanded="false"
+      title="Add a fillable text field, checkbox, or dropdown on this PDF page.">Form</button>
     </div>
     <button class="fmt-add" id="addBtn" title="Add a new block">+ Add element</button>
   </div>
@@ -1377,6 +1379,11 @@
 <div class="sign-pop" id="signPop" hidden role="menu" aria-label="Signature style">
   <button type="button" data-sign-kind="typed" role="menuitem">Type name…</button>
   <button type="button" data-sign-kind="ink" role="menuitem">Draw signature…</button>
+</div>
+<div class="sign-pop" id="formPop" hidden role="menu" aria-label="Add form field">
+  <button type="button" data-form-add="text" role="menuitem">Text field</button>
+  <button type="button" data-form-add="checkbox" role="menuitem">Checkbox</button>
+  <button type="button" data-form-add="choice" role="menuitem">Dropdown</button>
 </div>
 <div class="ink-pad-modal" id="inkPadModal" hidden>
   <div class="ink-pad-dialog" role="dialog" aria-modal="true" aria-labelledby="inkPadTitle">
@@ -1477,6 +1484,9 @@
   <button data-add="image">Image</button>
   <button data-add="drawing">Drawing</button>
   <button data-add="footnote">Footnote</button>
+  <button data-add="form-text" class="add-pdf-only" hidden>Text field</button>
+  <button data-add="form-checkbox" class="add-pdf-only" hidden>Checkbox</button>
+  <button data-add="form-choice" class="add-pdf-only" hidden>Dropdown</button>
 </div>
 <div class="grid-add-menu" id="gridAddMenu" hidden>
   <button data-grid-add="paragraph">Text</button>
@@ -4421,7 +4431,9 @@ function renderGridLayer(pageIdx, drawPageW, drawPageH, pxPerPt, displayScale, p
   const items = placedNodes(pageIdx).map(n => renderGridItem(n, g, pxPerPt, displayScale)).join("");
   const guides = EDITING ? gridGuidesSvg(g) : "";
   const hint = EDITING && pageIsEmpty && !items
-    ? `<div class="grid-empty-hint">Click anywhere to add text or a drawing</div>` : "";
+    ? `<div class="grid-empty-hint">${isPdfFacsimile()
+      ? "Click Form in the toolbar to add a field, or click here for text / a drawing"
+      : "Click anywhere to add text or a drawing"}</div>` : "";
   const redacts = renderRedactionOverlays(pageIdx, pxPerPt);
   return `<div class="grid-layer${EDITING ? " editing" : ""}" data-grid-page="${pageIdx}" style="width:${drawPageW}px;height:${drawPageH}px">${guides}${hint}${items}${redacts}<div class="grid-ghost" hidden></div></div>`;
 }
@@ -6432,6 +6444,7 @@ $("#signBtn").addEventListener("click", () => {
   if (SIGN_MODE) { setSignMode(false); return; }
   const pop = $("#signPop");
   if (pop && !pop.hidden) { hideSignPop(); return; }
+  hideFormPop();
   showSignPop();
 });
 $("#signPop")?.addEventListener("click", e => {
@@ -6441,9 +6454,25 @@ $("#signPop")?.addEventListener("click", e => {
   if (btn.dataset.signKind === "ink") openInkPad();
   else setSignMode(true, { kind: "typed" });
 });
+$("#formBtn")?.addEventListener("click", () => {
+  if (!isPdfFacsimile()) return;
+  if (!EDITING) { setEditing(true); }
+  const pop = $("#formPop");
+  if (pop && !pop.hidden) { hideFormPop(); return; }
+  hideSignPop();
+  showFormPop();
+});
+$("#formPop")?.addEventListener("click", e => {
+  const btn = e.target.closest("[data-form-add]");
+  if (!btn) return;
+  hideFormPop();
+  addFormFieldFromToolbar(btn.dataset.formAdd);
+});
 document.addEventListener("mousedown", e => {
   if (e.target.closest("#signPop, #signBtn, #inkPadModal")) return;
   hideSignPop();
+  if (e.target.closest("#formPop, #formBtn")) return;
+  hideFormPop();
 });
 function openInkPad() {
   const modal = $("#inkPadModal"), canvas = $("#inkPadCanvas");
@@ -6859,7 +6888,11 @@ function openAddMenuAt(anchorEl) {
   addMenuAnchor = anchorEl;
   // imported PDF pages only show freely placed elements, so hide flow-only blocks there
   const flowOnly = new Set(["tabs", "accordion", "table", "footnote"]);
-  m.querySelectorAll("[data-add]").forEach(b => { b.hidden = isPdfFacsimile() && flowOnly.has(b.dataset.add); });
+  const pdf = isPdfFacsimile();
+  m.querySelectorAll("[data-add]").forEach(b => {
+    if (b.classList.contains("add-pdf-only")) b.hidden = !pdf;
+    else b.hidden = pdf && flowOnly.has(b.dataset.add);
+  });
   if (anchorEl) {
     const r = anchorEl.getBoundingClientRect();
     m.style.top = (r.bottom + 4) + "px";
@@ -6885,7 +6918,13 @@ document.addEventListener("click", e => {
 $("#addMenu").addEventListener("click", e => {
   const btn = e.target.closest("[data-add]"); if (!btn) return;
   $("#addMenu").hidden = true;
-  addBlock(btn.dataset.add);
+  addMenuAnchor = null;
+  const kind = btn.dataset.add;
+  if (String(kind).startsWith("form-")) {
+    addFormFieldFromToolbar(kind.slice(5));
+    return;
+  }
+  addBlock(kind);
 });
 
 function newIds(prefix, count = 1) {
@@ -7216,13 +7255,51 @@ function setRedactions(list) {
 }
 function syncRedactChrome() {
   const on = !!(DOC && isPdfFacsimile());
-  const btn = $("#redactBtn"), sign = $("#signBtn");
+  const btn = $("#redactBtn"), sign = $("#signBtn"), form = $("#formBtn");
   const sep = document.querySelector(".fmt-redact-sep");
   if (btn) { btn.hidden = !on; if (!on) btn.setAttribute("aria-pressed", "false"); }
   if (sign) { sign.hidden = !on; if (!on) sign.setAttribute("aria-pressed", "false"); }
+  if (form) {
+    form.hidden = !on;
+    if (!on) { form.setAttribute("aria-expanded", "false"); hideFormPop(); }
+  }
   if (sep) sep.hidden = !on;
   if (!on && REDACT_MODE) setRedactMode(false);
   if (!on && SIGN_MODE) setSignMode(false);
+  syncEditHint();
+}
+function syncEditHint() {
+  const hint = $("#editHint");
+  if (!hint) return;
+  if (DOC && isPdfFacsimile()) {
+    hint.textContent = "Editing PDF — use Form to add a text field, checkbox, or dropdown; Sign to place a signature; Redact to black out text. Or click empty page space. Save burns changes into the page image.";
+  } else {
+    hint.textContent = "Editing — click any text to change it, or click empty page space to place text or a drawing anywhere on the grid. Click a drawing to edit it. Double-click blank page space to start or stop editing. Save when done.";
+  }
+}
+function hideFormPop() {
+  const pop = $("#formPop");
+  if (pop) pop.hidden = true;
+  const btn = $("#formBtn");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+function showFormPop() {
+  const btn = $("#formBtn"), pop = $("#formPop");
+  if (!btn || !pop || !EDITING || !isPdfFacsimile()) return;
+  hideSignPop();
+  const r = btn.getBoundingClientRect();
+  pop.hidden = false;
+  btn.setAttribute("aria-expanded", "true");
+  pop.style.left = Math.max(8, Math.min(window.innerWidth - 180, r.left)) + "px";
+  pop.style.top = (r.bottom + 6) + "px";
+}
+function addFormFieldFromToolbar(kind) {
+  if (!EDITING || !isPdfFacsimile()) {
+    showToast("Open a PDF and click Edit to add form fields", 2200);
+    return;
+  }
+  const spot = visiblePagePoint();
+  gridAddFormAt(kind, spot.page, { x: spot.x, y: spot.y });
 }
 function setRedactMode(on) {
   const next = !!(on && EDITING && isPdfFacsimile());
