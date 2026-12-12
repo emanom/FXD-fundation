@@ -23,7 +23,12 @@
     "editor/",
     "layout/",
     "engine/",
-    "reader/",
+    "reader/index.html",
+    "reader/jszip.min.js",
+    "reader/builtin-sample.js",
+    "reader/fxd-convert.js",
+    "reader/vendor/",
+    "reader/sample.fxd",
     "pandoc/",
     "corpus/",
     "conversion/",
@@ -32,10 +37,11 @@
     "validate.mjs",
     "LICENSE",
     "SPEC-LICENSE",
-    "README.md"
+    "README.md",
+    "scripts/"
   ],
   "scripts": {
-    "test": "node --test engine/test/engine.test.mjs layout/test/layout.test.mjs writer/test/writer.test.mjs writer/test/index-derive.test.mjs editor/test/editor.test.mjs reader/test/reader.test.mjs pandoc/test/pack-json.test.mjs pandoc/test/pandoc-integration.test.mjs conversion/test/convert.test.mjs",
+    "test": "node --test engine/test/engine.test.mjs layout/test/layout.test.mjs writer/test/writer.test.mjs writer/test/index-derive.test.mjs editor/test/editor.test.mjs reader/test/reader.test.mjs reader/test/pdf-edit.test.mjs pandoc/test/pack-json.test.mjs pandoc/test/pandoc-integration.test.mjs conversion/test/convert.test.mjs conversion/test/browser-convert.test.mjs",
     "fixtures:rebuild": "node writer/make-fixture.mjs",
     "convert": "node cli/convert-to-fxd.mjs",
     "okf": "node cli/fxd-to-okf.mjs",
@@ -45,7 +51,10 @@
     "sample:rich": "node writer/make-rich-sample.mjs",
     "sample:showcase": "node writer/make-fxd-showcase.mjs",
     "validate:corpus": "node corpus/validate.mjs",
-    "pandoc:example": "pandoc corpus/sources/minimal.md -t pandoc/fxd-writer.lua -o fxd-example.fxd"
+    "pandoc:example": "pandoc corpus/sources/minimal.md -t pandoc/fxd-writer.lua -o fxd-example.fxd",
+    "build:reader-libs": "node scripts/build-reader-libs.mjs",
+    "app": "cd app && npm start",
+    "app:stage": "node app/stage.mjs"
   },
   "keywords": [
     "fxd",
@@ -63,6 +72,9 @@
     "jszip": "^3.10.1"
   },
   "devDependencies": {
-    "jsdom": "^26.1.0"
+    "esbuild": "^0.28.2",
+    "jsdom": "^26.1.0",
+    "mammoth": "^1.13.1",
+    "pdfjs-dist": "^3.11.174"
   }
 }

@@ -10,7 +10,9 @@ readers to produce `.fxd`; FXD adds typed tables, enforced IDs, content-addresse
 and SHA-256 integrity on top.
 
 ```bash
-npm test                  # 151 tests across all JS modules
+npm test                  # 193 tests across all JS modules
+npm run build:reader-libs # rebuild reader/fxd-convert.js + reader/vendor/ (in-browser converters)
+npm run app               # desktop app (Electron; see app/README.md)
 npm run validate          # validate sample against schema
 npm run corpus:build      # build conformance corpus
 npm run fixtures:rebuild  # regenerate reader test fixture from writer
@@ -32,7 +34,9 @@ fxd-foundation/
 │   ├── fxd-writer.mjs         # Build & package .fxd containers
 │   └── index-derive.mjs       # Auto back-of-book index terms from headings
 ├── reader/
-│   └── index.html             # Browser reader + editor
+│   ├── index.html             # Browser reader + editor
+│   ├── fxd-convert.js         # Generated: in-browser md/html/docx/pdf converters (esbuild)
+│   └── vendor/                # pdf.js, mammoth (lazy-loaded) + licenses
 ├── editor/
 │   └── fxd-editor.mjs         # Programmatic edit API
 ├── layout/
@@ -45,7 +49,12 @@ fxd-foundation/
 │   └── pack-json.mjs          # JSON model → zip packer
 ├── pandoc-fxd/                # Haskell reader/writer (upstream PR path)
 ├── conversion/
-│   └── convert.mjs            # Shared convert logic (Pandoc + pdftotext)
+│   ├── convert.mjs            # Shared convert logic (Pandoc + PDF facsimile)
+│   ├── pdf-layout-core.mjs    # Pure PDF line/paragraph grouping (shared with browser)
+│   └── browser/               # Server-free converters (Markdown, HTML, DOCX, PDF)
+├── scripts/
+│   └── build-reader-libs.mjs  # Bundles conversion/browser → reader/fxd-convert.js
+├── app/                       # Electron desktop wrapper (local API + reader)
 ├── cli/
 │   └── convert-to-fxd.mjs     # fxd-convert CLI
 ├── api/
@@ -58,7 +67,8 @@ fxd-foundation/
 
 ## Conversion CLI & API
 
-Convert documents to `.fxd` via Pandoc (PDF via `pdftotext` → Pandoc).
+Convert documents to `.fxd` via Pandoc. PDF opens as a visual facsimile
+(`pdftoppm` page images + `pdftotext` text layer; requires Poppler).
 
 **CLI:**
 ```bash
@@ -81,7 +91,36 @@ curl -X POST http://localhost:3920/convert \
 
 Supported inputs: `md`, `html`, `docx`, `latex`, `rst`, `org`, `odt`, `epub`, `txt`, `pdf`.
 
-Requires **pandoc**; **pdftotext** (poppler) for PDF.
+The CLI/API require **pandoc**; for PDF, **poppler** (`pdfinfo`, `pdftoppm`, `pdftotext`).
+
+### In-browser conversion (no server, no API)
+
+The reader converts **Markdown (`.md`, `.markdown`, `.txt`), HTML, Word (`.docx`) and PDF
+entirely client-side** — files never leave the machine. Open `reader/index.html` directly
+(or serve `reader/` from any static host) and drop a file on it.
+
+| Format | In-browser engine | Notes |
+|--------|-------------------|-------|
+| Markdown / text | built-in parser | YAML front matter, tables → typed datasets, footnotes, `{#id}` anchors |
+| HTML | `DOMParser` | `data:` images become assets; remote images are never fetched (alt text kept) |
+| DOCX | [mammoth](https://github.com/mwilliamson/mammoth.js) + the `promote-headings.lua` heuristics ported to JS | Title/Subtitle styles, numbered section lines, cover-page titles |
+| PDF | [pdf.js](https://mozilla.github.io/pdf.js/) | Same *facsimile* model as the Poppler path: page rasters at 150 dpi + positioned, editable text |
+
+Formats the browser can't handle (LaTeX, RST, Org, ODT, EPUB, …) still go through the
+optional local converter (`npm run api`, needs Pandoc). If the browser converter fails on a
+file and the API is reachable, the reader falls back to it automatically.
+
+**Build step.** The converters are plain ES modules in `conversion/browser/`, bundled by
+esbuild into the committed classic script `reader/fxd-convert.js`; pdf.js and mammoth are
+copied to `reader/vendor/` and lazy-loaded on first use. After changing anything in
+`conversion/browser/`, run `npm run build:reader-libs` (a test fails if the committed
+bundle is stale). A classic script (not an ES module) is used so the reader also works from
+`file://`; PDF import works there too via pdf.js's fake-worker fallback, though it is
+faster over `http://`.
+
+**PDF fidelity vs Poppler:** text colour is not extracted (default black); bold/italic are
+inferred from font names/flags; rotated or vertical text is not editable (it stays in the
+page raster). The page image is always the faithful rendering.
 
 **Word / ODT import:** `promote-headings.lua` runs automatically for `docx` and `odt`.
 It promotes Word Title/Subtitle custom styles, numbered section lines (`1. Executive Summary`),
@@ -203,11 +242,11 @@ node make-sample.mjs              # writes sample.fxd
 ## (4) Web reader
 
 A single self-contained `index.html` (the formula engine is bundled inline) that
-opens `.fxd` files and converts other supported formats in the browser. **Recommended:**
-run `npm run api` and open `http://localhost:3920` so **Open** can POST uploads to
-`/convert` on the same origin (falls back to `http://localhost:3920` when opened as a
-static file). Drop a file on the page or use **Open** — native `.fxd` loads directly;
-everything else is converted via Pandoc server-side.
+opens `.fxd` files and converts Markdown, HTML, Word and PDF **in the browser with no
+server** (see "In-browser conversion"). Other formats (LaTeX, RST, Org, ODT, EPUB) need
+`npm run api` and `http://localhost:3920`, where **Open** POSTs uploads to `/convert` on
+the same origin (falls back to `http://localhost:3920` when opened as a static file).
+Drop a file on the page or use **Open** — native `.fxd` loads directly.
 
 Four views of the same document, toggled in the top bar:
 - **Page** — real multi-page sheets via the layout engine, sized to the page spec.
@@ -278,8 +317,8 @@ node anywhere (top level or inside a figure); new ids never collide with existin
 
 **Interactive** (in the reader) — the top bar has three button groups:
 - **Edit** toggle (greyed out until a document is loaded); **New** creates a fresh document.
-- **Open** — native `.fxd` / `.zip`, or convert from Markdown, Word, HTML, LaTeX, PDF,
-  and other Pandoc-supported formats (requires `npm run api` for non-FXD files).
+- **Open** — native `.fxd` / `.zip`, or convert from Markdown, Word, HTML and PDF directly
+  in the browser; LaTeX, RST, Org, ODT, EPUB and other Pandoc formats need `npm run api`.
 - **Save FXD** (enabled once a document is loaded, ⌘/Ctrl+S); **Export ▾** dropdown —
   **Export HTML** and **Export PDF** (both available whenever a document is open).
 
@@ -381,8 +420,8 @@ single-file reader).
 
 ### Deprioritized
 
-- **Standalone PDF→FXD heuristic converter** — replaced by Pandoc-first acquisition.
-  PDF-to-FXD is an API entry point via Pandoc, not a bespoke in-repo converter.
+- **PDF open** — visual facsimile via Poppler (`pdftoppm` page rasters + `pdftotext`
+  text layer), not a structural PDF→FXD reconstruction.
 - **Visual editor expansion** — deferred per strategic plan.
 
 ### Known limitations / TODO in the engine
@@ -402,11 +441,12 @@ single-file reader).
 |--------|------:|
 | `engine/` | 21 |
 | `layout/` | 16 |
-| `writer/` | 23 (includes `index-derive`) |
+| `writer/` | 19 (includes `index-derive`) |
 | `editor/` | 17 |
-| `reader/` | 58 |
+| `reader/` (incl. `pdf-edit`) | 75 |
 | `pandoc/` (JS) | 12 |
-| `conversion/` | 8 |
-| **Total (JS)** | **151** |
+| `conversion/` (Pandoc/Poppler API) | 11 |
+| `conversion/browser` (in-browser converters, reader wiring, bundle) | 22 |
+| **Total (JS)** | **193** |
 
 Haskell `pandoc-fxd`: `cd pandoc-fxd && cabal test` (12 round-trip tests; requires corpus).

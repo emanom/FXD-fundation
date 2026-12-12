@@ -1,0 +1,530 @@
+// Tests for the in-browser converters (conversion/browser/*): Markdown, HTML, DOCX, PDF,
+// the packed-file contract, parity with the Pandoc/Poppler path, the reader wiring and
+// the committed bundle (reader/fxd-convert.js).
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import { TextEncoder, TextDecoder } from "node:util";
+import { webcrypto } from "node:crypto";
+import { JSDOM, VirtualConsole } from "jsdom";
+import JSZipNode from "jszip";
+import mammoth from "mammoth";
+
+import { markdownToModel } from "../browser/markdown.mjs";
+import { htmlToModel } from "../browser/html.mjs";
+import { docxToModel, levelFromNumbered, isCoverCandidate } from "../browser/docx.mjs";
+import { pdfToModel, fragmentsFromTextContent } from "../browser/pdf.mjs";
+import { pandocIdentifier, decodeDataUri, tableFromGrid } from "../browser/model.mjs";
+import { modelToFxd } from "../browser/pack-node.mjs";
+import { openFxd } from "../../writer/fxd-writer.mjs";
+import { convertBufferToFxd, convertFileToFxdAsync, hasCommand } from "../convert.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, "../..");
+const require = createRequire(import.meta.url);
+
+// pdf.js (legacy/CJS build) logs a canvas polyfill warning when loaded in Node
+const quiet = (fn) => { const log = console.log, warn = console.warn; console.log = console.warn = () => {}; try { return fn(); } finally { console.log = log; console.warn = warn; } };
+const pdfjs = quiet(() => require("pdfjs-dist/legacy/build/pdf.js"));
+
+const pandocOk = hasCommand("pandoc");
+const popplerOk = hasCommand("pdftoppm") && hasCommand("pdfinfo") && hasCommand("pdftotext") && hasCommand("pdftohtml");
+const { window: jsdomWindow } = new JSDOM("");
+const DOMParser = jsdomWindow.DOMParser;
+
+const PNG_1x1 = new Uint8Array(Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
+
+/** Pack a model, then verify the container (schema-validated by the writer) and integrity. */
+async function roundTrip(model) {
+  const buf = await modelToFxd(model);
+  const opened = await openFxd(buf, { strictIntegrity: true });
+  assert.equal(opened.integrityOk, true);
+  return opened;
+}
+
+const types = (nodes) => nodes.map((n) => n.type);
+const headingTexts = (nodes) => nodes.filter((n) => n.type === "heading").map((n) => [n.level, n.content.map((r) => r.text || "").join("")]);
+const textOf = (runs) => runs.map((r) => r.text || "").join("");
+
+// ---------------------------------------------------------------------------
+// helpers
+// ---------------------------------------------------------------------------
+
+test("pandocIdentifier matches Pandoc auto identifiers", () => {
+  assert.equal(pandocIdentifier("1. Executive Summary"), "executive-summary");
+  assert.equal(pandocIdentifier("Hello, World!"), "hello-world");
+  assert.equal(pandocIdentifier("  "), "section");
+  assert.equal(pandocIdentifier("Café Münster"), "cafe-munster");
+});
+
+test("decodeDataUri decodes base64 and rejects junk", () => {
+  const dec = decodeDataUri(`data:image/png;base64,${Buffer.from(PNG_1x1).toString("base64")}`);
+  assert.equal(dec.mime, "image/png");
+  assert.deepEqual([...dec.bytes], [...PNG_1x1]);
+  assert.equal(decodeDataUri("http://x/y.png"), null);
+});
+
+test("tableFromGrid types numeric columns and keeps header names", () => {
+  const { columns, rows } = tableFromGrid(["Item", "Qty"], [["a", "3"], ["b", "1,500"]]);
+  assert.deepEqual(columns.map((c) => [c.name, c.type]), [["Item", "text"], ["Qty", "number"]]);
+  assert.equal(rows[1].c2.value, 1500);
+});
+
+// ---------------------------------------------------------------------------
+// Markdown
+// ---------------------------------------------------------------------------
+
+test("markdown: blocks, inline formatting, footnotes and tables validate and pack", async () => {
+  const src = [
+    "---", "title: Smoke", "author: [A, B]", "lang: en-AU", "---", "",
+    "# Intro *here*", "",
+    "Some **bold**, _italic_, `code`, ~~gone~~, H~2~O, E=mc^2^ and a [link](http://x.com \"t\").[^1]",
+    "Soft wrapped line.  ", "Hard break.", "",
+    "- one", "- two", "  - nested", "- three", "",
+    "3. first", "4. second", "",
+    "> quoted", "",
+    "| Item | Qty |", "|------|-----|", "| a | 3 |", "| b | 5 |", "",
+    "```js", "const a = 1;", "```", "",
+    "Setext", "------", "", "***", "",
+    "[^1]: The note.",
+  ].join("\n");
+  const model = markdownToModel(src, { filename: "smoke.md" });
+  const { document, datasets } = await roundTrip(model);
+
+  assert.equal(document.meta.title, "Smoke");
+  assert.deepEqual(document.meta.authors, ["A", "B"]);
+  assert.equal(document.meta.language, "en-AU");
+  assert.deepEqual(types(document.nodes), [
+    "heading", "paragraph", "list", "list", "paragraph", "table", "codeblock", "heading", "paragraph", "footnote",
+  ]);
+  const para = document.nodes[1];
+  assert.ok(para.content.some((r) => r.type === "text" && r.weight === 700 && r.text === "bold"));
+  assert.ok(para.content.some((r) => r.italic && r.text === "italic"));
+  assert.ok(para.content.some((r) => r.code && r.text === "code"));
+  assert.ok(para.content.some((r) => r.strike));
+  assert.ok(para.content.some((r) => r.sub && r.text === "2"));
+  assert.ok(para.content.some((r) => r.sup && r.text === "2"));
+  assert.ok(para.content.some((r) => r.type === "link" && r.href === "http://x.com"));
+  assert.ok(para.content.some((r) => r.type === "footnoteMarker"));
+  assert.ok(para.content.some((r) => r.type === "break"), "hard break kept");
+  assert.equal(document.nodes[2].items.length, 4, "nested list flattened into the parent list");
+  assert.equal(document.nodes[3].ordered, true);
+  assert.equal(document.nodes[6].lang, "js");
+  assert.equal(document.nodes[9].content[0].text, "The note.");
+  const ds = Object.values(datasets)[0];
+  assert.deepEqual(ds.columns.map((c) => c.name), ["Item", "Qty"]);
+  assert.equal(ds.rows.length, 2);
+});
+
+test("markdown: plain text, empty input and odd syntax never throw", async () => {
+  for (const src of ["", "\n\n", "just text", "* * *", "[unclosed", "![img](x.png) and <b>html</b> &amp; &copy;", "```\nunterminated", "| a | b |\n|---|"]) {
+    const model = markdownToModel(src, { filename: "t.txt" });
+    await roundTrip(model);
+  }
+  const m = markdownToModel("![alt text](x.png) and <b>html</b> &amp; &copy;");
+  assert.equal(textOf(m.document.nodes[0].content), "alt text and html & \u00a9");
+});
+
+test("markdown: title falls back to first heading, then file name", () => {
+  assert.equal(markdownToModel("# Hello\n\nx").document.meta.title, "Hello");
+  assert.equal(markdownToModel("just text", { filename: "my notes.txt" }).document.meta.title, "my notes");
+});
+
+test("markdown: ids are unique, including colliding heading slugs", async () => {
+  const { document } = await roundTrip(markdownToModel("# Same\n\n# Same\n\n## Same\n\ntext"));
+  const ids = document.nodes.map((n) => n.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.deepEqual(ids.slice(0, 3), ["same", "same-1", "same-2"]);
+});
+
+test("markdown parity with Pandoc: corpus sources produce the same structure", { skip: !pandocOk && "pandoc not installed" }, async () => {
+  for (const name of ["minimal.md", "typed-table.md"]) {
+    const data = readFileSync(join(root, "corpus/sources", name));
+    const viaPandoc = await openFxd((await convertBufferToFxd(data, name)).buffer);
+    const viaBrowser = await roundTrip(markdownToModel(data.toString("utf8"), { filename: name }));
+    assert.deepEqual(types(viaBrowser.document.nodes), types(viaPandoc.document.nodes), name);
+    assert.deepEqual(headingTexts(viaBrowser.document.nodes), headingTexts(viaPandoc.document.nodes), name);
+    const code = (d) => d.nodes.filter((n) => n.type === "codeblock").map((n) => [n.lang, n.text.trim()]);
+    assert.deepEqual(code(viaBrowser.document), code(viaPandoc.document), name);
+    const items = (d) => d.nodes.filter((n) => n.type === "list").map((n) => n.items.map(textOf));
+    assert.deepEqual(items(viaBrowser.document), items(viaPandoc.document), name);
+    // heading ids follow Pandoc's auto identifiers
+    assert.deepEqual(
+      viaBrowser.document.nodes.filter((n) => n.type === "heading").map((n) => n.id),
+      viaPandoc.document.nodes.filter((n) => n.type === "heading").map((n) => n.id), name);
+    // tables: same row/column counts (the browser path also uses the header row as column names)
+    const dsB = Object.values(viaBrowser.datasets), dsP = Object.values(viaPandoc.datasets);
+    assert.equal(dsB.length, dsP.length);
+    dsB.forEach((d, i) => {
+      assert.equal(d.columns.length, dsP[i].columns.length);
+      assert.equal(d.rows.length, dsP[i].rows.length - 1, "Pandoc keeps the header as a data row");
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// HTML
+// ---------------------------------------------------------------------------
+
+const HTML_SAMPLE = `<!doctype html><html lang="en-AU"><head><title>Page title</title><meta name="author" content="Jane"><style>p{}</style><script>alert(1)</script></head><body>
+<h1 id="top">Hello <em>world</em></h1>
+<p>Para with <strong>bold</strong>, <a href="http://a.b/c">a link</a>, <a href="javascript:alert(1)">bad</a> and a note<sup><a href="#footnote-1" id="footnote-ref-1">[1]</a></sup>.</p>
+<p><img src="data:image/png;base64,${Buffer.from(PNG_1x1).toString("base64")}" alt="a dot"></p>
+<p><img src="https://example.com/tracker.png" alt="remote"></p>
+<ul><li>a<ul><li>a1</li></ul></li><li><p>b</p></li></ul>
+<table><thead><tr><th>Item</th><th>Qty</th></tr></thead><tbody><tr><td>x</td><td>3</td></tr></tbody></table>
+<pre><code class="language-js">let a;</code></pre>
+<div>loose text <b>b</b></div><hr>
+<ol><li id="footnote-1"><p>The footnote <a href="#footnote-ref-1">back</a></p></li></ol>
+</body></html>`;
+
+test("html: structure, assets, footnotes; scripts and remote images are inert", async () => {
+  const model = await htmlToModel(HTML_SAMPLE, { DOMParser, filename: "page.html" });
+  const { document, datasets, assets } = await roundTrip(model);
+
+  assert.equal(document.meta.title, "Page title");
+  assert.equal(document.meta.language, "en-AU");
+  assert.deepEqual(document.meta.authors, ["Jane"]);
+  assert.deepEqual(types(document.nodes), [
+    "heading", "paragraph", "image", "paragraph", "list", "table", "codeblock", "paragraph", "paragraph", "footnote",
+  ]);
+  assert.equal(document.nodes[0].id, "top", "heading keeps its html id");
+  const img = document.nodes[2];
+  assert.equal(img.alt, "a dot");
+  assert.ok(assets[img.src], "data: image embedded as a content-addressed asset");
+  assert.match(img.src, /^assets\/[0-9a-f]{16}\.png$/);
+  assert.equal(textOf(document.nodes[3].content), "remote", "remote image is not fetched, alt text kept");
+  const p1 = document.nodes[1];
+  assert.ok(p1.content.some((r) => r.type === "link" && r.href === "http://a.b/c"));
+  assert.ok(!JSON.stringify(document).includes("javascript:"), "javascript: link dropped");
+  assert.ok(p1.content.some((r) => r.type === "footnoteMarker"));
+  assert.equal(textOf(document.nodes[9].content), "The footnote");
+  assert.equal(document.nodes[4].items.length, 3, "nested list flattened");
+  assert.equal(Object.values(datasets)[0].columns[1].type, "number");
+  assert.ok(!JSON.stringify(document).includes("alert(1)"));
+});
+
+test("html: fragments and garbage still convert", async () => {
+  for (const html of ["", "plain text only", "<p>unclosed <b>bold", "<table></table>", "<ul></ul><ol></ol>", "<img src='data:image/png;base64,@@@'>"]) {
+    await roundTrip(await htmlToModel(html, { DOMParser }));
+  }
+  const m = await htmlToModel("plain text only", { DOMParser });
+  assert.equal(m.document.nodes[0].type, "paragraph");
+});
+
+// ---------------------------------------------------------------------------
+// DOCX
+// ---------------------------------------------------------------------------
+
+test("docx heuristics: numbered lines and cover candidates", () => {
+  assert.equal(levelFromNumbered("1. Executive Summary"), 2);
+  assert.equal(levelFromNumbered("1.2. Details"), 3);
+  assert.equal(levelFromNumbered("1.2 Details"), null);
+  assert.equal(levelFromNumbered("Just text"), null);
+  assert.ok(isCoverCandidate("Strategic Redirection Report"));
+  assert.ok(!isCoverCandidate("Author: Jane"));
+  assert.ok(!isCoverCandidate("x".repeat(101)));
+  assert.ok(!isCoverCandidate("A fairly long sentence that ends with a full stop, so it is body text."));
+});
+
+function makeDocx(dir, markdown) {
+  writeFileSync(join(dir, "in.md"), markdown);
+  execFileSync("pandoc", [join(dir, "in.md"), "-o", join(dir, "in.docx")]);
+  return readFileSync(join(dir, "in.docx"));
+}
+
+test("docx: cover lines and numbered sections become headings; tables, lists, footnotes survive", { skip: !pandocOk && "pandoc not installed" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fxd-bdocx-"));
+  try {
+    const docx = makeDocx(dir, "FXD\n\nStrategic Redirection Report\n\n1. Executive Summary\n\nBody with a note.[^1]\n\n## Section\n\n- a\n- b\n\n| A | B |\n|---|---|\n| x | 2 |\n\n[^1]: A footnote.\n");
+    const model = await docxToModel(docx, { mammoth, DOMParser, filename: "in.docx" });
+    const { document, datasets, index } = await roundTrip(model);
+    assert.deepEqual(index.outline.map((o) => [o.level, o.title]), [
+      [1, "FXD"], [2, "Strategic Redirection Report"], [2, "Executive Summary"], [2, "Section"],
+    ]);
+    assert.ok(document.nodes.some((n) => n.type === "list"));
+    assert.ok(document.nodes.some((n) => n.type === "footnote" && textOf(n.content).includes("A footnote")));
+    assert.equal(Object.values(datasets)[0].rows.length, 1);
+    assert.ok(index.entries.some((e) => e.term === "Executive Summary"), "auto index terms derived");
+
+    // parity: the Pandoc server path yields the same outline
+    const viaPandoc = await openFxd((await convertBufferToFxd(docx, "in.docx")).buffer);
+    assert.deepEqual(index.outline.map((o) => o.title), viaPandoc.index.outline.map((o) => o.title));
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+test("docx: images become assets and bad files fail clearly", { skip: !pandocOk && "pandoc not installed" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fxd-bdocx-img-"));
+  try {
+    writeFileSync(join(dir, "dot.png"), PNG_1x1);
+    writeFileSync(join(dir, "img.md"), "# T\n\n![A dot](dot.png)\n\nafter\n");
+    execFileSync("pandoc", ["img.md", "-o", "img.docx"], { cwd: dir });
+    const model = await docxToModel(readFileSync(join(dir, "img.docx")), { mammoth, DOMParser });
+    const { document, assets } = await roundTrip(model);
+    const img = document.nodes.find((n) => n.type === "image");
+    assert.ok(img && assets[img.src]);
+    await assert.rejects(() => docxToModel(new Uint8Array([1, 2, 3]), { mammoth, DOMParser }));
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// PDF
+// ---------------------------------------------------------------------------
+
+function makePdfBytes(lines) {
+  // lines: [{ font:"F1"|"F2", size, x, y, text }]
+  const stream = lines.map((l) => `BT /${l.font} ${l.size} Tf ${l.x} ${l.y} Td (${l.text}) Tj ET`).join("\n") + "\n";
+  const objs = [
+    "1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n",
+    "2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n",
+    "3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources<< /Font<< /F1 5 0 R /F2 6 0 R >> >> >>endobj\n",
+    `4 0 obj<< /Length ${Buffer.byteLength(stream)} >>stream\n${stream}endstream\nendobj\n`,
+    "5 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj\n",
+    "6 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>endobj\n",
+  ];
+  let body = "%PDF-1.4\n";
+  const off = [0];
+  for (const o of objs) { off.push(Buffer.byteLength(body)); body += o; }
+  const xs = Buffer.byteLength(body);
+  let xref = `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objs.length; i++) xref += `${String(off[i]).padStart(10, "0")} 00000 n \n`;
+  body += xref + `trailer<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xs}\n%%EOF\n`;
+  return new Uint8Array(Buffer.from(body));
+}
+
+const TINY_LINES = [
+  { font: "F1", size: 24, x: 72, y: 720, text: "Hello facsimile" },
+  { font: "F2", size: 12, x: 72, y: 690, text: "Second line in bold" },
+  { font: "F1", size: 12, x: 72, y: 676, text: "and a wrapped follow-up line" },
+];
+
+test("pdf: facsimile model has page rasters, positioned editable text and valid packing", async () => {
+  const progress = [];
+  const model = await pdfToModel(makePdfBytes(TINY_LINES), {
+    pdfjs, filename: "tiny.pdf", renderPage: async () => PNG_1x1, onProgress: (d, t) => progress.push([d, t]),
+  });
+  const { document, assets } = await roundTrip(model);
+
+  assert.deepEqual(progress, [[1, 1]]);
+  assert.equal(document.meta.title, "tiny");
+  assert.equal(document.page.width, 612);
+  assert.equal(document.page.height, 792);
+  assert.equal(document.page.margins.top, 0);
+  assert.deepEqual(document.meta.import, { kind: "pdf-facsimile", pages: 1, source: "tiny.pdf", dpi: 150, layout: "positioned-text" });
+
+  const pages = document.nodes.filter((n) => n.type === "image" && n.placement?.mode === "fixed");
+  assert.equal(pages.length, 1);
+  assert.deepEqual(pages[0].placement, { mode: "fixed", page: 0, x: 0, y: 0, w: 612, h: 792 });
+  assert.ok(assets[pages[0].src]);
+
+  const paras = document.nodes.filter((n) => n.type === "paragraph");
+  assert.equal(paras.length, 2, "title line, then a wrapped body paragraph");
+  const title = paras[0];
+  assert.equal(title.placement.mode, "fixed");
+  assert.equal(title.placement.x, 72);
+  assert.equal(document.styles.typeScale[title.style].size, 24);
+  assert.equal(textOf(title.content), "Hello facsimile");
+  assert.equal(title.pdf.para, "0.0");
+  const body = paras[1];
+  assert.equal(body.pdf.lines.length, 2);
+  assert.ok(body.content.some((r) => r.weight === 700 && r.text.startsWith("Second line in bold")), "bold from the font name");
+  assert.equal(title.provenance.generatedBy, "pdfjs");
+});
+
+test("pdf: fragmentsFromTextContent merges words, adds spaces, skips rotated text, applies links", () => {
+  const viewport = { transform: [1, 0, 0, -1, 0, 792], width: 612, height: 792 };
+  const content = {
+    styles: { f1: { fontFamily: "sans-serif", ascent: 0.9, descent: -0.2 } },
+    items: [
+      { str: "Hello", transform: [12, 0, 0, 12, 72, 700], width: 30, fontName: "f1" },
+      { str: "World", transform: [12, 0, 0, 12, 106, 700], width: 32, fontName: "f1" }, // 4pt gap, no space glyph
+      { str: "rot", transform: [0, 12, -12, 0, 300, 400], width: 20, fontName: "f1" }, // rotated 90deg
+      { str: "   ", transform: [12, 0, 0, 12, 200, 600], width: 10, fontName: "f1" }, // whitespace only
+      { str: "\ufb01nal", transform: [12, 0, 0, 12, 72, 650], width: 30, fontName: "f1" }, // ligature
+    ],
+  };
+  const frags = fragmentsFromTextContent(content, viewport, { links: [{ url: "http://x.y", rect: [80, 80, 200, 100] }] });
+  assert.equal(frags.length, 2);
+  assert.equal(frags[0].runs[0].text, "Hello World");
+  assert.equal(frags[0].x, 72);
+  assert.equal(frags[0].font.size, 12);
+  assert.equal(frags[0].y, 792 - 700 - 0.9 * 12, "top = baseline - ascent");
+  assert.equal(frags[1].runs[0].text, "final");
+  // link rect is in viewport coords (top-left origin); the first fragment sits inside it
+  assert.equal(frags[0].runs[0].href, "http://x.y");
+  assert.equal(frags[1].runs[0].href, null);
+});
+
+test("pdf: image-only page gets a raster but no text layer; broken PDFs fail clearly", async () => {
+  const empty = makePdfBytes([]);
+  const model = await pdfToModel(empty, { pdfjs, renderPage: async () => PNG_1x1 });
+  assert.equal(model.document.meta.import.layout, undefined);
+  assert.equal(model.document.nodes.filter((n) => n.type === "paragraph").length, 0);
+  await roundTrip(model);
+  await assert.rejects(() => pdfToModel(new Uint8Array([1, 2, 3, 4]), { pdfjs, renderPage: async () => PNG_1x1 }), /valid PDF|Could not read/i);
+});
+
+test("pdf parity with Poppler: same page geometry, text and positions", { skip: !popplerOk && "poppler not installed" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fxd-bpdf-"));
+  try {
+    const bytes = makePdfBytes(TINY_LINES);
+    const path = join(dir, "tiny.pdf");
+    writeFileSync(path, bytes);
+    const server = await openFxd((await convertFileToFxdAsync(path, { outputPath: join(dir, "tiny.fxd") })).buffer);
+    const browser = await roundTrip(await pdfToModel(bytes, { pdfjs, filename: "tiny.pdf", renderPage: async () => PNG_1x1 }));
+
+    assert.deepEqual(browser.document.page, server.document.page);
+    const paras = (d) => d.nodes.filter((n) => n.type === "paragraph");
+    assert.deepEqual(paras(browser.document).map((p) => textOf(p.content)), paras(server.document).map((p) => textOf(p.content)));
+    paras(browser.document).forEach((p, i) => {
+      const q = paras(server.document)[i];
+      assert.ok(Math.abs(p.placement.x - q.placement.x) <= 1, "x within 1pt");
+      assert.ok(Math.abs(p.placement.y - q.placement.y) <= 6, "y within a line-box difference");
+      assert.equal(p.pdf.lines.length, q.pdf.lines.length);
+      assert.equal(document_size(browser.document, p), document_size(server.document, q));
+    });
+    assert.equal(browser.document.meta.import.pages, server.document.meta.import.pages);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+const document_size = (doc, p) => doc.styles.typeScale[p.style].size;
+
+// ---------------------------------------------------------------------------
+// Reader wiring + committed bundle (jsdom)
+// ---------------------------------------------------------------------------
+
+const cssShim = { escape: (s) => String(s).replace(/[^a-zA-Z0-9_\u00A0-\uFFFF-]/g, (c) => "\\" + c) };
+
+async function bootReader(extra = "", beforeScripts = () => {}) {
+  const html = readFileSync(join(root, "reader/index.html"), "utf8");
+  const inline = html.match(/<script>([\s\S]*?)<\/script>/)[1]
+    .replace(/\/\/ ---- try to auto-load[\s\S]*$/, "")
+    + "\nwindow.__t = { packConvertedModel, convertToFxd, loadFxd, canConvertInBrowser, openFile, getDoc: () => DOC };" + extra;
+  const domHtml = html.replace(/<script>[\s\S]*?<\/script>/, "").replace(/<script src="[^"]*"><\/script>/g, "");
+  const errors = [];
+  const vc = new VirtualConsole();
+  vc.on("jsdomError", (e) => errors.push(e.message));
+  const dom = new JSDOM(domHtml, {
+    runScripts: "dangerously", virtualConsole: vc,
+    beforeParse(window) {
+      window.JSZip = JSZipNode;
+      window.TextEncoder = TextEncoder;
+      window.TextDecoder = TextDecoder;
+      window.requestAnimationFrame = (cb) => { cb(0); return 0; };
+      window.CSS = cssShim;
+      Object.defineProperty(window.HTMLImageElement.prototype, "complete", { get: () => true, configurable: true });
+      try { Object.defineProperty(window, "crypto", { value: webcrypto, configurable: true }); } catch {}
+      let i = 0; window.URL.createObjectURL = () => `blob:fake/${i++}`; window.URL.revokeObjectURL = () => {};
+      beforeScripts(window);
+    },
+  });
+  const s = dom.window.document.createElement("script");
+  s.textContent = inline;
+  dom.window.document.body.appendChild(s);
+  return { window: dom.window, errors };
+}
+
+const fakeFile = (name, data) => ({
+  name,
+  arrayBuffer: async () => { const b = Buffer.from(data); return b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength); },
+});
+
+test("reader: converts Markdown in the browser without touching the network, and loads it", async () => {
+  const { window, errors } = await bootReader("", (w) => {
+    w.fetch = () => { throw new Error("network must not be used for in-browser formats"); };
+    w.FxdConvert = {
+      canConvert: (n) => /\.md$/i.test(n),
+      convertToModel: async (file) => markdownToModel(Buffer.from(await file.arrayBuffer()).toString("utf8"), { filename: file.name }),
+    };
+  });
+  const T = window.__t;
+  assert.equal(T.canConvertInBrowser("a.md"), true);
+  assert.equal(T.canConvertInBrowser("a.tex"), false);
+
+  const buf = await T.convertToFxd(fakeFile("notes.md", "# Notes\n\nHello **there**.\n\n| A | B |\n|---|---|\n| 1 | 2 |\n"));
+  const opened = await openFxd(Buffer.from(buf), { strictIntegrity: true });
+  assert.equal(opened.document.meta.title, "Notes");
+  assert.deepEqual(opened.index.outline.map((o) => o.title), ["Notes"]);
+  assert.equal(Object.keys(opened.datasets).length, 1);
+
+  assert.equal(await T.loadFxd(buf), true);
+  assert.equal(window.document.querySelector("#docTitle").textContent, "Notes");
+  assert.equal(errors.length, 0, errors.join("\n"));
+});
+
+test("reader: a failing browser converter falls back to the API, then reports the browser error", async () => {
+  const calls = [];
+  const { window } = await bootReader("", (w) => {
+    w.fetch = async (url) => { calls.push(url); throw new TypeError("Failed to fetch"); };
+    w.FxdConvert = { canConvert: () => true, convertToModel: async () => { throw new Error("PDF is password-protected"); } };
+  });
+  await assert.rejects(() => window.__t.convertToFxd(fakeFile("x.pdf", "%PDF")), /password-protected/);
+  assert.equal(calls.length, 1, "API was attempted as a fallback");
+});
+
+test("reader: formats without a browser converter still use the API", async () => {
+  const calls = [];
+  const { window } = await bootReader("", (w) => {
+    w.fetch = async (url) => { calls.push(url); throw new TypeError("Failed to fetch"); };
+    w.FxdConvert = { canConvert: () => false, convertToModel: async () => { throw new Error("unreachable"); } };
+  });
+  await assert.rejects(() => window.__t.convertToFxd(fakeFile("x.tex", "\\section{A}")), TypeError);
+  assert.match(calls[0], /\/convert$/);
+});
+
+test("committed bundle (reader/fxd-convert.js) is up to date with conversion/browser/*", async () => {
+  const { build } = await import("esbuild");
+  const { bundleOptions } = await import("../../scripts/reader-libs-config.mjs");
+  const out = await build({ ...bundleOptions(root, join(root, "reader/fxd-convert.js")), write: false });
+  const fresh = Buffer.from(out.outputFiles[0].contents).toString("utf8");
+  const committed = readFileSync(join(root, "reader/fxd-convert.js"), "utf8");
+  assert.equal(committed, fresh, "run `npm run build:reader-libs` and commit the result");
+});
+
+test("committed bundle works in a browser-like window: md, html and docx via lazy-loaded mammoth", async () => {
+  const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", { runScripts: "outside-only" });
+  const w = dom.window;
+  w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder;
+  Object.defineProperty(w, "crypto", { value: webcrypto, configurable: true });
+  w.eval(readFileSync(join(root, "reader/fxd-convert.js"), "utf8"));
+  const F = w.FxdConvert;
+  assert.deepEqual([...F.formats].sort(), ["docx", "htm", "html", "markdown", "md", "pdf", "txt"]);
+  assert.ok(F.canConvert("A.DOCX") && F.canConvert("x.pdf") && !F.canConvert("x.tex") && !F.canConvert("noext"));
+
+  const md = await F.convertToModel(fakeFile("a.md", "# Title\n\ntext"));
+  assert.equal(md.document.nodes[0].type, "heading");
+  const html = await F.convertToModel(fakeFile("a.html", "<h1>Hi</h1><p>there</p>"));
+  assert.equal(html.document.meta.title, "Hi");
+  await assert.rejects(() => F.convertToModel(fakeFile("a.md", "")), /empty/i);
+  await assert.rejects(() => F.convertToModel(fakeFile("a.xyz", "x")), /Unsupported/);
+
+  if (pandocOk) {
+    // the bundle lazy-loads mammoth from vendor/; emulate that script load with the committed vendor file
+    w.eval(readFileSync(join(root, "reader/vendor/mammoth.browser.min.js"), "utf8"));
+    assert.ok(w.mammoth, "vendored mammoth exposes a global");
+    const dir = mkdtempSync(join(tmpdir(), "fxd-bundle-"));
+    try {
+      // (a short sentence would be promoted as a cover line by the Word heuristics)
+      const docx = makeDocx(dir, "# Doc title\n\nThis body paragraph is long enough, and ends with a full stop, to stay body text.\n");
+      // hand over an ArrayBuffer from the window's own realm, as a real File would
+      const inWindowRealm = async () => { const ab = new w.ArrayBuffer(docx.length); new w.Uint8Array(ab).set(docx); return ab; };
+      const model = await F.convertToModel({ name: "d.docx", arrayBuffer: inWindowRealm });
+      assert.equal(model.document.nodes[0].type, "heading");
+      assert.ok(model.document.nodes.some((n) => n.type === "paragraph"));
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  }
+});

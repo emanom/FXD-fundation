@@ -1,0 +1,43 @@
+#!/usr/bin/env node
+// Build the assets the single-file reader loads for in-browser conversion:
+//
+//   reader/fxd-convert.js                    bundle of conversion/browser/* (classic script, no deps)
+//   reader/vendor/mammoth.browser.min.js     DOCX -> HTML   (mammoth, BSD-2-Clause)
+//   reader/vendor/pdf.min.js                 PDF parsing    (pdf.js 3.x classic build, Apache-2.0)
+//   reader/vendor/pdf.worker.min.js          pdf.js worker
+//
+// The outputs are committed so the reader works from file:// or any static host without a
+// build step. Re-run after changing conversion/browser/* or bumping mammoth / pdfjs-dist:
+//
+//   npm run build:reader-libs
+
+import { build } from "esbuild";
+import { copyFileSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { bundleOptions } from "./reader-libs-config.mjs";
+
+const root = join(dirname(fileURLToPath(import.meta.url)), "..");
+const reader = join(root, "reader");
+const vendor = join(reader, "vendor");
+mkdirSync(vendor, { recursive: true });
+
+const pkgVersion = (name) => JSON.parse(readFileSync(join(root, "node_modules", name, "package.json"), "utf8")).version;
+
+await build(bundleOptions(root, join(reader, "fxd-convert.js")));
+
+const copies = [
+  ["mammoth/mammoth.browser.min.js", "mammoth.browser.min.js"],
+  ["mammoth/LICENSE", "LICENSE-mammoth.txt"],
+  ["pdfjs-dist/build/pdf.min.js", "pdf.min.js"],
+  ["pdfjs-dist/build/pdf.worker.min.js", "pdf.worker.min.js"],
+  ["pdfjs-dist/LICENSE", "LICENSE-pdfjs.txt"],
+];
+for (const [from, to] of copies) copyFileSync(join(root, "node_modules", from), join(vendor, to));
+
+const kb = (p) => `${Math.round(statSync(p).size / 1024)} KB`;
+console.log(`reader/fxd-convert.js               ${kb(join(reader, "fxd-convert.js"))}`);
+for (const f of ["mammoth.browser.min.js", "pdf.min.js", "pdf.worker.min.js"]) {
+  console.log(`reader/vendor/${f.padEnd(24)} ${kb(join(vendor, f))}`);
+}
+console.log(`mammoth ${pkgVersion("mammoth")}, pdfjs-dist ${pkgVersion("pdfjs-dist")}`);

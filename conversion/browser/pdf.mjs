@@ -1,0 +1,301 @@
+// PDF -> FXD "facsimile" model using pdf.js (no Poppler, no server).
+//
+// Same contract as pdfToFxd() in conversion/convert.mjs so the reader's PDF editing keeps
+// working: one fixed-placement image per page (the raster), plus editable paragraph nodes
+// placed at the exact position of the original text:
+//
+//   meta.import = { kind: "pdf-facsimile", pages, source, dpi, layout: "positioned-text" }
+//   paragraph: { style: "pdf-N", placement: {mode:"fixed",page,x,y,w,h},
+//                pdf: { para, align?, lines } }
+//
+// pdf.js replaces both Poppler tools:
+//   pdftoppm  -> page.render() to a canvas, exported as PNG       (renderPage)
+//   pdftohtml -> page.getTextContent() converted to line fragments, then the very same
+//                pure grouping code (pdf-layout-core.mjs) turns fragments into paragraphs.
+//
+// Known gaps vs Poppler: pdf.js does not expose text colour (edited text defaults to the
+// document colour), bold/italic come from the font name/flags, rotated and vertical text
+// is kept in the raster but not offered for editing.
+
+import { ModelBuilder, plainText } from "./model.mjs";
+import {
+  buildLines, assignAlignment, assignParagraphs, groupParagraphs, cleanFontFamily, round2,
+} from "../pdf-layout-core.mjs";
+
+export const PDF_RASTER_DPI = 150;
+
+/** 2D affine multiply, pdf.js convention: result = m1 x m2. */
+function mul(m1, m2) {
+  return [
+    m1[0] * m2[0] + m1[2] * m2[1],
+    m1[1] * m2[0] + m1[3] * m2[1],
+    m1[0] * m2[2] + m1[2] * m2[3],
+    m1[1] * m2[2] + m1[3] * m2[3],
+    m1[0] * m2[4] + m1[2] * m2[5] + m1[4],
+    m1[1] * m2[4] + m1[3] * m2[5] + m1[5],
+  ];
+}
+
+const BOLD_RE = /bold|black|heavy|semibold|demi|extrabold/i;
+const ITALIC_RE = /italic|oblique|slanted/i;
+
+/**
+ * Resolve bold/italic/family for a pdf.js font id.
+ * @param {string} fontId  item.fontName
+ * @param {object} styles  textContent.styles
+ * @param {(id:string)=>object|null} getFont  returns pdf.js Font object when loaded
+ */
+export function describeFont(fontId, styles, getFont) {
+  const font = getFont ? getFont(fontId) : null;
+  const name = String(font?.name || font?.loadedName || "");
+  const css = styles?.[fontId]?.fontFamily || "sans-serif";
+  const family = name ? cleanFontFamily(name) : css;
+  return {
+    family: family || css,
+    bold: !!(font?.bold) || BOLD_RE.test(name),
+    italic: !!(font?.italic) || ITALIC_RE.test(name),
+    ascent: styles?.[fontId]?.ascent,
+    descent: styles?.[fontId]?.descent,
+  };
+}
+
+/**
+ * Convert one page's pdf.js text content into line-fragment objects (points, origin
+ * top-left) accepted by buildLines().
+ *
+ * @param {{ items: object[], styles: object }} content   page.getTextContent() result
+ * @param {{ transform:number[], width:number, height:number }} viewport  scale-1 viewport
+ * @param {{ getFont?:Function, links?:Array<{rect:number[], url:string}> }} [env]
+ *        links[].rect is already in viewport (top-left, points) coordinates: [x0,y0,x1,y1]
+ */
+export function fragmentsFromTextContent(content, viewport, env = {}) {
+  const frags = [];
+  let prev = null; // last open fragment, for merging consecutive items on one baseline
+
+  const linkAt = (x, y, w, h) => {
+    const cx = x + w / 2, cy = y + h / 2;
+    for (const l of env.links || []) {
+      if (cx >= l.rect[0] && cx <= l.rect[2] && cy >= l.rect[1] && cy <= l.rect[3]) return l.url;
+    }
+    return null;
+  };
+
+  for (const item of content.items || []) {
+    if (typeof item.str !== "string" || item.str === "") continue;
+    if (content.styles?.[item.fontName]?.vertical) { prev = null; continue; }
+    const tx = mul(viewport.transform, item.transform);
+    const size = Math.hypot(tx[2], tx[3]);
+    // skip rotated text (it stays visible in the raster)
+    if (!size || Math.abs(tx[1]) > 0.05 * Math.abs(tx[0])) { prev = null; continue; }
+    const f = describeFont(item.fontName, content.styles, env.getFont);
+    const ascent = typeof f.ascent === "number" && f.ascent > 0 ? f.ascent : 0.89;
+    const descent = typeof f.descent === "number" && f.descent < 0 ? f.descent : -0.21;
+    const x = tx[4];
+    const baseline = tx[5];
+    const w = Math.abs(item.width) || size * 0.5 * item.str.length;
+    const y = baseline - ascent * size;
+    const h = (ascent - descent) * size;
+    const href = linkAt(x, y, w, h);
+
+    const mergeable = prev
+      && Math.abs(prev.baseline - baseline) <= 0.5
+      && Math.abs(prev.size - size) <= 0.1
+      && prev.fontKey === `${f.family}|${f.bold}|${f.italic}`
+      && prev.href === href
+      && x >= prev.x + prev.w - size * 0.3
+      && x - (prev.x + prev.w) < size * 3;
+
+    if (mergeable) {
+      const gap = x - (prev.x + prev.w);
+      const needsSpace = gap > size * 0.18 && !/\s$/.test(prev.text) && !/^\s/.test(item.str);
+      prev.text += (needsSpace ? " " : "") + item.str;
+      prev.w = x + w - prev.x;
+      continue;
+    }
+
+    prev = {
+      x, y, w, h, size, baseline, text: item.str, href,
+      fontKey: `${f.family}|${f.bold}|${f.italic}`,
+      font: { size, family: f.family, color: "#000000" },
+      bold: f.bold, italic: f.italic,
+    };
+    frags.push(prev);
+  }
+
+  // trim whitespace the geometry should not include, drop empties, shape for buildLines
+  const out = [];
+  for (const fr of frags) {
+    const lead = /^\s*/.exec(fr.text)[0].length;
+    const trail = /\s*$/.exec(fr.text)[0].length;
+    const text = fr.text.trim();
+    if (!text) continue;
+    const spaceW = fr.size * 0.28;
+    const x = fr.x + lead * spaceW;
+    const w = Math.max(1, fr.w - (lead + trail) * spaceW);
+    out.push({
+      x, y: fr.y, w, h: fr.h,
+      font: { size: fr.font.size, family: fr.font.family, color: fr.font.color },
+      runs: [{ text: text.replace(/[\ufb00-\ufb06]/g, (c) => LIGATURES[c] || c).replace(/\u00a0/g, " "), bold: fr.bold, italic: fr.italic, href: fr.href }],
+    });
+  }
+  return out;
+}
+
+const LIGATURES = {
+  "\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl", "\ufb05": "st", "\ufb06": "st",
+};
+
+/** Default rasteriser: render a page into a canvas and return PNG bytes. Browser only. */
+export async function renderPageToPng(page, scale) {
+  const viewport = page.getViewport({ scale });
+  const canvas = globalThis.document.createElement("canvas");
+  canvas.width = Math.ceil(viewport.width);
+  canvas.height = Math.ceil(viewport.height);
+  const ctx = canvas.getContext("2d", { alpha: false });
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  await page.render({ canvasContext: ctx, viewport }).promise;
+  const blob = await new Promise((resolve, reject) => {
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("canvas.toBlob failed"))), "image/png");
+  });
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  canvas.width = canvas.height = 0; // release the bitmap
+  return bytes;
+}
+
+function viewportRect(viewport, rect) {
+  // pdf.js viewports expose convertToViewportRectangle; fall back to a manual transform
+  if (typeof viewport.convertToViewportRectangle === "function") {
+    const r = viewport.convertToViewportRectangle(rect);
+    return [Math.min(r[0], r[2]), Math.min(r[1], r[3]), Math.max(r[0], r[2]), Math.max(r[1], r[3])];
+  }
+  const [a, b] = [mul(viewport.transform, [1, 0, 0, 1, rect[0], rect[1]]), mul(viewport.transform, [1, 0, 0, 1, rect[2], rect[3]])];
+  return [Math.min(a[4], b[4]), Math.min(a[5], b[5]), Math.max(a[4], b[4]), Math.max(a[5], b[5])];
+}
+
+/**
+ * Convert PDF bytes into an FXD facsimile model.
+ *
+ * @param {ArrayBuffer|Uint8Array} data
+ * @param {{
+ *   pdfjs?: object,                         pdf.js module (defaults to globalThis.pdfjsLib)
+ *   filename?: string,
+ *   renderPage?: (page:object, scale:number) => Promise<Uint8Array>,  defaults to canvas PNG
+ *   onProgress?: (done:number, total:number) => void,
+ * }} [opts]
+ */
+export async function pdfToModel(data, opts = {}) {
+  const pdfjs = opts.pdfjs || globalThis.pdfjsLib;
+  if (!pdfjs) throw new Error("pdfToModel needs pdf.js (opts.pdfjs or globalThis.pdfjsLib)");
+  const renderPage = opts.renderPage || renderPageToPng;
+  const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
+
+  const task = pdfjs.getDocument({ data: bytes.slice(), verbosity: 0, isEvalSupported: false });
+  let pdf;
+  try {
+    pdf = await task.promise;
+  } catch (e) {
+    const msg = e?.name === "PasswordException" ? "PDF is password-protected"
+      : e?.name === "InvalidPDFException" ? "Not a valid PDF file" : (e?.message || "Could not read PDF");
+    throw new Error(msg);
+  }
+
+  try {
+    const total = pdf.numPages;
+    const meta = await pdf.getMetadata().catch(() => null);
+    const sourceName = opts.filename ? opts.filename.replace(/^.*[\\/]/, "") : "document.pdf";
+    const stem = sourceName.replace(/\.[^.]+$/, "");
+    const title = (meta?.info?.Title && String(meta.info.Title).trim()) || stem;
+
+    const first = await pdf.getPage(1);
+    const v1 = first.getViewport({ scale: 1 });
+    const pageW = round2(v1.width), pageH = round2(v1.height);
+
+    const b = new ModelBuilder({
+      generator: "fxd-pdf-facsimile/0.1",
+      page: { width: pageW, height: pageH, unit: "pt", margins: { top: 0, right: 0, bottom: 0, left: 0 } },
+    });
+
+    const scale = PDF_RASTER_DPI / 72;
+    const pageText = [];
+    for (let n = 1; n <= total; n++) {
+      const page = n === 1 ? first : await pdf.getPage(n);
+      const viewport = page.getViewport({ scale: 1 });
+
+      const png = await renderPage(page, scale);
+      const src = await b.asset(png, "png");
+      b.image(src, `Page ${n}`, {
+        placement: { mode: "fixed", page: n - 1, x: 0, y: 0, w: pageW, h: pageH },
+        provenance: { generatedBy: "pdfjs", source: sourceName },
+      });
+
+      // Fonts are resolved while the page renders; make sure they are loaded for text-only runs too.
+      if (typeof page.getOperatorList === "function") { try { await page.getOperatorList(); } catch { /* text still usable */ } }
+      const content = await page.getTextContent();
+      const links = [];
+      try {
+        for (const a of await page.getAnnotations({ intent: "display" })) {
+          if (a.subtype === "Link" && a.url && a.rect) links.push({ url: a.url, rect: viewportRect(viewport, a.rect) });
+        }
+      } catch { /* annotations are optional */ }
+
+      const getFont = (id) => {
+        try { return page.commonObjs.has(id) ? page.commonObjs.get(id) : null; } catch { return null; }
+      };
+      const frags = fragmentsFromTextContent(content, viewport, { getFont, links });
+      const lines = buildLines(frags);
+      assignAlignment(lines, viewport.width);
+      assignParagraphs(lines);
+      pageText.push({ number: n, lines });
+
+      page.cleanup?.();
+      opts.onProgress?.(n, total);
+    }
+
+    const hasText = pageText.some((p) => p.lines.length);
+    b.opts.meta = {
+      import: {
+        kind: "pdf-facsimile", pages: total, source: sourceName, dpi: PDF_RASTER_DPI,
+        ...(hasText ? { layout: "positioned-text" } : {}),
+      },
+    };
+
+    if (hasText) {
+      const styleNames = new Map();
+      const styleFor = (font) => {
+        const size = round2(font.size);
+        const key = `${font.family}|${size}`;
+        if (!styleNames.has(key)) {
+          const name = `pdf-${styleNames.size}`;
+          styleNames.set(key, name);
+          b.styles.typeScale[name] = { family: font.family || "sans-serif", size };
+        }
+        return styleNames.get(key);
+      };
+      for (const page of pageText) {
+        const pageIndex = page.number - 1;
+        for (const block of groupParagraphs(page.lines)) {
+          b.push({
+            type: "paragraph",
+            content: block.runs,
+            style: styleFor(block.font),
+            placement: { mode: "fixed", page: pageIndex, x: block.x, y: block.y, w: block.w, h: block.h },
+            provenance: { generatedBy: "pdfjs", source: sourceName },
+            pdf: {
+              para: `${pageIndex}.${block.para}`,
+              ...(block.align ? { align: block.align } : {}),
+              lines: block.lines,
+            },
+          }, "p");
+        }
+      }
+    }
+
+    const model = b.build({ title, language: meta?.info?.Language || "en" });
+    return model;
+  } finally {
+    try { await pdf.destroy(); } catch { /* ignore */ }
+  }
+}
+
+export { plainText };

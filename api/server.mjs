@@ -9,8 +9,8 @@
 import http from "node:http";
 import { readFileSync, existsSync } from "node:fs";
 import { join, dirname, extname, normalize } from "node:path";
-import { fileURLToPath } from "node:url";
-import { convertBufferToFxd, hasCommand, supportedFormats } from "../conversion/convert.mjs";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { convertBufferToFxd, hasCommand, inferFormat, supportedFormats } from "../conversion/convert.mjs";
 
 const PORT = Number(process.env.PORT || 3920);
 const READER_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "reader");
@@ -63,7 +63,7 @@ function serveReader(res, pathname) {
   return true;
 }
 
-const server = http.createServer(async (req, res) => {
+export const server = http.createServer(async (req, res) => {
   if (req.method === "OPTIONS") {
     return respond(res, 204, {}, null);
   }
@@ -71,10 +71,16 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
 
   if (req.method === "GET" && url.pathname === "/health") {
+    const pandoc = hasCommand("pandoc");
+    const pdftotext = hasCommand("pdftotext");
+    const pdftoppm = hasCommand("pdftoppm");
+    const pdfinfo = hasCommand("pdfinfo");
     return json(res, 200, {
-      ok: hasCommand("pandoc"),
-      pandoc: hasCommand("pandoc"),
-      pdftotext: hasCommand("pdftotext"),
+      ok: pandoc || (pdftotext && pdftoppm && pdfinfo),
+      pandoc,
+      pdftotext,
+      pdftoppm,
+      pdfinfo,
     });
   }
 
@@ -89,7 +95,12 @@ const server = http.createServer(async (req, res) => {
         error: "Missing X-Filename header or ?filename= query (e.g. report.docx)",
       });
     }
-    if (!hasCommand("pandoc")) {
+    const format = inferFormat(filename);
+    if (format === "pdf") {
+      if (!hasCommand("pdftoppm") || !hasCommand("pdfinfo") || !hasCommand("pdftotext")) {
+        return json(res, 503, { error: "poppler tools not installed (pdftoppm, pdfinfo, pdftotext)" });
+      }
+    } else if (!hasCommand("pandoc")) {
       return json(res, 503, { error: "pandoc not installed on server" });
     }
 
@@ -125,9 +136,23 @@ const server = http.createServer(async (req, res) => {
   });
 });
 
-server.listen(PORT, () => {
-  console.log(`FXD reader + conversion API at http://localhost:${PORT}`);
-  console.log(`  GET  /         reader UI`);
-  console.log(`  POST /convert  (body = file bytes, header X-Filename: doc.md)`);
-  console.log(`  GET  /health`);
-});
+/** Start listening; resolves with the bound port (pass 0 for any free port). */
+export function startServer(port = PORT, host) {
+  return new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(port, host, () => {
+      server.off("error", reject);
+      resolve(server.address().port);
+    });
+  });
+}
+
+// Run directly (`node api/server.mjs`); importing (e.g. from the desktop app) does not listen.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  startServer(PORT, process.env.HOST || undefined).then((port) => {
+    console.log(`FXD reader + conversion API at http://localhost:${port}`);
+    console.log(`  GET  /         reader UI`);
+    console.log(`  POST /convert  (body = file bytes, header X-Filename: doc.md)`);
+    console.log(`  GET  /health`);
+  });
+}

@@ -16,3 +16,6 @@ northwind_advisory_fy25_annual_review (1).fxd
 pandoc-fxd/dist-newstyle/
 *.hi
 *.o
+app/node_modules/
+app/build/
+app/dist/
