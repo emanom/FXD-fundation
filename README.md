@@ -155,10 +155,11 @@ still contain the old text.
 
 **Forms and signing (baseline).** AcroForm text, checkbox and choice fields import as fillable
 overlays. On a PDF in Edit mode, add fields via the toolbar **Form** button, **right-click** on
-the page, **+ Add element**, or click empty page space. Edit → **Sign** offers a typed name or a
-drawn (ink) signature. Redact, signatures and filled form appearances burn into the page image
-on save/export. This is not Acrobat parity: no certificate / PAdES signatures, no radio groups /
-XFA, and no live AcroForm widgets in the exported PDF.
+the page, **+ Add element**, or click empty page space — fields appear instantly with a default
+name (no dialog); double-click or right-click → Rename to change the label/options. Edit → **Sign**
+offers a typed name or a drawn (ink) signature. Redact, signatures and filled form appearances
+burn into the page image on save/export. This is not Acrobat parity: no certificate / PAdES
+signatures, no radio groups / XFA, and no live AcroForm widgets in the exported PDF.
 
 **Export PDF** (PDF-sourced documents) builds a real PDF in the browser with the vendored
 [pdf-lib](https://pdf-lib.js.org/): each page is the patched page image with edited and added

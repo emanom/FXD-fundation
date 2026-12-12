@@ -131,18 +131,39 @@ test.describe("PDF suite baselines (forms + signing)", () => {
   });
 
   test("Edit mode can create text, checkbox and choice form fields", async ({ page }) => {
+    // Fail loud if a stray prompt dialog appears — create must be instant.
+    page.on("dialog", async d => {
+      await d.dismiss();
+      throw new Error(`Unexpected dialog during form create: ${d.message()}`);
+    });
+
     await openPdf(page, await makePdf());
     await page.click("#editBtn");
     await expect(page.locator("#formBtn")).toBeVisible();
 
-    // Toolbar Form menu is the discoverable path; create one field via UI, then the rest via helper.
-    page.once("dialog", d => d.accept("Applicant"));
+    // Toolbar Form → Text field creates immediately (no name prompt).
     await page.click("#formBtn");
     await page.locator("#formPop").locator("[data-form-add='text']").click();
     await expect(page.locator(".pdf-form-item")).toHaveCount(1);
+    const textItem = page.locator(".pdf-form-item").first();
+    await expect(textItem).toBeVisible();
+    await expect(textItem.locator("input[type='text']")).toBeVisible();
+    // New field is selected and focused so the user can type right away.
+    await expect(textItem).toHaveClass(/is-selected/);
+    await expect(textItem.locator("input[type='text']")).toBeFocused();
+    const box1 = await textItem.boundingBox();
+    expect(box1?.width || 0).toBeGreaterThan(40);
+    expect(box1?.height || 0).toBeGreaterThan(10);
 
-    // Right-click context menu places a checkbox at the pointer.
-    page.once("dialog", d => d.accept("Agree"));
+    // A second text field gets a unique default name (Field 2).
+    await page.click("#formBtn");
+    await page.locator("#formPop").locator("[data-form-add='text']").click();
+    await expect(page.locator(".pdf-form-item")).toHaveCount(2);
+    const names = await page.evaluate(() =>
+      DOC.nodes.filter(n => n.pdf?.form?.kind === "text").map(n => n.pdf.form.name));
+    expect(names).toEqual(expect.arrayContaining(["Field", "Field 2"]));
+
+    // Right-click context menu places a checkbox at the pointer — still no dialog.
     await page.evaluate(() => {
       const pageEl = document.querySelector(".page");
       pageEl.scrollIntoView({ block: "center" });
@@ -154,18 +175,20 @@ test.describe("PDF suite baselines (forms + signing)", () => {
     });
     await expect(page.locator("#pageCtxMenu")).toBeVisible();
     await page.locator("#pageCtxMenu").locator("[data-ctx='form-checkbox']").click();
-    await expect(page.locator(".pdf-form-item")).toHaveCount(2);
+    await expect(page.locator(".pdf-form-item")).toHaveCount(3);
+    await expect(page.locator(".pdf-form-item input[type='checkbox']")).toHaveCount(1);
 
+    // Dropdown via helper (same create path as menus).
     await page.evaluate(() => {
-      window.prompt = () => "Status: Draft, Review, Done";
-      gridAddFormAt("choice", 0, { x: 72, y: 500 });
+      gridAddFormAt("choice", 0, { x: 72, y: 500 }, { name: "Status", options: ["Draft", "Review", "Done"] });
     });
 
-    await expect(page.locator(".pdf-form-item")).toHaveCount(3);
-    await expect(page.locator(".pdf-form-item input[type='text']")).toHaveCount(1);
+    await expect(page.locator(".pdf-form-item")).toHaveCount(4);
+    await expect(page.locator(".pdf-form-item input[type='text']")).toHaveCount(2);
     await expect(page.locator(".pdf-form-item input[type='checkbox']")).toHaveCount(1);
     await expect(page.locator(".pdf-form-item select")).toHaveCount(1);
 
+    // Fill values and persist through .fxd round-trip.
     await page.evaluate(() => {
       const text = document.querySelector('input[type="text"][data-form-id]');
       const box = document.querySelector('input[type="checkbox"][data-form-id]');
@@ -183,9 +206,21 @@ test.describe("PDF suite baselines (forms + signing)", () => {
     const entries = await fxdEntries(saved.bytes);
     const doc = JSON.parse(Buffer.from(entries["model/document.json"]).toString());
     const forms = doc.nodes.filter(n => n.pdf?.form);
-    expect(forms.length).toBe(3);
-    expect(forms.some(f => f.pdf.form.kind === "text" && f.pdf.form.name === "Applicant" && f.pdf.form.value === "Pat Author")).toBe(true);
+    expect(forms.length).toBe(4);
+    expect(forms.some(f => f.pdf.form.kind === "text" && f.pdf.form.value === "Pat Author")).toBe(true);
     expect(forms.some(f => f.pdf.form.kind === "checkbox" && f.pdf.form.value === true)).toBe(true);
-    expect(forms.some(f => f.pdf.form.kind === "choice" && f.pdf.form.value === "Review" && f.pdf.form.options?.includes("Done"))).toBe(true);
+    expect(forms.some(f => f.pdf.form.kind === "choice" && f.pdf.form.name === "Status"
+      && f.pdf.form.value === "Review" && f.pdf.form.options?.includes("Done"))).toBe(true);
+  });
+
+  test("blocked prompt cannot prevent form field creation", async ({ page }) => {
+    await openPdf(page, await makePdf());
+    await page.click("#editBtn");
+    // Simulate browsers / embeds that suppress window.prompt (returns null).
+    await page.evaluate(() => { window.prompt = () => null; });
+    await page.click("#formBtn");
+    await page.locator("#formPop").locator("[data-form-add='text']").click();
+    await expect(page.locator(".pdf-form-item")).toHaveCount(1);
+    await expect(page.locator(".pdf-form-item input[type='text']")).toBeVisible();
   });
 });
