@@ -176,10 +176,12 @@ All estimates are for one engineer.
 
 ### 6.1 Phase A: FXD to DocLang export (about 1 week)
 
+**Status: done (2026-12-12).** Implementation: `conversion/doclang/`, CLI `fxd-to-doclang`, reader **Export ▾ → Export DocLang**, vendored XSD at `conversion/doclang/schemas/0.11/doclang.xsd`. Extension namespace: `https://fxd.format/ns/doclang/1`.
+
 - Serialize an FXD document to `.dclg` v0.11 (text, headings, lists, code, tables as OTSL, formulas, pictures, links, footnotes as references, page breaks and locations for facsimile pages).
-- `.dclx` output (OPC): `document.xml`, `pages/N.png` for facsimile pages, `assets/`, **the original source PDF as the `source` part when available** (FXD already holds page images, so this is cheap).
+- `.dclx` output (OPC): `document.xml`, `pages/N.png` for facsimile pages, `assets/`, **the original source PDF as the `source` part when available** (pass `--source` on the CLI; not auto-detected yet).
 - Put typed cell values and formulas in a namespaced `custom` extension so they survive.
-- Validate against the vendored DocLang XSD in tests (the viewer already vendors per-version XSDs and validates in-browser with libxml2 compiled to WebAssembly; the same approach works in a page).
+- Validate against the vendored DocLang XSD in tests (Node `xmllint`; the DocLang viewer approach with WASM libxml2 remains available for a future in-page validator).
 - Surface as **Export > DocLang** in the reader.
 
 ### 6.2 Phase B: DocLang to FXD import (about 1-1.5 weeks)

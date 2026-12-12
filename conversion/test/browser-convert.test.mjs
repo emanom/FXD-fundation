@@ -806,6 +806,15 @@ test("committed bundle (reader/fxd-convert.js) is up to date with conversion/bro
   assert.equal(committed, fresh, "run `npm run build:reader-libs` and commit the result");
 });
 
+test("committed DocLang bundle (reader/fxd-doclang.js) is up to date", async () => {
+  const { build } = await import("esbuild");
+  const { doclangBundleOptions } = await import("../../scripts/reader-libs-config.mjs");
+  const out = await build({ ...doclangBundleOptions(root, join(root, "reader/fxd-doclang.js")), write: false });
+  const fresh = Buffer.from(out.outputFiles[0].contents).toString("utf8");
+  const committed = readFileSync(join(root, "reader/fxd-doclang.js"), "utf8");
+  assert.equal(committed, fresh, "run `npm run build:reader-libs` and commit the result");
+});
+
 test("committed bundle works in a browser-like window: md, html and docx via lazy-loaded mammoth", async () => {
   const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", { runScripts: "outside-only" });
   const w = dom.window;

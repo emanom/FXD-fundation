@@ -356,7 +356,7 @@ A single checklist to call it a launch:
 
 ## Status update (Phase 0 slice 3)
 
-Redaction foundation UI landed on top of the bake path: Edit mode shows **Redact** for PDF-sourced documents; drag a rectangle; Save / Export HTML / Export PDF / print burn it. Pending marks are kept in undo and in auto-saved drafts (`meta.pendingRedactions`) until a baked save. Signing, forms, DocLang Phase A, Safari/Samsung hand-test, and browser-matrix expansion remain later.
+Redaction foundation UI landed on top of the bake path: Edit mode shows **Redact** for PDF-sourced documents; drag a rectangle; Save / Export HTML / Export PDF / print burn it. Pending marks are kept in undo and in auto-saved drafts (`meta.pendingRedactions`) until a baked save. Signing and forms followed in slice 4; DocLang Phase A is done (see below). Safari/Samsung hand-test and browser-matrix expansion remain later.
 
 
 ## Status update (Phase 0 slice 4)
@@ -365,3 +365,10 @@ Redaction foundation UI landed on top of the bake path: Edit mode shows **Redact
 - **Forms baseline:** AcroForm text/checkbox/choice widgets import as fillable overlays; values persist in the `.fxd` and bake into the page image on save/export.
 - **Signing baseline:** Edit → Sign, type a name, click to place; burns into the page image on save/export (not a cryptographic / certificate signature).
 - Not full Acrobat parity: no ink drawing, no cert-based digital signatures, no radio groups / XFA, no form creation UI.
+
+## Status update (DocLang Phase A)
+
+- **Export:** `conversion/doclang/fxd-to-doclang.mjs` → `.dclg` / `.dclx` (OPC), pin DocLang **v0.11**, vendored XSD.
+- **Typed tables:** OTSL display text + `fxd:dataset` / `fxd:cell` custom (`https://fxd.format/ns/doclang/1`).
+- **Surfaces:** `npx fxd-to-doclang`, reader Export ▾ → Export DocLang (`.dclx`).
+- **Next (Phase B):** DocLang → FXD import; restore custom blocks; map `pages/N.png` + `location` into facsimile model.

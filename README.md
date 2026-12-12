@@ -391,7 +391,7 @@ node anywhere (top level or inside a figure); new ids never collide with existin
 - **Open** — native `.fxd` / `.zip`, or convert from Markdown, Word, HTML and PDF directly
   in the browser; LaTeX, RST, Org, ODT, EPUB and other Pandoc formats need `npm run api`.
 - **Save FXD** (enabled once a document is loaded, ⌘/Ctrl+S); **Export ▾** dropdown —
-  **Export HTML** and **Export PDF** (both available whenever a document is open).
+  **Export HTML**, **Export PDF**, and **Export DocLang** (`.dclx`, DocLang v0.11).
 
 Click `Edit` (or use "start a blank document" from the empty state) to enter editing:
 - A fresh document — a title heading and a paragraph — is created already in edit mode.
@@ -422,6 +422,10 @@ Click `Edit` (or use "start a blank document" from the empty state) to enter edi
   sort and currency formatting), and minimal inline CSS (with dark-mode support) makes
   the file stand alone in any browser. One-way presentation export — the `.fxd` keeps
   the editable model, live tables, and integrity manifest.
+- **Export ▾ → Export DocLang** writes a DocLang v0.11 `.dclx` OPC archive (semantic XML
+  plus assets). Typed table cells and formulas are flattened for OTSL display and kept
+  in a namespaced `custom` block for round-trip. CLI: `npx fxd-to-doclang file.fxd`.
+  See `docs/doclang-vs-fxd.md` and `conversion/doclang/README.md`.
 - **Export ▾ → Export PDF** renders a print-optimised version (using the document's own
   page size and margins via CSS `@page`, with break-avoidance so tables, figures, and
   headings don't split awkwardly) into a hidden iframe and opens the browser's print
