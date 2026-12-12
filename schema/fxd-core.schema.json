@@ -393,7 +393,8 @@
               "fontSize": { "type": "number" },
               "fill": { "type": "string" },
               "stroke": { "type": "string" },
-              "strokeWidth": { "type": "number" }
+              "strokeWidth": { "type": "number" },
+              "group": { "type": "string", "description": "Shapes sharing a group id are selected and moved together by a drawing editor (e.g. an arrow's line and head)." }
             }
           }
         }

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
+<script src="fxd-convert.js"></script>
 <script src="builtin-sample.js"></script>
 <style>
   /* ---- design tokens ----------------------------------------------------
@@ -641,7 +642,7 @@
     display: inline-flex; flex-wrap: nowrap; align-items: stretch; gap: 0;
     padding: 7px 10px; background: #fff; border: 1px solid #d0d7de;
     border-radius: 12px; box-shadow: 0 2px 8px #00000012, 0 1px 2px #0000000a;
-    user-select: none; overflow-x: auto; align-self: center;
+    user-select: none; overflow: visible; align-self: center; position: relative;
   }
   .canvas-toolbar-sep {
     width: 1px; align-self: stretch; background: #dde1e6; margin: 4px 7px; flex-shrink: 0;
@@ -697,6 +698,60 @@
   .canvas-sw-btn[aria-pressed="true"] { background: #e8f6f4; border-color: var(--signal); }
   .canvas-sw-btn svg { display: block; overflow: visible; }
   .vec-sketch { stroke-linecap: round; stroke-linejoin: round; }
+  /* compact colour / width pickers: a chip that opens a popup */
+  .canvas-pop-wrap { position: relative; display: flex; align-items: center; flex-shrink: 0; }
+  .canvas-chip {
+    display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 11.5px;
+    border: 1px solid transparent; background: transparent; color: #3d464f;
+    border-radius: 7px; padding: 4px 7px; cursor: pointer; transition: background .1s, border-color .1s;
+  }
+  .canvas-chip:hover { background: #f0f2f5; border-color: #d0d7de; }
+  .canvas-chip[aria-expanded="true"] { background: #e8f6f4; border-color: var(--signal); }
+  .chip-swatch {
+    display: inline-block; width: 16px; height: 16px; border-radius: 3px;
+    border: 1.5px solid rgba(0,0,0,.22); box-sizing: border-box; flex-shrink: 0;
+  }
+  .chip-swatch.swatch-none {
+    background: linear-gradient(135deg, #fff 44%, #e03131 44%, #e03131 56%, #fff 56%) !important;
+  }
+  .chip-line { display: block; flex-shrink: 0; }
+  .chip-caret { font-size: 8px; color: #8a939c; }
+  .canvas-pop {
+    position: absolute; top: calc(100% + 8px); left: 0; z-index: 40;
+    background: #fff; border: 1px solid #d0d7de; border-radius: 10px; padding: 9px;
+    box-shadow: 0 8px 24px -6px #0003, 0 1px 3px #0000001a;
+    display: flex; flex-direction: column; gap: 6px;
+  }
+  .canvas-pop-title {
+    font-family: var(--mono); font-size: 9.5px; letter-spacing: .07em; text-transform: uppercase; color: #8a939c;
+  }
+  /* select tool: marquee around the picked shape(s) with resize handles */
+  .grid-item.is-drawing[data-tool="select"], .flow-draw.is-drawing[data-tool="select"] { cursor: default; }
+  /* a drawing that flows with the text (inserted between blocks) */
+  .flow-draw {
+    position: relative; width: 100%; box-sizing: border-box; border-radius: 4px;
+    outline: 1px dashed #c3cad1; outline-offset: 2px; background: #fbfcfd;
+  }
+  .flow-draw:hover { outline-color: #8f99a3; }
+  .flow-draw.is-drawing { outline: 1.5px solid var(--signal); outline-offset: 3px; cursor: crosshair; background: #fff; }
+  .flow-draw .vec, .flow-draw .vec-sketch { width: 100%; height: auto; display: block; overflow: visible; pointer-events: none; }
+  .flow-draw.toolbar-inside .draw-toolbar-float { bottom: auto !important; top: 8px; left: 8px !important; }
+  .flow-draw .canvas-preview { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .draw-sel {
+    position: absolute; border: 1.5px dashed var(--signal); pointer-events: none; z-index: 3; box-sizing: border-box;
+  }
+  .draw-sel i {
+    position: absolute; width: 9px; height: 9px; background: #fff; border: 1.5px solid var(--signal);
+    border-radius: 2px; pointer-events: auto; box-sizing: border-box;
+  }
+  .draw-sel i[data-sel-h="nw"] { left: -5px; top: -5px; cursor: nwse-resize; }
+  .draw-sel i[data-sel-h="n"]  { left: 50%; top: -5px; margin-left: -4.5px; cursor: ns-resize; }
+  .draw-sel i[data-sel-h="ne"] { right: -5px; top: -5px; cursor: nesw-resize; }
+  .draw-sel i[data-sel-h="e"]  { right: -5px; top: 50%; margin-top: -4.5px; cursor: ew-resize; }
+  .draw-sel i[data-sel-h="se"] { right: -5px; bottom: -5px; cursor: nwse-resize; }
+  .draw-sel i[data-sel-h="s"]  { left: 50%; bottom: -5px; margin-left: -4.5px; cursor: ns-resize; }
+  .draw-sel i[data-sel-h="sw"] { left: -5px; bottom: -5px; cursor: nesw-resize; }
+  .draw-sel i[data-sel-h="w"]  { left: -5px; top: 50%; margin-top: -4.5px; cursor: ew-resize; }
 
   /* ---- grid page layer — freely placed elements on the page sheet ---- */
   /* The layer itself never intercepts events (flow blocks underneath stay
@@ -718,7 +773,47 @@
   .grid-item {
     position: absolute; box-sizing: border-box; min-height: 22px;
     border-radius: 4px; pointer-events: auto;
+    z-index: 2;
   }
+  .grid-item.is-facsimile {
+    border-radius: 0; overflow: hidden; min-height: 0; z-index: 0;
+    /* the page picture never takes clicks: empty page space stays "click to add" */
+    pointer-events: none;
+  }
+  .grid-item.is-facsimile .page-facsimile {
+    width: 100%; height: 100%; object-fit: fill; display: block;
+    border: 0; border-radius: 0; margin: 0; padding: 0;
+  }
+  /* PDF paragraphs: one box per paragraph, laid out as invisible per-line text over the
+     original page pixels. Editing "lifts" the whole paragraph: its box is patched with the
+     sampled page background and the text becomes one wrapping block in the same
+     size/weight/colour. The patch keeps the original size; grown text may overflow it. */
+  .grid-item.pdf-text-item {
+    border-radius: 0; min-height: 0; z-index: 1;
+    --pdf-bg: #fff;
+  }
+  .grid-item.pdf-text-item.is-edited {
+    background: var(--pdf-bg); box-shadow: 0 0 0 1px var(--pdf-bg); overflow: visible;
+  }
+  .pdf-line {
+    position: absolute; display: block; margin: 0; padding: 0; white-space: pre;
+    transform-origin: 0 0; outline: none; cursor: text;
+    color: #000; caret-color: #1fb6a8; box-sizing: border-box;
+  }
+  .pdf-line:not(.is-edited), .pdf-line:not(.is-edited) * {
+    color: transparent !important; text-decoration-color: transparent !important;
+  }
+  .pdf-line:not(.is-edited)::selection, .pdf-line:not(.is-edited) *::selection {
+    background: #1fb6a84d; color: transparent;
+  }
+  .pdf-line.is-edited { height: auto; }
+  .pdf-line a { color: #1154cc; text-decoration: underline; pointer-events: none; }
+  .pdf-line:not([contenteditable]) { cursor: text; user-select: text; }
+  body.editing .pdf-line[contenteditable="true"],
+  body.editing .pdf-line[contenteditable="true"]:focus { outline: none; background: transparent; }
+  .grid-layer.editing .grid-item.pdf-text-item:hover { outline: 1px dashed #1fb6a8aa; outline-offset: 1px; }
+  .grid-layer.editing .grid-item.pdf-text-item:focus-within { outline: 1.5px solid #1fb6a8; outline-offset: 1px; }
+  .pdf-reflow p { margin: 0 0 .9em; }
   .grid-item > .grid-item-body { min-height: inherit; }
   .grid-item .grid-item-body > * { margin-top: 0; }
   .grid-item-body [data-edit]:empty { min-height: 1.35em; }
@@ -777,6 +872,7 @@
     outline: 1.5px solid var(--signal); background: #ffffffcc;
     border-radius: 3px; box-shadow: 0 0 0 3px #1fb6a822;
   }
+  .canvas-inline-text.is-label { transform: translate(-50%, -50%); text-align: center; min-width: 4em; white-space: pre; }
   .canvas-inline-text:empty::before {
     content: attr(data-placeholder); color: #8a939c; pointer-events: none;
   }
@@ -1228,8 +1324,9 @@
     <div class="empty" id="empty">
       <div class="drop" id="drop">
         <h2>Open a document</h2>
-        <p>Drop a file here or choose one — native <code>.fxd</code>, or convert from
-           Markdown, Word, HTML, LaTeX, PDF, and other supported formats.</p>
+        <p>Drop a file here or choose one — native <code>.fxd</code>, or convert right here in the
+           browser from Markdown, Word (<code>.docx</code>), HTML and PDF. LaTeX, RST, Org, ODT and
+           EPUB need the optional local converter.</p>
         <button class="pick" id="pickBtn">Choose file</button>
         <div class="or">or <a href="#" id="newDocLink" class="action-link">start a blank document</a>
            · <a href="#" id="newBlankPageLink" class="action-link">start a blank page</a></div>
@@ -1245,7 +1342,7 @@
     </div>
   </main>
 </div>
-<div class="edit-hint" id="editHint">Editing — click any text to change it, or click empty page space to place text or a drawing anywhere on the grid. Double-click a drawing to edit its shapes. Save when done.</div>
+<div class="edit-hint" id="editHint">Editing — click any text to change it, or click empty page space to place text or a drawing anywhere on the grid. Click a drawing to edit it. Double-click blank page space to start or stop editing. Save when done.</div>
 <div class="saved-toast" id="savedToast">Saved</div>
 <div class="addmenu" id="addMenu" hidden>
   <button data-add="heading">Heading</button>
@@ -1255,6 +1352,7 @@
   <button data-add="accordion">Accordion</button>
   <button data-add="table">Table</button>
   <button data-add="image">Image</button>
+  <button data-add="drawing">Drawing</button>
   <button data-add="footnote">Footnote</button>
 </div>
 <div class="grid-add-menu" id="gridAddMenu" hidden>
@@ -1543,6 +1641,8 @@ let GRID_ADD_PENDING = null; // { page, x, y } click point awaiting element choi
 let GRID_MIN_PAGES = 1;     // "+ Add page" raises this for the current session
 let DRAW_ACTIVE = null;     // node id of the drawing element in drawing mode
 let DRAW_TOOL = "pen";
+let DRAW_SEL = null;        // { id, idx:[shape indexes] } shapes picked with the select tool
+let DRAW_POP = null;        // which toolbar popup is open: "stroke" | "fill" | "width" | null
 let DRAW_TEXT_EDIT = null;  // node id whose drawing has an open inline text editor
 let DRAW_TEXT_POS = null;   // { x, y } local point for a pending text shape
 
@@ -1944,18 +2044,22 @@ async function renderRecentMenu() {
     panel.appendChild(btn);
   }
 }
+let recentMenuSuppressed = false;
 function showRecentMenu() {
+  if (recentMenuSuppressed) return;
   clearTimeout(recentHideTimer);
   const menu = $("#recentMenu");
   if (menu) menu.hidden = false;
   renderRecentMenu();
 }
+function hideRecentMenu() {
+  clearTimeout(recentHideTimer);
+  const menu = $("#recentMenu");
+  if (menu) menu.hidden = true;
+}
 function hideRecentMenuSoon() {
   clearTimeout(recentHideTimer);
-  recentHideTimer = setTimeout(() => {
-    const menu = $("#recentMenu");
-    if (menu) menu.hidden = true;
-  }, 280);
+  recentHideTimer = setTimeout(() => hideRecentMenu(), 280);
 }
 function wireRecentMenuHover() {
   const openWrap = $("#openWrap");
@@ -1973,12 +2077,57 @@ function wireRecentMenuHover() {
   menu.addEventListener("mouseenter", () => clearTimeout(recentHideTimer));
   menu.addEventListener("mouseleave", onLeave);
   if (openBtn) {
-    openBtn.addEventListener("focus", onEnter);
+    // Hover shows recent; avoid focus→show so the menu does not reopen when the
+    // OS file dialog returns focus to Open after a pick.
     openBtn.addEventListener("blur", () => hideRecentMenuSoon());
   }
 }
 
+// Pack an in-browser converter model ({ document, datasets, assets }) into .fxd bytes with the
+// reader's own client-side packer, so integrity, index and layout cache match server output.
+async function packConvertedModel(model) {
+  const prev = { DOC, DATASETS, ASSET_BYTES, INDEX };
+  try {
+    DOC = model.document;
+    DATASETS = model.datasets || {};
+    ASSET_BYTES = model.assets || {};
+    const blob = await packFxd();
+    return await blob.arrayBuffer();
+  } finally {
+    DOC = prev.DOC; DATASETS = prev.DATASETS; ASSET_BYTES = prev.ASSET_BYTES; INDEX = prev.INDEX;
+  }
+}
+
+// Markdown, HTML, DOCX and PDF convert fully in the browser (fxd-convert.js, no server).
+// Other formats (LaTeX, RST, Org, ODT, EPUB) need the optional local Pandoc API.
+function canConvertInBrowser(name) {
+  return !!(window.FxdConvert && window.FxdConvert.canConvert(name));
+}
+
+async function convertInBrowser(file) {
+  const model = await window.FxdConvert.convertToModel(file, {
+    onProgress: (done, total) => { if (total > 1) showToast(`Converting PDF… page ${done}/${total}`, 60000); },
+  });
+  return packConvertedModel(model);
+}
+
 async function convertToFxd(file) {
+  let browserError = null;
+  if (canConvertInBrowser(file.name)) {
+    try {
+      return await convertInBrowser(file);
+    } catch (e) {
+      browserError = e; // fall through to the API when one is reachable
+    }
+  }
+  try {
+    return await convertViaApi(file);
+  } catch (e) {
+    throw browserError || e;
+  }
+}
+
+async function convertViaApi(file) {
   const res = await fetch(`${CONVERT_API_BASE}/convert`, {
     method: "POST",
     headers: { "X-Filename": file.name },
@@ -2001,6 +2150,9 @@ async function openFile(file) {
     showToast(`Unsupported format — try: ${[...IMPORT_EXTENSIONS].join(", ")}`, 4000);
     return;
   }
+  recentMenuSuppressed = true;
+  hideRecentMenu();
+  $("#openBtn")?.blur();
   const prevDocReady = DOC_READY;
   const prevDoc = DOC;
   const prevIntegrityHidden = $("#integrityPill").hidden;
@@ -2025,10 +2177,15 @@ async function openFile(file) {
       $("#integrityPill").hidden = prevIntegrityHidden;
     }
     const network = e instanceof TypeError || /fetch|network/i.test(e.message || "");
-    const hint = network ? " — start the conversion API with: npm run api" : "";
+    const hint = network && !canConvertInBrowser(file.name)
+      ? " — this format needs the optional local converter: npm run api"
+      : "";
     showToast((e.message || "Failed to open file") + hint, 5000);
+  } finally {
+    recentMenuSuppressed = false;
+    hideRecentMenu();
+    $("#file").value = "";
   }
-  $("#file").value = "";
 }
 
 async function loadFxd(buffer, opts = {}) {
@@ -2425,7 +2582,7 @@ function renderNode(n) {
       // no resolvable source — show an accessible placeholder
       return `<div id="n-${n.id}" style="text-align:center;color:var(--ink-faint);font-size:13px;padding:20px;border:1px dashed var(--rule);border-radius:6px">[image: ${esc(n.alt || n.src)}]</div>`;
     }
-    case "vector": return renderVector(n);
+    case "vector": return EDITING && isFlowDrawing(n) ? renderFlowDrawing(n) : renderVector(n);
     case "figure": {
       const inner = renderNode(n.content);
       const cap = n.caption ? `<figcaption><span class="lbl">${esc(n.label || "")}.</span> ${renderRuns(n.caption)}</figcaption>` : "";
@@ -2601,7 +2758,7 @@ function renderVector(n, opts = {}) {
   const vecCls = opts.sketch ? "vec vec-sketch" : "vec";
   const hideText = !!opts.hideText;
   const shapes = (n.shapes || []).map(s => {
-    if (hideText && s.type === "text") return "";
+    if (hideText && s.type === "text") return "<g/>"; // keep one element per shape (child index = shape index)
     const sw = s.strokeWidth != null ? s.strokeWidth : 0;
     const common = `fill="${esc(s.fill || "none")}" stroke="${esc(s.stroke || "none")}" stroke-width="${sw}"`;
     switch (s.type) {
@@ -2731,6 +2888,265 @@ const PT_TO_PX = 96 / 72;
 function isPlacedNode(n) {
   const m = n?.placement?.mode;
   return m === "grid" || m === "fixed";
+}
+function isPdfFacsimile() {
+  return DOC?.meta?.import?.kind === "pdf-facsimile";
+}
+/** One positioned line of text from an imported PDF (editable in place). */
+function isPdfTextNode(n) {
+  return n?.type === "paragraph" && !!n.pdf && n.placement?.mode === "fixed";
+}
+function pdfFontFamily(name) {
+  const f = String(name || "").replace(/["';]/g, "");
+  const generic = /mono|courier|consolas|menlo/i.test(f) ? "monospace"
+    : /times|serif|georgia|garamond|palatino|minion|cambria|book/i.test(f) && !/sans/i.test(f) ? "serif"
+    : "sans-serif";
+  return `${f ? `"${f}", ` : ""}${generic}`;
+}
+function pdfFontCss(n, pxPerPt) {
+  const st = DOC?.styles?.typeScale?.[n.style] || {};
+  return `font-size:${(st.size || 11) * pxPerPt}px;font-family:${esc(pdfFontFamily(st.family))};`;
+}
+/** Original line geometry of a PDF paragraph (legacy single-line nodes get one line). */
+function pdfParaLines(n) {
+  if (Array.isArray(n.pdf?.lines) && n.pdf.lines.length) return n.pdf.lines;
+  const p = n.placement;
+  return [{ x: 0, y: 0, w: p.w, h: p.h, sep: "", runs: n.content }];
+}
+function pdfLinesPlain(lines) { return lines.map(l => (l.sep || "") + plain(l.runs)).join(""); }
+/** A paragraph counts as edited once its text differs from the imported lines. */
+function pdfIsEdited(n) {
+  return !!n.pdf.edited || plain(n.content) !== pdfLinesPlain(pdfParaLines(n));
+}
+/** Geometry (points) of the live, editable paragraph block inside its patch box. */
+function pdfEditLayout(n) {
+  const p = n.placement, lines = pdfParaLines(n);
+  const multi = lines.length > 1;
+  const align = n.pdf.align || "left";
+  const pitch = multi
+    ? Math.max(1, (lines[lines.length - 1].y - lines[0].y) / (lines.length - 1))
+    : (lines[0].h || p.h);
+  let width = p.w, left = 0;
+  if (multi) { // a little slack so a slightly wider substitute font does not re-wrap early
+    width = p.w * 1.04;
+    left = align === "center" ? -(width - p.w) / 2 : align === "right" ? -(width - p.w) : 0;
+  }
+  return { multi, align, pitch, width, left };
+}
+function renderPdfTextItem(n, pxPerPt, lifted = false) {
+  const edited = pdfIsEdited(n);
+  const live = edited || lifted;
+  const bg = n.pdf.bg || "#ffffff";
+  const font = pdfFontCss(n, pxPerPt);
+  let html;
+  if (!live) {
+    html = pdfParaLines(n).map(l =>
+      `<div class="pdf-line" style="left:${l.x * pxPerPt}px;top:${l.y * pxPerPt}px;width:${l.w * pxPerPt}px;height:${l.h * pxPerPt}px;line-height:${l.h * pxPerPt}px;${font}">${renderRuns(l.runs)}</div>`
+    ).join("");
+  } else {
+    const L = pdfEditLayout(n), p = n.placement;
+    let pos;
+    if (L.multi) {
+      pos = `left:${L.left * pxPerPt}px;top:0;width:${L.width * pxPerPt}px;white-space:pre-wrap;`;
+    } else if (L.align === "center") {
+      pos = `left:50%;top:0;width:max-content;min-width:100%;transform:translateX(-50%);`;
+    } else if (L.align === "right") {
+      pos = `right:0;top:0;width:max-content;min-width:100%;`;
+    } else {
+      pos = `left:0;top:0;min-width:100%;width:max-content;`;
+    }
+    html = `<div class="pdf-line is-edited" style="${pos}min-height:${p.h * pxPerPt}px;line-height:${L.pitch * pxPerPt}px;text-align:${L.align};${font}"${editable(n)}>${renderRuns(n.content)}</div>`;
+  }
+  return { html, edited: live, bg, lifted: lifted && !edited };
+}
+/** Reflow for PDF facsimiles: rejoin consecutive lines of one block into paragraphs. */
+function renderPdfReflow() {
+  const groups = [];
+  for (const n of DOC.nodes) {
+    if (!isPdfTextNode(n)) continue;
+    const key = n.pdf.para;
+    const last = groups[groups.length - 1];
+    if (last && last.key === key) last.nodes.push(n); else groups.push({ key, nodes: [n] });
+  }
+  const body = groups.map(g => {
+    const html = g.nodes.map(n => renderRuns(n.content)).join(" ").trim();
+    return html ? `<p id="n-${g.nodes[0].id}">${html}</p>` : "";
+  }).join("");
+  return `<div class="pdf-reflow">${body}</div>`;
+}
+// ---- background sampling: colour of the page behind a line, taken from the raster ----
+const PDF_PAGE_CANVAS = new Map(); // asset src -> { ctx, k } | null
+async function pdfPageCanvas(src) {
+  if (PDF_PAGE_CANVAS.has(src)) return PDF_PAGE_CANVAS.get(src);
+  let entry = null;
+  try {
+    const url = ASSETS[src];
+    if (url && typeof Image !== "undefined") {
+      const img = new Image();
+      img.src = url;
+      if (typeof img.decode === "function") await img.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = img.naturalWidth; canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext && canvas.getContext("2d", { willReadFrequently: true });
+      if (ctx && canvas.width) {
+        ctx.drawImage(img, 0, 0);
+        entry = { ctx, k: canvas.width / (DOC.page?.width || 612) };
+      }
+    }
+  } catch { entry = null; }
+  PDF_PAGE_CANVAS.set(src, entry);
+  return entry;
+}
+async function pdfSampleBackground(n) {
+  try {
+    const page = n.placement.page ?? 0;
+    const img = DOC.nodes.find(x => isFullBleedPageImage(x) && (x.placement.page ?? 0) === page);
+    const cv = img && await pdfPageCanvas(img.src);
+    if (!cv) return "#ffffff";
+    const { ctx, k } = cv;
+    const p = n.placement;
+    const y0 = Math.max(0, Math.floor((p.y + 0.5) * k)), y1 = Math.ceil((p.y + p.h - 0.5) * k);
+    const strip = (x, w) => ctx.getImageData(Math.max(0, Math.floor(x)), y0, w, Math.max(1, y1 - y0)).data;
+    const left = strip(p.x * k - 4, 3), right = strip((p.x + p.w) * k + 1, 3);
+    const ch = [[], [], []];
+    for (const data of [left, right]) {
+      for (let i = 0; i < data.length; i += 4) { ch[0].push(data[i]); ch[1].push(data[i + 1]); ch[2].push(data[i + 2]); }
+    }
+    const med = a => { a.sort((x, y) => x - y); return a[a.length >> 1] ?? 255; };
+    const hex = v => v.toString(16).padStart(2, "0");
+    return "#" + ch.map(a => hex(med(a))).join("");
+  } catch { return "#ffffff"; }
+}
+// Caret position (line index + character offset) under a mouse point inside an unedited item.
+function pdfCaretFromPoint(item, node, x, y) {
+  let tn = null, off = 0;
+  if (document.caretPositionFromPoint) {
+    const cp = document.caretPositionFromPoint(x, y);
+    if (cp) { tn = cp.offsetNode; off = cp.offset; }
+  } else if (document.caretRangeFromPoint) {
+    const r = document.caretRangeFromPoint(x, y);
+    if (r) { tn = r.startContainer; off = r.startOffset; }
+  }
+  const els = [...item.querySelectorAll(".pdf-line")];
+  const host = tn && (tn.nodeType === 1 ? tn : tn.parentElement);
+  const lineEl = host && host.closest ? host.closest(".pdf-line") : null;
+  if (lineEl && item.contains(lineEl)) {
+    const r = document.createRange();
+    r.selectNodeContents(lineEl);
+    try { r.setEnd(tn, off); } catch { /* keep full range */ }
+    return { idx: els.indexOf(lineEl), off: r.toString().length };
+  }
+  // no text under the pointer (gap between lines): pick the nearest line by position
+  const lines = pdfParaLines(node);
+  const rect = item.getBoundingClientRect();
+  const k = rect.width && node.placement.w ? rect.width / node.placement.w : 0;
+  if (!k) return { idx: lines.length - 1, off: plain(lines[lines.length - 1].runs).length };
+  const ly = (y - rect.top) / k, lx = (x - rect.left) / k;
+  let best = 0, bestD = Infinity;
+  lines.forEach((l, i) => {
+    const d = ly < l.y ? l.y - ly : ly > l.y + l.h ? ly - (l.y + l.h) : 0;
+    if (d < bestD) { bestD = d; best = i; }
+  });
+  const l = lines[best], len = plain(l.runs).length;
+  const frac = l.w ? Math.max(0, Math.min(1, (lx - l.x) / l.w)) : 0;
+  return { idx: best, off: Math.round(frac * len) };
+}
+function pdfGlobalOffset(node, idx, off) {
+  const lines = pdfParaLines(node);
+  let total = 0;
+  for (let i = 0; i <= idx && i < lines.length; i++) {
+    total += (lines[i].sep || "").length;
+    if (i < idx) total += plain(lines[i].runs).length;
+  }
+  return total + off;
+}
+function setCaretOffset(el, off) {
+  try {
+    const w = document.createTreeWalker(el, 4 /* NodeFilter.SHOW_TEXT */);
+    const r = document.createRange();
+    let n, acc = 0;
+    while ((n = w.nextNode())) {
+      const len = n.nodeValue.length;
+      if (acc + len >= off) {
+        const anchor = n.parentElement && n.parentElement.closest && n.parentElement.closest("a[data-run]");
+        if (anchor && el.contains(anchor)) r.setStartAfter(anchor); else r.setStart(n, Math.max(0, off - acc));
+        r.collapse(true);
+        const s = window.getSelection(); s.removeAllRanges(); s.addRange(r);
+        return;
+      }
+      acc += len;
+    }
+  } catch { /* fall through */ }
+  placeCaretEnd(el);
+}
+function pdfItemScale(item, node) {
+  const w = parseFloat(item.style.width);
+  return w && node.placement.w ? w / node.placement.w : 1;
+}
+function swapPdfItem(item, node, lifted) {
+  const html = renderGridItem(node, gridGeometry(), pdfItemScale(item, node), 1, { lifted });
+  const tmp = document.createElement("div");
+  tmp.innerHTML = html;
+  const fresh = tmp.firstElementChild;
+  item.replaceWith(fresh);
+  return fresh;
+}
+/** Lift a whole PDF paragraph off the raster into one editable, wrapping block. */
+function liftPdfParagraph(item, offset) {
+  const node = findPlacedNode(item.dataset.gridId);
+  if (!node || !isPdfTextNode(node) || !EDITING) return null;
+  const fresh = swapPdfItem(item, node, true);
+  fresh.querySelectorAll("[data-edit]").forEach(wireEditableBlock);
+  const el = fresh.querySelector(".pdf-line");
+  if (!node.pdf.bg) {
+    pdfSampleBackground(node).then(c => {
+      fresh.style.setProperty("--pdf-bg", c);
+      fresh.dataset.pdfBg = c;
+      if (node.pdf) node.pdf.bg = c;
+    });
+  }
+  if (el) { el.focus(); setCaretOffset(el, offset); }
+  return fresh;
+}
+/** Click in an unedited PDF paragraph: lift it with the caret where the pointer landed. */
+function liftPdfAtPoint(item, x, y) {
+  const node = findPlacedNode(item.dataset.gridId);
+  if (!node) return null;
+  const c = pdfCaretFromPoint(item, node, x, y);
+  return liftPdfParagraph(item, pdfGlobalOffset(node, c.idx, c.off));
+}
+/** Put a lifted-but-unchanged paragraph back onto the raster. */
+function unliftPdfParagraph(el) {
+  const item = el.closest(".pdf-text-item");
+  const node = item && findPlacedNode(item.dataset.gridId);
+  if (!item || !node || pdfIsEdited(node)) return;
+  swapPdfItem(item, node, false);
+  fitPdfLines();
+}
+/** Stretch invisible text to each original line width so selection/caret align with the raster. */
+function fitPdfLines() {
+  stage.querySelectorAll(".pdf-line:not(.is-edited)").forEach(el => {
+    el.style.transform = "";
+    if (!document.createRange) return;
+    const boxW = el.getBoundingClientRect().width;
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    if (typeof range.getBoundingClientRect !== "function") return;
+    const textW = range.getBoundingClientRect().width;
+    if (!boxW || !textW) return;
+    const r = boxW / textW;
+    if (r > 0.4 && r < 2.5 && Math.abs(r - 1) > 0.005) el.style.transform = `scaleX(${r})`;
+  });
+}
+/** Full-page fixed image from a PDF facsimile import. */
+function isFullBleedPageImage(n) {
+  if (n?.type !== "image" || n?.placement?.mode !== "fixed") return false;
+  const p = n.placement;
+  const page = DOC?.page || {};
+  const w = page.width || 0, h = page.height || 0;
+  return (p.x || 0) === 0 && (p.y || 0) === 0
+    && Math.abs((p.w || 0) - w) < 0.5
+    && Math.abs((p.h || 0) - h) < 0.5;
 }
 function placedNodes(page) {
   if (!DOC?.nodes) return [];
@@ -2866,23 +3282,22 @@ function canvasStrokeWidthButtons() {
   }).join("");
 }
 
-// Refresh pressed states on the live floating toolbar without a full render.
-function syncDrawToolbar() {
+// Re-render the floating drawing toolbar in place (chips, pressed tool, open popup).
+function refreshDrawToolbar() {
   const tb = stage.querySelector("[data-draw-toolbar]");
   if (!tb) return;
-  tb.querySelectorAll("[data-canvas-tool]").forEach(b =>
-    b.setAttribute("aria-pressed", String(b.dataset.canvasTool === DRAW_TOOL)));
-  tb.querySelectorAll("[data-canvas-sw]").forEach(b =>
-    b.setAttribute("aria-pressed", String(Number(b.dataset.canvasSw) === CANVAS_SW)));
-  tb.querySelectorAll("[data-canvas-stroke]").forEach(b =>
-    b.setAttribute("aria-pressed", String(b.dataset.canvasStroke === CANVAS_STROKE)));
-  tb.querySelectorAll("[data-canvas-fill]").forEach(b =>
-    b.setAttribute("aria-pressed", String(b.dataset.canvasFill === CANVAS_FILL)));
+  const node = findDrawNode(tb.dataset.drawToolbar);
+  if (!node) return;
+  const item = tb.closest(".grid-item, .flow-draw");
+  if (item) item.dataset.tool = DRAW_TOOL;
+  tb.outerHTML = renderDrawToolbar(node);
 }
+const syncDrawToolbar = refreshDrawToolbar;
 
 // ---- per-element drawing editor -------------------------------------------
 function drawToolButtons() {
   const tools = [
+    ["select", "Select / move (V)", `<svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><path d="M2 1l9 5.2-4 1.1 2.4 4.4-1.7.9-2.4-4.4L2 11z"/></svg>`],
     ["pen", "Pen (P)", `<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12l2-2 7-7-2-2-7 7z"/><line x1="9" y1="1" x2="13" y2="5"/></svg>`],
     ["rect", "Rectangle (R)", `<svg width="14" height="12" viewBox="0 0 14 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="1" y="1" width="12" height="10" rx="1.5"/></svg>`],
     ["ellipse", "Ellipse (E)", `<svg width="14" height="12" viewBox="0 0 14 12" fill="none" stroke="currentColor" stroke-width="1.5"><ellipse cx="7" cy="6" rx="6" ry="5"/></svg>`],
@@ -2893,23 +3308,30 @@ function drawToolButtons() {
     `<button type="button" class="canvas-tool canvas-tool-icon" data-canvas-tool="${id}" aria-pressed="${DRAW_TOOL === id ? "true" : "false"}" title="${esc(label)}" aria-label="${esc(label)}">${icon}</button>`
   ).join("");
 }
+function canvasChipSwatch(kind) {
+  const c = kind === "fill" ? CANVAS_FILL : CANVAS_STROKE;
+  return c === "none"
+    ? `<span class="chip-swatch swatch-none" data-chip-swatch="${kind}"></span>`
+    : `<span class="chip-swatch" data-chip-swatch="${kind}" style="background:${esc(c)}"></span>`;
+}
+function canvasPopup(kind) {
+  if (DRAW_POP !== kind) return "";
+  if (kind === "width") {
+    return `<div class="canvas-pop"><span class="canvas-pop-title">Line width</span><div style="display:flex;gap:2px">${canvasStrokeWidthButtons()}</div></div>`;
+  }
+  return `<div class="canvas-pop"><span class="canvas-pop-title">${kind === "fill" ? "Fill colour" : "Line colour"}</span>${canvasColorSwatches(kind)}</div>`;
+}
 function renderDrawToolbar(n) {
+  const chip = (kind, label, inner) =>
+    `<div class="canvas-pop-wrap"><button type="button" class="canvas-chip" data-canvas-pop="${kind}" aria-expanded="${DRAW_POP === kind ? "true" : "false"}" title="${esc(label)}" aria-label="${esc(label)}">${inner}<span class="chip-caret">▾</span></button>${canvasPopup(kind)}</div>`;
+  const widthLine = `<svg class="chip-line" width="22" height="16" viewBox="0 0 22 16"><line x1="2" y1="8" x2="20" y2="8" stroke="currentColor" stroke-width="${CANVAS_SW}" stroke-linecap="round"/></svg>`;
   return `<div class="canvas-toolbar draw-toolbar-float" data-draw-toolbar="${esc(n.id)}" style="left:0;bottom:calc(100% + 12px)">
     <div class="canvas-toolbar-group" style="align-self:center">${drawToolButtons()}</div>
     <div class="canvas-toolbar-sep"></div>
-    <div class="canvas-toolbar-group" style="flex-direction:column;align-items:flex-start;gap:3px;justify-content:center">
-      <span class="canvas-toolbar-label">Stroke</span>
-      ${canvasColorSwatches("stroke")}
-    </div>
-    <div class="canvas-toolbar-sep"></div>
-    <div class="canvas-toolbar-group" style="flex-direction:column;align-items:flex-start;gap:3px;justify-content:center">
-      <span class="canvas-toolbar-label">Fill</span>
-      ${canvasColorSwatches("fill")}
-    </div>
-    <div class="canvas-toolbar-sep"></div>
-    <div class="canvas-toolbar-group" style="flex-direction:column;align-items:flex-start;gap:3px;justify-content:center;align-self:center">
-      <span class="canvas-toolbar-label">Width</span>
-      <div style="display:flex;gap:2px">${canvasStrokeWidthButtons()}</div>
+    <div class="canvas-toolbar-group" style="align-self:center;gap:0">
+      ${chip("stroke", "Line colour", `${canvasChipSwatch("stroke")}<span>Line</span>`)}
+      ${chip("fill", "Fill colour", `${canvasChipSwatch("fill")}<span>Fill</span>`)}
+      ${chip("width", "Line width", widthLine)}
     </div>
     <div class="canvas-toolbar-sep"></div>
     <div class="canvas-toolbar-group" style="align-self:center">
@@ -2951,7 +3373,8 @@ function drawCommitGesture(node, drag) {
   } else if (drag.tool === "ellipse" && w > 3 && h > 3) {
     added = [{ type: "ellipse", cx: x + w / 2, cy: y + h / 2, rx: w / 2, ry: h / 2, fill, stroke, strokeWidth: sw }];
   } else if (drag.tool === "arrow" && Math.hypot(b.x - a.x, b.y - a.y) >= 6) {
-    added = canvasArrowShapes(a.x, a.y, b.x, b.y, stroke, sw);
+    const gid = "g" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+    added = canvasArrowShapes(a.x, a.y, b.x, b.y, stroke, sw).map(sh => ({ ...sh, group: gid }));
   }
   if (!added) return false;
   pushUndo();
@@ -2959,42 +3382,442 @@ function drawCommitGesture(node, drag) {
   if (!node.canvas) node.canvas = { kind: "drawing" };
   return true;
 }
+// Shapes that can carry a label (double-click them to type one).
+const LABEL_HOSTS = ["rect", "ellipse", "circle"];
+let DRAW_LABEL = null;      // { host, label } shape indexes while a shape's label is being edited
+function shapeCenter(s) {
+  if (s.type === "rect") return { x: (s.x || 0) + (s.width || 0) / 2, y: (s.y || 0) + (s.height || 0) / 2 };
+  return { x: s.cx || 0, y: s.cy || 0 };
+}
+function hexLuma(c) {
+  const m = /^#([0-9a-f]{6})$/i.exec(c || "");
+  if (!m) return 1;
+  const v = parseInt(m[1], 16);
+  return (0.299 * (v >> 16 & 255) + 0.587 * (v >> 8 & 255) + 0.114 * (v & 255)) / 255;
+}
+function labelColourFor(host) {
+  return host.fill && host.fill !== "none" && hexLuma(host.fill) < 0.45 ? "#ffffff" : "#212121";
+}
+// Which shape (and existing label) is under a point? Labels count as part of their shape.
+function findLabelTarget(node, pt) {
+  const shapes = node.shapes || [];
+  const labelOf = host => {
+    const g = shapes[host].group;
+    return g ? shapes.findIndex(x => x.type === "text" && x.group === g) : -1;
+  };
+  const hostOf = i => {
+    const g = shapes[i].group;
+    return g ? shapes.findIndex(x => LABEL_HOSTS.includes(x.type) && x.group === g) : -1;
+  };
+  for (let i = shapes.length - 1; i >= 0; i--) {
+    const s = shapes[i];
+    if (s.type === "text") {
+      const b = shapeBBox(s);
+      if (b && pt.x >= b.x && pt.x <= b.x + b.w && pt.y >= b.y && pt.y <= b.y + b.h) {
+        const h = hostOf(i);
+        if (h >= 0) return { host: h, label: i };
+      }
+      continue;
+    }
+    if (!LABEL_HOSTS.includes(s.type)) continue;
+    let inside;
+    if (s.type === "rect") inside = pt.x >= s.x && pt.x <= s.x + s.width && pt.y >= s.y && pt.y <= s.y + s.height;
+    else {
+      const rx = s.type === "circle" ? s.r : s.rx, ry = s.type === "circle" ? s.r : s.ry;
+      inside = rx > 0 && ry > 0 && Math.hypot((pt.x - s.cx) / rx, (pt.y - s.cy) / ry) <= 1;
+    }
+    if (inside) return { host: i, label: labelOf(i) };
+  }
+  return null;
+}
 function drawTextLayer(n) {
   const vb = vectorViewBox(n);
+  if (DRAW_LABEL && n.shapes[DRAW_LABEL.host]) {
+    const c = shapeCenter(n.shapes[DRAW_LABEL.host]);
+    const cur = DRAW_LABEL.label >= 0 ? n.shapes[DRAW_LABEL.label]?.text || "" : "";
+    return `<div class="canvas-inline-text is-label" contenteditable="true" data-draw-text="${esc(n.id)}" data-label-host="${DRAW_LABEL.host}" data-label-idx="${DRAW_LABEL.label}" data-placeholder="Label" style="left:${c.x / vb.w * 100}%;top:${c.y / vb.h * 100}%" spellcheck="true">${esc(cur)}</div>`;
+  }
   const pos = DRAW_TEXT_POS || { x: 8, y: 12 };
   const leftPct = Math.min(92, pos.x / vb.w * 100);
   const topPct = Math.min(92, pos.y / vb.h * 100);
-  return `<div class="canvas-inline-text" contenteditable="true" data-draw-text="${esc(n.id)}" data-placeholder="Type…" style="left:${leftPct}%;top:${topPct}%" spellcheck="true"></div>`;
+  return `<div class="canvas-inline-text" contenteditable="true" data-draw-text="${esc(n.id)}" data-pos-x="${pos.x}" data-pos-y="${pos.y}" data-placeholder="Type…" style="left:${leftPct}%;top:${topPct}%" spellcheck="true"></div>`;
 }
-function wireDrawTextEditor(el) {
-  el.addEventListener("keydown", e => {
-    e.stopPropagation();
-    if (e.key === "Escape") {
-      e.preventDefault();
-      el.textContent = "";
-      el.blur();
-    } else if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      el.blur();
-    }
-  });
-  el.addEventListener("mousedown", e => e.stopPropagation());
-  el.addEventListener("blur", () => {
-    const node = findPlacedNode(el.dataset.drawText);
-    const text = (el.textContent || "").replace(/\u200b/g, "").trim();
-    const pos = DRAW_TEXT_POS || { x: 8, y: 12 };
-    DRAW_TEXT_EDIT = null;
-    DRAW_TEXT_POS = null;
-    if (node && text) {
+// Double-click a rectangle / circle (or its label) to type or edit its label.
+function openShapeLabelEditor(item, node, clientX, clientY, fromDblclick = false) {
+  // the press (detail 2) and the dblclick event that follows are one gesture
+  if (fromDblclick && Date.now() - (openShapeLabelEditor.last || 0) < 600) return true;
+  const pt = pointerToLocalPt(item, node, clientX, clientY);
+  const hit = findLabelTarget(node, pt);
+  if (!hit) return false;
+  openShapeLabelEditor.last = Date.now();
+  DRAW_LABEL = { host: hit.host, label: hit.label };
+  DRAW_TEXT_EDIT = node.id;
+  DRAW_TEXT_POS = null;
+  DRAW_SEL = null;
+  render();
+  return true;
+}
+// Save an open text / label editor before anything re-renders the page (a re-render
+// removes the editor without a blur, which is how typed text used to vanish).
+function flushDrawText() {
+  const el = stage.querySelector(".canvas-inline-text");
+  if (!el || el.dataset.done) return;
+  commitDrawText(el);
+}
+function commitDrawText(el) {
+  if (el.dataset.done) return;
+  el.dataset.done = "1";
+  const node = findDrawNode(el.dataset.drawText);
+  const text = (el.textContent || "").replace(/\u200b/g, "").trim();
+  const cancelled = el.dataset.cancel === "1";
+  const wasLabel = el.classList.contains("is-label");
+  DRAW_TEXT_EDIT = null; DRAW_TEXT_POS = null; DRAW_LABEL = null;
+  if (node && !cancelled) {
+    if (wasLabel) {
+      const hostIdx = Number(el.dataset.labelHost), labelIdx = Number(el.dataset.labelIdx);
+      const host = node.shapes[hostIdx];
+      const old = labelIdx >= 0 ? node.shapes[labelIdx] : null;
+      if (host && (text || old) && (old ? old.text : "") !== text) {
+        pushUndo();
+        if (!text) node.shapes.splice(labelIdx, 1);
+        else if (old) old.text = text;
+        else {
+          if (!host.group) host.group = "g" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36);
+          const c = shapeCenter(host), fontSize = 14;
+          node.shapes.push({
+            type: "text", x: r2n(c.x), y: r2n(c.y + fontSize * 0.35), text, fontSize,
+            fill: labelColourFor(host), textAnchor: "middle", group: host.group,
+          });
+        }
+      }
+    } else if (text) {
       pushUndo();
       const fontSize = 14;
-      node.shapes = [...(node.shapes || []), {
-        type: "text", x: pos.x, y: pos.y + fontSize, text, fontSize, fill: CANVAS_STROKE,
-      }];
+      const x = r2n(Number(el.dataset.posX) || 8), y = r2n(Number(el.dataset.posY) || 12);
+      node.shapes = [...(node.shapes || []), { type: "text", x, y: y + fontSize, text, fontSize, fill: CANVAS_STROKE }];
       if (!node.canvas) node.canvas = { kind: "drawing" };
     }
-    render();
+  }
+  render();
+}
+function wireDrawTextEditor(el) {
+  // the editor shows at the same size the committed text will have
+  const item = el.closest(".grid-item, .flow-draw");
+  const node = findDrawNode(el.dataset.drawText);
+  if (item && node) {
+    const w = item.getBoundingClientRect().width, vb = vectorViewBox(node);
+    if (w && vb.w) el.style.fontSize = `${14 * w / vb.w}px`;
+  }
+  el.addEventListener("keydown", e => {
+    e.stopPropagation();
+    if (e.key === "Escape") { e.preventDefault(); el.dataset.cancel = "1"; el.blur(); }
+    else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); el.blur(); }
   });
+  el.addEventListener("mousedown", e => e.stopPropagation());
+  el.addEventListener("blur", () => commitDrawText(el));
+}
+
+
+// ---- select tool: pick, move, resize, restyle and delete drawn shapes ------------------
+const PATH_NUM_PAIR = /(-?\d+(?:\.\d+)?(?:e-?\d+)?)[\s,]+(-?\d+(?:\.\d+)?(?:e-?\d+)?)/gi;
+function pathPoints(d) {
+  const pts = [];
+  String(d || "").replace(PATH_NUM_PAIR, (_, x, y) => { pts.push({ x: +x, y: +y }); return _; });
+  return pts;
+}
+// Bounding box of one shape in the drawing's own coordinate space.
+function shapeBBox(s) {
+  const sw = s.type === "text" ? 0 : (s.strokeWidth || 0);
+  let b = null;
+  switch (s.type) {
+    case "rect": b = { x: s.x || 0, y: s.y || 0, w: s.width || 0, h: s.height || 0 }; break;
+    case "circle": b = { x: (s.cx || 0) - (s.r || 0), y: (s.cy || 0) - (s.r || 0), w: 2 * (s.r || 0), h: 2 * (s.r || 0) }; break;
+    case "ellipse": b = { x: (s.cx || 0) - (s.rx || 0), y: (s.cy || 0) - (s.ry || 0), w: 2 * (s.rx || 0), h: 2 * (s.ry || 0) }; break;
+    case "line": {
+      const x = Math.min(s.x1 || 0, s.x2 || 0), y = Math.min(s.y1 || 0, s.y2 || 0);
+      b = { x, y, w: Math.abs((s.x2 || 0) - (s.x1 || 0)), h: Math.abs((s.y2 || 0) - (s.y1 || 0)) };
+      break;
+    }
+    case "text": {
+      const fs = s.fontSize || 13;
+      const tw = Math.max(fs, String(s.text || "").length * fs * 0.56);
+      b = { x: (s.x || 0) - (s.textAnchor === "middle" ? tw / 2 : 0), y: (s.y || 0) - fs, w: tw, h: fs * 1.3 };
+      break;
+    }
+    default: {
+      const pts = pathPoints(s.d);
+      if (!pts.length) return null;
+      const xs = pts.map(p => p.x), ys = pts.map(p => p.y);
+      b = { x: Math.min(...xs), y: Math.min(...ys), w: Math.max(...xs) - Math.min(...xs), h: Math.max(...ys) - Math.min(...ys) };
+    }
+  }
+  return { x: b.x - sw / 2, y: b.y - sw / 2, w: b.w + sw, h: b.h + sw };
+}
+function shapeGroupIdx(node, i) {
+  const g = node.shapes[i]?.group;
+  if (!g) return [i];
+  return node.shapes.map((s, j) => (s.group === g ? j : -1)).filter(j => j >= 0);
+}
+function unionBBox(node, idxs) {
+  let u = null;
+  for (const i of idxs) {
+    const b = node.shapes[i] && shapeBBox(node.shapes[i]);
+    if (!b) continue;
+    u = u ? { x: Math.min(u.x, b.x), y: Math.min(u.y, b.y), x2: Math.max(u.x2, b.x + b.w), y2: Math.max(u.y2, b.y + b.h) }
+      : { x: b.x, y: b.y, x2: b.x + b.w, y2: b.y + b.h };
+  }
+  return u && { x: u.x, y: u.y, w: u.x2 - u.x, h: u.y2 - u.y };
+}
+function distToSegment(p, a, b) {
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const l2 = dx * dx + dy * dy;
+  const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+}
+// Is the point on / in this shape? Unfilled outlines only react near their edge.
+function shapeHit(s, pt, tol) {
+  const filled = s.fill && s.fill !== "none";
+  const sw = (s.strokeWidth || 1) / 2;
+  const inBox = (b, e) => pt.x >= b.x - e && pt.x <= b.x + b.w + e && pt.y >= b.y - e && pt.y <= b.y + b.h + e;
+  switch (s.type) {
+    case "rect": {
+      const b = { x: s.x || 0, y: s.y || 0, w: s.width || 0, h: s.height || 0 };
+      if (!inBox(b, tol + sw)) return false;
+      if (filled) return true;
+      const inner = { x: b.x + tol + sw, y: b.y + tol + sw, w: b.w - 2 * (tol + sw), h: b.h - 2 * (tol + sw) };
+      return !(inner.w > 0 && inner.h > 0 && inBox(inner, 0));
+    }
+    case "ellipse": case "circle": {
+      const rx = s.type === "circle" ? s.r : s.rx, ry = s.type === "circle" ? s.r : s.ry;
+      if (!rx || !ry) return false;
+      const n = Math.hypot((pt.x - s.cx) / rx, (pt.y - s.cy) / ry);
+      if (filled) return n <= 1 + (tol + sw) / Math.min(rx, ry);
+      return Math.abs(n - 1) * Math.min(rx, ry) <= tol + sw;
+    }
+    case "line":
+      return distToSegment(pt, { x: s.x1 || 0, y: s.y1 || 0 }, { x: s.x2 || 0, y: s.y2 || 0 }) <= tol + sw;
+    case "text": { const b = shapeBBox(s); return inBox(b, tol / 2); }
+    default: {
+      const pts = pathPoints(s.d);
+      if (!pts.length) return false;
+      if (filled && /z/i.test(s.d || "")) return inBox(shapeBBox(s), tol);
+      if (pts.length === 1) return Math.hypot(pt.x - pts[0].x, pt.y - pts[0].y) <= tol + sw;
+      for (let i = 1; i < pts.length; i++) if (distToSegment(pt, pts[i - 1], pts[i]) <= tol + sw) return true;
+      return false;
+    }
+  }
+}
+function hitTestShapes(node, pt, tol) {
+  for (let i = (node.shapes || []).length - 1; i >= 0; i--) if (shapeHit(node.shapes[i], pt, tol)) return i;
+  return -1;
+}
+const r2n = v => Math.round(v * 100) / 100;
+// Apply x' = x*sx + tx, y' = y*sy + ty to a shape (move = scale 1, resize = scale about a corner).
+function applyAffine(s, a) {
+  const X = x => r2n(x * a.sx + a.tx), Y = y => r2n(y * a.sy + a.ty);
+  const o = { ...s };
+  switch (s.type) {
+    case "rect": {
+      const x1 = X(s.x || 0), x2 = X((s.x || 0) + (s.width || 0)), y1 = Y(s.y || 0), y2 = Y((s.y || 0) + (s.height || 0));
+      o.x = Math.min(x1, x2); o.y = Math.min(y1, y2); o.width = Math.abs(x2 - x1); o.height = Math.abs(y2 - y1);
+      break;
+    }
+    case "ellipse": o.cx = X(s.cx || 0); o.cy = Y(s.cy || 0); o.rx = r2n(Math.abs((s.rx || 0) * a.sx)); o.ry = r2n(Math.abs((s.ry || 0) * a.sy)); break;
+    case "circle": o.cx = X(s.cx || 0); o.cy = Y(s.cy || 0); o.r = r2n((s.r || 0) * (Math.abs(a.sx) + Math.abs(a.sy)) / 2); break;
+    case "line": o.x1 = X(s.x1 || 0); o.y1 = Y(s.y1 || 0); o.x2 = X(s.x2 || 0); o.y2 = Y(s.y2 || 0); break;
+    case "text": o.x = X(s.x || 0); o.y = Y(s.y || 0); if (a.sy !== 1) o.fontSize = Math.max(6, r2n((s.fontSize || 13) * Math.abs(a.sy))); break;
+    default:
+      // only absolute M/L/Z paths (everything the pen and arrow tools produce) are re-mappable
+      if (/^[\sMLZ\d.,\-e]+$/.test(s.d || "")) {
+        o.d = String(s.d).replace(PATH_NUM_PAIR, (_, x, y) => `${X(+x)} ${Y(+y)}`);
+      }
+  }
+  return o;
+}
+// A drawing is either freely placed on the page grid or a block that flows with the text.
+function findDrawNode(id) {
+  const n = DOC?.nodes?.find(x => x.id === id);
+  return n && n.type === "vector" ? n : null;
+}
+function isFlowDrawing(n) {
+  return n?.type === "vector" && n.canvas?.kind === "drawing" && !isPlacedNode(n);
+}
+function drawItemEl(id) {
+  const q = CSS.escape(id);
+  return stage.querySelector(`.grid-item[data-grid-id="${q}"], .flow-draw[data-grid-id="${q}"]`);
+}
+// preview layer, inline text editor, selection box and toolbar of the drawing being edited
+function renderDrawEditor(n) {
+  const vb = vectorViewBox(n);
+  return `<svg class="canvas-preview" viewBox="0 0 ${vb.w} ${vb.h}" preserveAspectRatio="none" data-draw-preview="${esc(n.id)}"></svg>`
+    + (DRAW_TEXT_EDIT === n.id ? drawTextLayer(n) : "")
+    + renderDrawSel(n)
+    + renderDrawToolbar(n);
+}
+function renderFlowDrawing(n) {
+  const active = EDITING && DRAW_ACTIVE === n.id;
+  const toolAttr = active ? ` data-tool="${esc(DRAW_TOOL)}"` : "";
+  return `<div class="flow-draw${active ? " is-drawing" : ""}" data-grid-id="${esc(n.id)}"${toolAttr} title="${active ? "" : "Click to edit this drawing"}">${renderVector(n, { sketch: true })}${active ? renderDrawEditor(n) : ""}</div>`;
+}
+function activateDrawing(id) {
+  const n = findDrawNode(id);
+  if (!n) return;
+  DRAW_ACTIVE = id; DRAW_SEL = null; DRAW_POP = null;
+  if (!["select", "pen", "rect", "ellipse", "arrow", "text"].includes(DRAW_TOOL)) DRAW_TOOL = "pen";
+  render();
+}
+// leave drawing mode in place (no full re-render, so the click that caused it still lands)
+function deactivateFlowDrawing() {
+  const id = DRAW_ACTIVE;
+  DRAW_ACTIVE = null; DRAW_TEXT_EDIT = null; DRAW_SEL = null; DRAW_POP = null;
+  const n = id && findDrawNode(id);
+  const el = id && drawItemEl(id);
+  if (n && el && el.classList.contains("flow-draw")) el.outerHTML = renderFlowDrawing(n);
+}
+function renderDrawSel(n) {
+  if (!DRAW_SEL || DRAW_SEL.id !== n.id) return "";
+  const b = unionBBox(n, DRAW_SEL.idx);
+  if (!b) return "";
+  const vb = vectorViewBox(n);
+  const pct = (v, t) => `${(v / t) * 100}%`;
+  const handles = ["nw", "n", "ne", "e", "se", "s", "sw", "w"].map(h => `<i data-sel-h="${h}"></i>`).join("");
+  return `<div class="draw-sel" data-draw-sel style="left:${pct(b.x, vb.w)};top:${pct(b.y, vb.h)};width:${pct(b.w, vb.w)};height:${pct(b.h, vb.h)}">${handles}</div>`;
+}
+function refreshDrawSel(item, node) {
+  const old = item.querySelector("[data-draw-sel]");
+  if (old) old.remove();
+  const html = renderDrawSel(node);
+  if (html) item.insertAdjacentHTML("beforeend", html);
+}
+function clearDrawSel() {
+  if (!DRAW_SEL) return;
+  const id = DRAW_SEL.id;
+  DRAW_SEL = null;
+  const item = drawItemEl(id);
+  const node = findDrawNode(id);
+  if (item && node) refreshDrawSel(item, node);
+}
+// Make the toolbar reflect the picked shape so the next colour/width click edits it.
+function syncToolbarToSelection(node) {
+  const s = DRAW_SEL && node.shapes[DRAW_SEL.idx[0]];
+  if (!s) return;
+  if (s.type === "text") { if (s.fill) CANVAS_STROKE = s.fill; }
+  else {
+    if (s.stroke && s.stroke !== "none") CANVAS_STROKE = s.stroke;
+    if (["rect", "ellipse", "circle"].includes(s.type)) CANVAS_FILL = s.fill || "none";
+    if (s.strokeWidth) CANVAS_SW = s.strokeWidth;
+  }
+}
+function applyDrawStyleToSelection(kind, value) {
+  if (!DRAW_SEL) return false;
+  const node = findDrawNode(DRAW_SEL.id);
+  if (!node) return false;
+  pushUndo();
+  for (const i of DRAW_SEL.idx) {
+    const s = node.shapes[i];
+    if (!s) continue;
+    if (kind === "stroke") {
+      if (s.type === "text") s.fill = value;
+      else {
+        if (s.group && s.fill && s.fill === s.stroke) s.fill = value; // arrow head follows its line
+        s.stroke = value;
+      }
+    } else if (kind === "fill") {
+      if (["rect", "ellipse", "circle"].includes(s.type)) s.fill = value;
+    } else if (kind === "width") {
+      if (s.type !== "text" && !(s.group && s.type === "path")) s.strokeWidth = value;
+    }
+  }
+  render();
+  return true;
+}
+function deleteDrawSelection() {
+  if (!DRAW_SEL) return false;
+  const node = findDrawNode(DRAW_SEL.id);
+  if (!node) return false;
+  pushUndo();
+  const drop = new Set(DRAW_SEL.idx);
+  node.shapes = node.shapes.filter((_, i) => !drop.has(i));
+  DRAW_SEL = null;
+  render();
+  return true;
+}
+function startDrawSelect(e, item, node) {
+  e.preventDefault();
+  const local = pointerToLocalPt(item, node, e.clientX, e.clientY);
+  const vb = vectorViewBox(node);
+  const rect = item.getBoundingClientRect();
+  const tol = rect.width ? 7 * vb.w / rect.width : 7;
+  const handle = e.target.closest && e.target.closest("[data-sel-h]");
+  let mode = "move";
+  if (handle && DRAW_SEL && DRAW_SEL.id === node.id) mode = "resize";
+  else {
+    const i = hitTestShapes(node, local, tol);
+    if (i < 0) { clearDrawSel(); return; }
+    const idx = shapeGroupIdx(node, i);
+    const same = DRAW_SEL && DRAW_SEL.id === node.id && DRAW_SEL.idx.length === idx.length && idx.every(v => DRAW_SEL.idx.includes(v));
+    if (!same) {
+      DRAW_SEL = { id: node.id, idx };
+      syncToolbarToSelection(node);
+      refreshDrawSel(item, node);
+      refreshDrawToolbar();
+    }
+  }
+  const bbox0 = unionBBox(node, DRAW_SEL.idx);
+  if (!bbox0) return;
+  GRID_DRAG = {
+    kind: "drawsel", mode, node, item, from: local, bbox0, handle: handle ? handle.dataset.selH : null,
+    idx: DRAW_SEL.idx.slice(), aff: { sx: 1, sy: 1, tx: 0, ty: 0 }, moved: false,
+  };
+  window.addEventListener("mousemove", onDrawSelMove);
+  window.addEventListener("mouseup", endDrawSelDrag);
+}
+function onDrawSelMove(e) {
+  const d = GRID_DRAG;
+  if (!d || d.kind !== "drawsel") return;
+  const vb = vectorViewBox(d.node);
+  const pt = pointerToLocalPt(d.item, d.node, e.clientX, e.clientY);
+  const dx = pt.x - d.from.x, dy = pt.y - d.from.y;
+  if (!d.moved && Math.hypot(dx, dy) < 2) return;
+  d.moved = true;
+  const b = d.bbox0;
+  let aff;
+  if (d.mode === "move") {
+    // keep the whole selection inside the drawing surface
+    const mx = Math.max(-b.x, Math.min(vb.w - (b.x + b.w), dx)), my = Math.max(-b.y, Math.min(vb.h - (b.y + b.h), dy));
+    aff = { sx: 1, sy: 1, tx: mx, ty: my };
+  } else {
+    const h = d.handle || "";
+    let x1 = b.x, x2 = b.x + b.w, y1 = b.y, y2 = b.y + b.h;
+    if (h.includes("e")) x2 = Math.max(x1 + 4, b.x + b.w + dx);
+    if (h.includes("w")) x1 = Math.min(x2 - 4, b.x + dx);
+    if (h.includes("s")) y2 = Math.max(y1 + 4, b.y + b.h + dy);
+    if (h.includes("n")) y1 = Math.min(y2 - 4, b.y + dy);
+    const sx = b.w ? (x2 - x1) / b.w : 1, sy = b.h ? (y2 - y1) / b.h : 1;
+    aff = { sx, sy, tx: x1 - b.x * sx, ty: y1 - b.y * sy };
+  }
+  d.aff = aff;
+  const svg = d.item.querySelector("svg.vec");
+  if (svg) for (const i of d.idx) {
+    const el = svg.children[i];
+    if (el) el.setAttribute("transform", `matrix(${aff.sx} 0 0 ${aff.sy} ${aff.tx} ${aff.ty})`);
+  }
+  const box = d.item.querySelector("[data-draw-sel]");
+  if (box) {
+    const nx = b.x * aff.sx + aff.tx, ny = b.y * aff.sy + aff.ty, nw = b.w * aff.sx, nh = b.h * aff.sy;
+    box.style.left = `${nx / vb.w * 100}%`; box.style.top = `${ny / vb.h * 100}%`;
+    box.style.width = `${nw / vb.w * 100}%`; box.style.height = `${nh / vb.h * 100}%`;
+  }
+}
+function endDrawSelDrag() {
+  const d = GRID_DRAG;
+  GRID_DRAG = null;
+  window.removeEventListener("mousemove", onDrawSelMove);
+  window.removeEventListener("mouseup", endDrawSelDrag);
+  if (!d || d.kind !== "drawsel" || !d.moved) return;
+  pushUndo();
+  for (const i of d.idx) if (d.node.shapes[i]) d.node.shapes[i] = applyAffine(d.node.shapes[i], d.aff);
+  render();
 }
 
 // ---- grid layer rendering ---------------------------------------------------
@@ -3020,25 +3843,35 @@ function gridItemChrome(n) {
     <button type="button" class="grid-item-delete" title="Delete element" aria-label="Delete element">×</button>
     ${handles}`;
 }
-function renderGridItem(n, g, pxPerPt, displayScale) {
+function renderGridItem(n, g, pxPerPt, displayScale, opts = {}) {
   const b = placedBoundsPt(n, g);
   const left = b.x * pxPerPt, top = b.y * pxPerPt, w = b.w * pxPerPt;
   const hStyle = b.h != null ? `height:${b.h * pxPerPt}px;` : "";
   const selected = EDITING && GRID_SELECTED === n.id ? " is-selected" : "";
   const drawing = EDITING && DRAW_ACTIVE === n.id ? " is-drawing" : "";
+  const facsimile = isFullBleedPageImage(n);
+  if (isPdfTextNode(n)) {
+    const t = renderPdfTextItem(n, pxPerPt, !!opts.lifted);
+    const cls = `grid-item pdf-text-item${t.edited ? " is-edited" : ""}${selected}`;
+    const alignAttr = n.pdf.align ? ` data-pdf-align="${esc(n.pdf.align)}"` : "";
+    return `<div class="${cls}" data-grid-id="${esc(n.id)}" data-pdf-bg="${esc(t.bg)}"${alignAttr} style="left:${left}px;top:${top}px;width:${w}px;${hStyle}--pdf-bg:${esc(t.bg)};">${t.html}</div>`;
+  }
   let inner;
   if (n.type === "vector") {
-    const vb = vectorViewBox(n);
     const active = EDITING && DRAW_ACTIVE === n.id;
-    inner = renderVector(n, { sketch: true })
-      + (active ? `<svg class="canvas-preview" viewBox="0 0 ${vb.w} ${vb.h}" preserveAspectRatio="none" data-draw-preview="${esc(n.id)}"></svg>` : "")
-      + (active && DRAW_TEXT_EDIT === n.id ? drawTextLayer(n) : "")
-      + (active ? renderDrawToolbar(n) : "");
+    inner = renderVector(n, { sketch: true }) + (active ? renderDrawEditor(n) : "");
+  } else if (facsimile) {
+    const resolved = ASSETS[n.src] || (/^(https?:|data:|blob:)/.test(n.src || "") ? n.src : null);
+    inner = resolved
+      ? `<img class="page-facsimile" src="${esc(resolved)}" alt="${esc(n.alt || "")}">`
+      : renderNode(n);
   } else {
     const zoom = displayScale !== 1 ? `zoom:${displayScale};` : "";
     inner = `<div class="doc grid-item-body" style="width:${b.w * PT_TO_PX}px;${zoom}">${renderNode(n)}</div>`;
   }
-  return `<div class="grid-item${selected}${drawing}" data-grid-id="${esc(n.id)}" style="left:${left}px;top:${top}px;width:${w}px;${hStyle}">${inner}${gridItemChrome(n)}</div>`;
+  const chrome = facsimile ? "" : gridItemChrome(n);
+  const toolAttr = drawing ? ` data-tool="${esc(DRAW_TOOL)}"` : "";
+  return `<div class="grid-item${facsimile ? " is-facsimile" : ""}${selected}${drawing}" data-grid-id="${esc(n.id)}"${toolAttr} style="left:${left}px;top:${top}px;width:${w}px;${hStyle}">${inner}${chrome}</div>`;
 }
 function renderGridLayer(pageIdx, drawPageW, drawPageH, pxPerPt, displayScale, pageIsEmpty) {
   const g = gridGeometry();
@@ -3051,6 +3884,7 @@ function renderGridLayer(pageIdx, drawPageW, drawPageH, pxPerPt, displayScale, p
 
 // ---- grid layer interactions --------------------------------------------------
 let GRID_PENDING_FOCUS = null; // node id to focus after the next page render
+let GRID_PENDING_SCROLL = null; // node id to scroll into view after the next page render
 
 function pageIndexOf(pageEl) {
   return [...stage.querySelectorAll(".page")].indexOf(pageEl);
@@ -3102,6 +3936,27 @@ function hideGridAddMenu(clearPending = true) {
   if (m) m.hidden = true;
   if (clearPending) { GRID_ADD_PENDING = null; hideGridGhost(); }
 }
+// New elements on an imported PDF page start wider (the page has no margins to fill).
+function gridDefaultSpan(g, col) { return Math.min(isPdfFacsimile() ? 3 : 2, g.cols - col); }
+// A spot on the page the user is currently looking at (for the toolbar "+ Add element").
+function visiblePagePoint() {
+  const g = gridGeometry();
+  const pages = [...stage.querySelectorAll(".page")];
+  const vh = window.innerHeight || 800;
+  let best = 0, bestV = -Infinity;
+  pages.forEach((pg, i) => {
+    const r = pg.getBoundingClientRect();
+    const v = Math.min(r.bottom, vh) - Math.max(r.top, 0);
+    if (v > bestV) { bestV = v; best = i; }
+  });
+  const r = pages[best] && pages[best].getBoundingClientRect();
+  let y = g.contentY;
+  if (r && r.height) {
+    const k = r.height / g.pageH;
+    y = Math.max(0, (Math.max(r.top, 130) - r.top) / k) + 40;
+  }
+  return { page: best, x: Math.max(g.contentX, g.pageW * 0.12), y: Math.min(y, Math.max(0, g.pageH - 120)) };
+}
 function openGridAddMenuAt(e, pageEl) {
   const g = gridGeometry();
   const pt = pagePt(pageEl, e.clientX, e.clientY);
@@ -3109,7 +3964,7 @@ function openGridAddMenuAt(e, pageEl) {
   const layer = pageEl.querySelector(".grid-layer");
   if (layer) {
     const col = gridColFromX(g, pt.x);
-    const span = Math.min(2, g.cols - col);
+    const span = gridDefaultSpan(g, col);
     showGridGhost(layer, g, gridColX(g, col), Math.min(pt.y, g.pageH - 60), gridSpanW(g, span), 48);
   }
   const m = $("#gridAddMenu");
@@ -3117,27 +3972,182 @@ function openGridAddMenuAt(e, pageEl) {
   m.style.left = Math.min(e.clientX + 2, window.innerWidth - 150) + "px";
   m.style.top = Math.min(e.clientY + 2, window.innerHeight - 190) + "px";
 }
-function gridAddElementAt(kind, page, pt) {
+// ---- free-space placement ------------------------------------------------------
+// New elements must not land on top of existing content. We build a coarse occupancy
+// grid per page from (a) every element's rectangle (DOM when rendered, model otherwise)
+// and (b) the "ink" of an imported PDF's page raster, then look for the nearest gap.
+const FREE_CELL = 4;      // occupancy resolution (pt)
+const FREE_PAD = 8;       // breathing room kept around existing content (pt)
+const FREE_EDGE = 24;     // never place closer than this to the page edge (pt)
+function newOccupancy(g) {
+  const cw = Math.ceil(g.pageW / FREE_CELL), ch = Math.ceil(g.pageH / FREE_CELL);
+  return { cw, ch, cells: new Uint8Array(cw * ch) };
+}
+function occupyRect(occ, r, pad) {
+  const x1 = Math.max(0, Math.floor((r.x - pad) / FREE_CELL)), x2 = Math.min(occ.cw - 1, Math.ceil((r.x + r.w + pad) / FREE_CELL));
+  const y1 = Math.max(0, Math.floor((r.y - pad) / FREE_CELL)), y2 = Math.min(occ.ch - 1, Math.ceil((r.y + r.h + pad) / FREE_CELL));
+  for (let y = y1; y <= y2; y++) for (let x = x1; x <= x2; x++) occ.cells[y * occ.cw + x] = 1;
+}
+// summed-area table → O(1) "is this rectangle completely free?"
+function occupancyTable(occ) {
+  const W = occ.cw + 1, sat = new Int32Array(W * (occ.ch + 1));
+  for (let y = 0; y < occ.ch; y++) {
+    let row = 0;
+    for (let x = 0; x < occ.cw; x++) {
+      row += occ.cells[y * occ.cw + x];
+      sat[(y + 1) * W + x + 1] = sat[y * W + x + 1] + row;
+    }
+  }
+  return (r) => {
+    const x1 = Math.max(0, Math.floor(r.x / FREE_CELL)), x2 = Math.min(occ.cw, Math.ceil((r.x + r.w) / FREE_CELL));
+    const y1 = Math.max(0, Math.floor(r.y / FREE_CELL)), y2 = Math.min(occ.ch, Math.ceil((r.y + r.h) / FREE_CELL));
+    return sat[y2 * W + x2] - sat[y1 * W + x2] - sat[y2 * W + x1] + sat[y1 * W + x1] === 0;
+  };
+}
+// Mark cells of a page raster that differ from the page background (text, photos, rules…).
+function occupyRasterInk(occ, g, img) {
+  try {
+    if (!img || !img.complete || !img.naturalWidth) return;
+    const canvas = document.createElement("canvas");
+    canvas.width = occ.cw; canvas.height = occ.ch;
+    const ctx = canvas.getContext && canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(img, 0, 0, occ.cw, occ.ch);
+    const px = ctx.getImageData(0, 0, occ.cw, occ.ch).data;
+    // background = the most common (coarsely quantised) colour
+    const hist = new Map();
+    for (let i = 0; i < px.length; i += 4) {
+      const k = (px[i] >> 4) << 8 | (px[i + 1] >> 4) << 4 | (px[i + 2] >> 4);
+      hist.set(k, (hist.get(k) || 0) + 1);
+    }
+    let bk = 0, bc = -1;
+    for (const [k, c] of hist) if (c > bc) { bc = c; bk = k; }
+    const br = ((bk >> 8) & 15) * 16 + 8, bg = ((bk >> 4) & 15) * 16 + 8, bb = (bk & 15) * 16 + 8;
+    const ink = new Uint8Array(occ.cw * occ.ch);
+    for (let i = 0, c = 0; i < px.length; i += 4, c++) {
+      if (px[i + 3] < 8) continue;
+      if (Math.max(Math.abs(px[i] - br), Math.abs(px[i + 1] - bg), Math.abs(px[i + 2] - bb)) > 14) ink[c] = 1;
+    }
+    // dilate by one cell so new content keeps a margin from the ink
+    for (let y = 0; y < occ.ch; y++) for (let x = 0; x < occ.cw; x++) {
+      if (!ink[y * occ.cw + x]) continue;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        const xx = x + dx, yy = y + dy;
+        if (xx >= 0 && yy >= 0 && xx < occ.cw && yy < occ.ch) occ.cells[yy * occ.cw + xx] = 1;
+      }
+    }
+  } catch { /* no canvas / tainted image: element rectangles alone still protect text */ }
+}
+// Rectangles (page pt) that already hold content on a page.
+function pageContentRects(pageIdx, g, pageEl, ignoreId) {
+  const rects = [];
+  const seen = new Set();
+  const pr = pageEl && pageEl.getBoundingClientRect();
+  const k = pr && pr.width ? pr.width / g.pageW : 0;
+  if (pageEl && k) {
+    pageEl.querySelectorAll(".grid-item, .eb, .page-header, .page-footer, .page-foot, .tbl-wrap").forEach(el => {
+      if (el.classList.contains("is-facsimile")) return;
+      const id = el.dataset && el.dataset.gridId;
+      if (id) { seen.add(id); if (id === ignoreId) return; }
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) return;
+      rects.push({ x: (r.left - pr.left) / k, y: (r.top - pr.top) / k, w: r.width / k, h: r.height / k });
+    });
+  }
+  // placed nodes not on screen yet (render is async): use their model rectangle
+  for (const n of DOC.nodes || []) {
+    if (!isPlacedNode(n) || n.id === ignoreId || seen.has(n.id)) continue;
+    if ((n.placement.page ?? 0) !== pageIdx || n.placement.mode === "fixed") continue;
+    const b = placedBoundsPt(n, g);
+    rects.push({ x: b.x, y: b.y, w: b.w, h: b.h != null ? b.h : 48 });
+  }
+  return rects;
+}
+function pageOccupancy(pageIdx, ignoreId) {
   const g = gridGeometry();
-  const col = gridColFromX(g, pt.x);
-  const span = Math.min(2, g.cols - col);
-  const y = Math.max(0, Math.min(pt.y, g.pageH - 48));
-  pushUndo();
+  const occ = newOccupancy(g);
+  const pageEl = stage.querySelectorAll(".page")[pageIdx] || null;
+  if (pageEl) occupyRasterInk(occ, g, pageEl.querySelector(".is-facsimile img, .grid-item.is-facsimile img"));
+  for (const r of pageContentRects(pageIdx, g, pageEl, ignoreId)) occupyRect(occ, r, FREE_PAD);
+  return occ;
+}
+// Nearest gap of at least w×h to `pref` (cost = vertical distance + half the horizontal one).
+// Candidate x positions are the grid columns so the result stays aligned to the 5-column grid.
+function findFreeSpot(occ, g, w, h, pref, span) {
+  const isFree = occupancyTable(occ);
+  let best = null;
+  const yMin = FREE_EDGE, yMax = g.pageH - FREE_EDGE - h;
+  for (let col = 0; col + span <= g.cols; col++) {
+    const x = gridColX(g, col);
+    if (x + w > g.pageW - FREE_EDGE + 0.5) continue;
+    for (let y = yMin; y <= yMax; y += FREE_CELL) {
+      const cost = Math.abs(y - pref.y) + 0.5 * Math.abs(x - pref.x);
+      if (best && cost >= best.cost) continue;
+      if (isFree({ x, y, w, h })) best = { col, x, y, cost };
+    }
+  }
+  return best;
+}
+// Where does a new w×h element go? Preferred page first, then the others, else a new page.
+function placeElementInFreeSpace(kind, pageIdx, pt, ignoreId) {
+  const g = gridGeometry();
+  const total = Math.max(stage.querySelectorAll(".page").length, 1);
+  const span = kind === "drawing" ? Math.min(gridDefaultSpan(g, 0) + 1, g.cols) : gridDefaultSpan(g, 0);
+  const w = gridSpanW(g, span);
+  const heights = kind === "drawing" ? [180, 140, 100, 70] : [48, 32];
+  const order = [pageIdx];
+  for (let i = pageIdx + 1; i < total; i++) order.push(i);
+  for (let i = 0; i < pageIdx; i++) order.push(i);
+  for (const h of heights) {
+    for (const p of order) {
+      const spot = findFreeSpot(pageOccupancy(p, ignoreId), g, w, h, p === pageIdx ? pt : { x: pt.x, y: g.contentY }, span);
+      if (spot) return { page: p, col: spot.col, span, y: spot.y, h, moved: p !== pageIdx || spot.cost > 2 };
+    }
+  }
+  // nothing fits anywhere: open a fresh page
+  const h = heights[0];
+  return { page: total, col: 0, span, y: Math.max(FREE_EDGE, g.contentY), h, moved: true, newPage: true };
+}
+function makeGridNode(kind, g, placement) {
   let node;
   if (kind === "heading") node = { id: newId("h"), type: "heading", level: 2, content: [{ type: "text", text: "" }] };
   else if (kind === "list") node = { id: newId("ul"), type: "list", ordered: false, items: [[{ type: "text", text: "" }]] };
   else if (kind === "drawing") {
-    const w = Math.round(gridSpanW(g, span));
-    node = { id: newId("draw"), type: "vector", alt: "Drawing", viewBox: `0 0 ${w} 180`, shapes: [], canvas: { kind: "drawing" } };
+    const w = Math.round(gridSpanW(g, placement.span));
+    node = { id: newId("draw"), type: "vector", alt: "Drawing", viewBox: `0 0 ${w} ${placement.h || 180}`, shapes: [], canvas: { kind: "drawing" } };
   } else node = { id: newId("p"), type: "paragraph", content: [{ type: "text", text: "" }] };
-  node.placement = { mode: "grid", page, col, colSpan: span, y: Math.round(y * 100) / 100 };
-  if (kind === "drawing") node.placement.h = 180;
+  node.placement = { mode: "grid", page: placement.page, col: placement.col, colSpan: placement.span, y: Math.round(placement.y * 100) / 100 };
+  if (kind === "drawing") node.placement.h = placement.h || 180;
+  return node;
+}
+function commitGridNode(kind, node) {
   DOC.nodes.push(node);
   GRID_SELECTED = node.id;
-  if (kind === "drawing") { DRAW_ACTIVE = node.id; DRAW_TOOL = "pen"; }
+  if (kind === "drawing") { DRAW_ACTIVE = node.id; DRAW_TOOL = "pen"; DRAW_SEL = null; DRAW_POP = null; }
   else GRID_PENDING_FOCUS = node.id;
   GRID_ADD_PENDING = null;
   reindex(); renderSidebar(); render();
+}
+// Add an element exactly where the user pointed (text elements; the click chose the spot).
+function gridAddElementAt(kind, page, pt) {
+  const g = gridGeometry();
+  const col = gridColFromX(g, pt.x);
+  const span = gridDefaultSpan(g, col);
+  const y = Math.max(0, Math.min(pt.y, g.pageH - 48));
+  pushUndo();
+  commitGridNode(kind, makeGridNode(kind, g, { page, col, span, y, h: kind === "drawing" ? 180 : null }));
+}
+// Add an element in the nearest free gap near `pt` so it never covers existing content.
+function gridAddElementFree(kind, page, pt) {
+  const g = gridGeometry();
+  const spot = placeElementInFreeSpace(kind, page, pt);
+  pushUndo();
+  const node = makeGridNode(kind, g, spot);
+  if (spot.newPage) GRID_MIN_PAGES = Math.max(GRID_MIN_PAGES || 0, spot.page + 1);
+  GRID_PENDING_SCROLL = spot.moved ? node.id : null;
+  commitGridNode(kind, node);
+  return spot;
 }
 // Blank text elements evaporate when left empty (OneNote-style containers).
 function maybeRemoveEmptyGridText(node) {
@@ -3155,7 +4165,7 @@ function maybeRemoveEmptyGridText(node) {
 }
 // Deferred so the shared blur commit runs first; drops the node if still empty.
 function scheduleGridEvaporation(el, node) {
-  if (!isPlacedNode(node)) return;
+  if (!isPlacedNode(node) || node.pdf) return; // an emptied PDF line stays (it blanks the original text)
   setTimeout(() => {
     if (document.activeElement === el) return;
     if (maybeRemoveEmptyGridText(node)) render();
@@ -3163,6 +4173,14 @@ function scheduleGridEvaporation(el, node) {
 }
 // Per-render wiring: focus pending elements, inline drawing text editors, add-page.
 function wireGridLayers() {
+  // a flow drawing at the very top of a page has no room for its toolbar above it
+  stage.querySelectorAll(".flow-draw.is-drawing").forEach(fd => {
+    const tb = fd.querySelector(".draw-toolbar-float");
+    const body = fd.closest(".page-body");
+    if (!tb || !body) return;
+    const tr = tb.getBoundingClientRect(), br = body.getBoundingClientRect();
+    if (tr.height && tr.top < br.top) fd.classList.add("toolbar-inside");
+  });
   stage.querySelectorAll("[data-draw-text]").forEach(wireDrawTextEditor);
   const addBtn = $("#pageAddBtn");
   if (addBtn) addBtn.addEventListener("click", () => {
@@ -3172,6 +4190,14 @@ function wireGridLayers() {
   if (DRAW_TEXT_EDIT) {
     const ed = stage.querySelector(`[data-draw-text="${CSS.escape(DRAW_TEXT_EDIT)}"]`);
     if (ed) requestAnimationFrame(() => { ed.focus(); placeCaretEnd(ed); });
+  }
+  if (GRID_PENDING_SCROLL) {
+    const sid = GRID_PENDING_SCROLL;
+    GRID_PENDING_SCROLL = null;
+    requestAnimationFrame(() => {
+      const el = stage.querySelector(`.grid-item[data-grid-id="${CSS.escape(sid)}"]`);
+      if (el && el.scrollIntoView) el.scrollIntoView({ block: "center", behavior: "smooth" });
+    });
   }
   if (GRID_PENDING_FOCUS) {
     const id = GRID_PENDING_FOCUS;
@@ -3285,12 +4311,20 @@ function endGridDrag() {
 
 // drawing gesture inside an active drawing element
 function startDrawDrag(e, item) {
-  const node = findPlacedNode(item.dataset.gridId);
+  const node = findDrawNode(item.dataset.gridId);
   if (!node || node.type !== "vector") return;
   if (e.target.closest(".canvas-inline-text")) return;
+  DRAW_POP = null;
+  // an open text / label editor: this click only commits it (blur) — it never starts a new one
+  const openEd = stage.querySelector(".canvas-inline-text");
+  if (openEd) { e.preventDefault(); openEd.blur(); return; }
+  // double-press on a rectangle / circle: edit its label
+  if (e.detail >= 2 && openShapeLabelEditor(item, node, e.clientX, e.clientY)) { e.preventDefault(); return; }
+  if (DRAW_TOOL === "select") { startDrawSelect(e, item, node); return; }
   const local = pointerToLocalPt(item, node, e.clientX, e.clientY);
   if (DRAW_TOOL === "text") {
     e.preventDefault();
+    DRAW_LABEL = null;
     DRAW_TEXT_EDIT = node.id;
     DRAW_TEXT_POS = local;
     render();
@@ -3335,7 +4369,28 @@ stage.addEventListener("mousedown", e => {
   if (!EDITING || VIEW !== "page" || !DOC || e.button !== 0) return;
   if (e.target.closest(".draw-toolbar-float")) return;
   if (e.target.closest("[data-draw-text]")) return;
+  // pressing anywhere else first saves a text / label that is still being typed
+  if (!e.target.closest(".flow-draw.is-drawing, .grid-item.is-drawing")) flushDrawText();
+  // a drawing that flows with the text: click to edit, draw / select inside it
+  const flowDraw = e.target.closest(".flow-draw");
+  if (flowDraw) {
+    const fid = flowDraw.dataset.gridId;
+    if (DRAW_ACTIVE === fid) { startDrawDrag(e, flowDraw); return; }
+    if (DRAW_ACTIVE) deactivateFlowDrawing();
+    e.preventDefault();
+    selectedBlock = fid;
+    activateDrawing(fid);
+    return;
+  }
+  if (DRAW_ACTIVE && isFlowDrawing(findDrawNode(DRAW_ACTIVE))) deactivateFlowDrawing();
   const item = e.target.closest(".grid-item");
+  if (item && item.classList.contains("pdf-text-item") && !item.querySelector(".pdf-line.is-edited")) {
+    // an untouched PDF paragraph: lift the whole block, caret where the pointer landed
+    e.preventDefault();
+    if (GRID_SELECTED) setGridSelection(null);
+    liftPdfAtPoint(item, e.clientX, e.clientY);
+    return;
+  }
   if (item) {
     const id = item.dataset.gridId;
     if (e.target.closest(".grid-item-delete")) { e.preventDefault(); deleteGridNode(id); return; }
@@ -3343,6 +4398,9 @@ stage.addEventListener("mousedown", e => {
     const handle = e.target.closest("[data-grid-handle]");
     if (handle) { startGridResize(e, item, handle.dataset.gridHandle); return; }
     if (DRAW_ACTIVE === id) { startDrawDrag(e, item); return; }
+    // PDF paragraphs are edited in place; selecting one would make the next empty-page
+    // click only deselect instead of opening the add chooser
+    if (item.classList.contains("pdf-text-item")) { if (GRID_SELECTED) setGridSelection(null); return; }
     if (GRID_SELECTED !== id) setGridSelection(id);
     // vector elements have no text caret: grab anywhere to move them
     const node = findPlacedNode(id);
@@ -3364,6 +4422,12 @@ stage.addEventListener("mousedown", e => {
 });
 stage.addEventListener("dblclick", e => {
   if (!EDITING || VIEW !== "page" || !DOC) return;
+  const activeDraw = e.target.closest(".flow-draw.is-drawing, .grid-item.is-drawing");
+  if (activeDraw) {
+    const dn = findDrawNode(activeDraw.dataset.gridId);
+    if (dn && !e.target.closest(".canvas-inline-text, [data-draw-toolbar]")) { e.preventDefault(); openShapeLabelEditor(activeDraw, dn, e.clientX, e.clientY, true); }
+    return;
+  }
   const item = e.target.closest(".grid-item");
   if (item) {
     const node = findPlacedNode(item.dataset.gridId);
@@ -3371,39 +4435,104 @@ stage.addEventListener("dblclick", e => {
       e.preventDefault();
       GRID_SELECTED = node.id;
       DRAW_ACTIVE = node.id;
-      if (!["pen", "rect", "ellipse", "arrow", "text"].includes(DRAW_TOOL)) DRAW_TOOL = "pen";
+      DRAW_SEL = null; DRAW_POP = null;
+      if (!["select", "pen", "rect", "ellipse", "arrow", "text"].includes(DRAW_TOOL)) DRAW_TOOL = "pen";
       render();
     }
     return;
   }
-  const page = e.target.closest(".page");
-  if (!page) return;
-  if (e.target.closest(".eb, [contenteditable='true'], button, a, .tbl-wrap, .page-header, .page-footer")) return;
-  e.preventDefault();
-  hideGridAddMenu();
-  gridAddElementAt("paragraph", pageIndexOf(page), pagePt(page, e.clientX, e.clientY));
 });
+
+// Double-click on blank document space toggles editing on / off.
+let LAST_WHITESPACE_TOGGLE = 0;
+function isDocWhitespace(t) {
+  if (!DOC || !t || !t.closest) return false;
+  // never on content: text, controls, drawings, tables, images, running bands
+  if (t.closest("button, a, input, textarea, select, [contenteditable='true'], .eb, .grid-item:not(.is-facsimile), .flow-draw, .tbl-wrap, .page-header, .page-footer, mark, svg, img, table, .canvas-toolbar, #gridAddMenu")) return false;
+  // blank = the sheet itself, its margins / the gaps between blocks, or the surface around the sheets
+  if (t === stage || t.parentElement === stage) return true;
+  return t.matches(".page, .page-body, .pageblock, .grid-layer, .grid-empty-hint, .doc");
+}
+function toggleEditingFromWhitespace(e) {
+  if (e.button !== undefined && e.button !== 0) return false;
+  if (!isDocWhitespace(e.target)) return false;
+  const now = Date.now();
+  if (now - LAST_WHITESPACE_TOGGLE < 450) return true; // mousedown(detail 2) + dblclick are one gesture
+  LAST_WHITESPACE_TOGGLE = now;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  setEditing(!EDITING);
+  return true;
+}
+stage.addEventListener("mousedown", e => { if (e.detail >= 2) toggleEditingFromWhitespace(e); }, true);
+stage.addEventListener("dblclick", e => { toggleEditingFromWhitespace(e); });
 // drawing toolbar (delegated — the toolbar floats inside the active drawing element)
 stage.addEventListener("click", e => {
   const tb = e.target.closest("[data-draw-toolbar]");
   if (!tb || !EDITING) return;
   e.stopPropagation();
+  flushDrawText();
+  const popBtn = e.target.closest("[data-canvas-pop]");
+  if (popBtn) {
+    const k = popBtn.dataset.canvasPop;
+    DRAW_POP = DRAW_POP === k ? null : k;
+    refreshDrawToolbar();
+    return;
+  }
   const toolBtn = e.target.closest("[data-canvas-tool]");
-  if (toolBtn) { DRAW_TOOL = toolBtn.dataset.canvasTool; syncDrawToolbar(); return; }
+  if (toolBtn) {
+    DRAW_TOOL = toolBtn.dataset.canvasTool;
+    DRAW_POP = null;
+    if (DRAW_TOOL !== "select") DRAW_SEL = null;
+    if (DRAW_TEXT_EDIT && DRAW_TOOL !== "text") DRAW_TEXT_EDIT = null;
+    render();
+    return;
+  }
+  // colour / width picks: update the tool defaults and restyle the selection (if any)
+  const pick = (kind, value) => {
+    if (kind === "stroke") CANVAS_STROKE = value;
+    else if (kind === "fill") CANVAS_FILL = value;
+    else CANVAS_SW = value;
+    DRAW_POP = null;
+    if (!applyDrawStyleToSelection(kind, value)) refreshDrawToolbar();
+  };
   const swBtn = e.target.closest("[data-canvas-sw]");
-  if (swBtn) { CANVAS_SW = Number(swBtn.dataset.canvasSw); syncDrawToolbar(); return; }
+  if (swBtn) { pick("width", Number(swBtn.dataset.canvasSw)); return; }
   const strokeBtn = e.target.closest("[data-canvas-stroke]");
-  if (strokeBtn) { CANVAS_STROKE = strokeBtn.dataset.canvasStroke; syncDrawToolbar(); return; }
+  if (strokeBtn) { pick("stroke", strokeBtn.dataset.canvasStroke); return; }
   const fillBtn = e.target.closest("[data-canvas-fill]");
-  if (fillBtn && !e.target.closest("[data-canvas-custom-fill]")) { CANVAS_FILL = fillBtn.dataset.canvasFill; syncDrawToolbar(); return; }
-  if (e.target.closest("[data-draw-done]")) { DRAW_ACTIVE = null; DRAW_TEXT_EDIT = null; render(); return; }
+  if (fillBtn && !e.target.closest("[data-canvas-custom-fill]")) { pick("fill", fillBtn.dataset.canvasFill); return; }
+  if (e.target.closest("[data-draw-done]")) { DRAW_ACTIVE = null; DRAW_TEXT_EDIT = null; DRAW_SEL = null; DRAW_POP = null; render(); return; }
 });
+// custom colour: live-update the chip while the native picker is open (re-rendering would close it)
+function liveCustomColour(kind, value) {
+  if (kind === "stroke") CANVAS_STROKE = value; else CANVAS_FILL = value;
+  const chip = stage.querySelector(`[data-chip-swatch="${kind}"]`);
+  if (chip) { chip.classList.remove("swatch-none"); chip.style.background = value; }
+}
 stage.addEventListener("input", e => {
   if (!e.target.closest("[data-draw-toolbar]")) return;
   const s = e.target.closest("[data-canvas-custom-input-stroke]");
-  if (s) { CANVAS_STROKE = s.value; syncDrawToolbar(); return; }
+  if (s) { liveCustomColour("stroke", s.value); return; }
   const f = e.target.closest("[data-canvas-custom-input-fill]");
-  if (f) { CANVAS_FILL = f.value; syncDrawToolbar(); }
+  if (f) liveCustomColour("fill", f.value);
+});
+stage.addEventListener("change", e => {
+  if (!e.target.closest("[data-draw-toolbar]")) return;
+  const s = e.target.closest("[data-canvas-custom-input-stroke]");
+  const f = e.target.closest("[data-canvas-custom-input-fill]");
+  const kind = s ? "stroke" : f ? "fill" : null;
+  if (!kind) return;
+  const value = (s || f).value;
+  if (kind === "stroke") CANVAS_STROKE = value; else CANVAS_FILL = value;
+  DRAW_POP = null;
+  if (!applyDrawStyleToSelection(kind, value)) refreshDrawToolbar();
+});
+// clicking anywhere outside an open colour/width popup closes it
+document.addEventListener("mousedown", e => {
+  if (!DRAW_POP || e.target.closest(".canvas-pop-wrap")) return;
+  DRAW_POP = null;
+  refreshDrawToolbar();
 });
 // click-to-add chooser
 $("#gridAddMenu").addEventListener("click", e => {
@@ -3413,7 +4542,14 @@ $("#gridAddMenu").addEventListener("click", e => {
   const pending = GRID_ADD_PENDING;
   hideGridAddMenu();
   if (!pending) return;
-  gridAddElementAt(btn.dataset.gridAdd, pending.page, { x: pending.x, y: pending.y });
+  const pt = { x: pending.x, y: pending.y };
+  // PDF pages cannot reflow: drawings take the nearest free gap, text goes where you clicked
+  const kindAdd = btn.dataset.gridAdd;
+  if (!isPdfFacsimile() && ["drawing", "heading", "paragraph", "list"].includes(kindAdd)) {
+    // in a normal document every new element is inserted into the flow at the clicked spot
+    addBlock(kindAdd, flowAnchorAtPagePoint(pending.page, pt));
+  } else if (kindAdd === "drawing") gridAddElementFree("drawing", pending.page, pt);
+  else gridAddElementAt(btn.dataset.gridAdd, pending.page, pt);
 });
 document.addEventListener("mousedown", e => {
   if (e.target.closest("#gridAddMenu") || e.target.closest(".page")) return;
@@ -3439,7 +4575,8 @@ function render() {
   if (VIEW === "structure") return renderStructure();
   if (VIEW === "source") return renderSource();
 
-  const bodyHtml = renderNodesWithUiHints(DOC.nodes, EDITING) + renderFootnotes();
+  const bodyHtml = (isPdfFacsimile() ? renderPdfReflow() : "")
+    + renderNodesWithUiHints(DOC.nodes, EDITING) + renderFootnotes();
 
   if (VIEW === "reflow") {
     const bands = renderDocPageBands(pageBandCtx(1, 1), EDITING);
@@ -3491,14 +4628,17 @@ async function renderPageView() {
     PAGE_MEASURE_CACHE_WIDTH = contentW;
     PAGE_FOOT_MEASURE = { width: contentW, html: "", h: 0 };
   }
-  const blockEntries = flattenRenderableBlocks(DOC.nodes, EDITING);
+  // PDF facsimiles: Page view shows only full-page rasters. Extracted text stays
+  // in the model for Reflow / Structure / search and must not create extra pages.
+  const facsimile = isPdfFacsimile();
+  const blockEntries = facsimile ? [] : flattenRenderableBlocks(DOC.nodes, EDITING);
   const liveIds = new Set(blockEntries.map(b => b.id));
   for (const id of PAGE_MEASURE_CACHE.keys()) if (!liveIds.has(id)) PAGE_MEASURE_CACHE.delete(id);
   const toMeasure = blockEntries.filter(b => {
     const cached = PAGE_MEASURE_CACHE.get(b.id);
     return !cached || cached.html !== b.html;
   });
-  const footHtml = renderFootnotes();
+  const footHtml = facsimile ? "" : renderFootnotes();
   const measure = document.createElement("div");
   measure.className = "doc";
   measure.style.cssText = `position:absolute;visibility:hidden;left:-99999px;top:0;width:${contentW}px;`;
@@ -3614,6 +4754,7 @@ async function renderPageView() {
   $("#docTitle").dataset.pages = total;
   wireDocInteractions();
   wireGridLayers();
+  fitPdfLines();
   applySearchHighlight();
   syncRenderedTabs(stage);
   scheduleOutlineUpdate();
@@ -3821,6 +4962,7 @@ function domToRuns(el) {
         else if (tag === "SUB") next.sub = true;
         else if (tag === "CODE") next.code = true;
         else if (tag === "BR") { runs.push({ type: "break" }); continue; }
+        else if (tag === "SPAN" && child.style && child.style.color) next.color = child.style.color;
         walk(child, next);
       }
     }
@@ -3831,12 +4973,13 @@ function domToRuns(el) {
   // drop text runs that became empty (but keep a single empty run if nothing remains)
   let cleaned = runs.filter(r => r.type !== "text" || r.text !== "");
   // strip empty/falsey format keys for clean output
-  for (const r of cleaned) for (const k of ["weight", "italic", "sup", "sub", "code"]) if (!r[k]) delete r[k];
+  for (const r of cleaned) for (const k of ["weight", "italic", "sup", "sub", "code", "color"]) if (!r[k]) delete r[k];
   return cleaned.length ? cleaned : [{ type: "text", text: "" }];
 }
 function sameFmt(a, b) {
   return !!a.weight === !!b.weight && a.weight === (b.weight || a.weight) &&
-    !!a.italic === !!b.italic && !!a.sup === !!b.sup && !!a.sub === !!b.sub && !!a.code === !!b.code;
+    !!a.italic === !!b.italic && !!a.sup === !!b.sup && !!a.sub === !!b.sub && !!a.code === !!b.code &&
+    (a.color || "") === (b.color || "");
 }
 
 // re-derive outline + back-of-book index from the current model
@@ -3890,6 +5033,60 @@ function reindex() {
 }
 
 // ---- interactions on the rendered document ----
+// Focus / keyboard / commit-on-blur wiring for one editable text block (idempotent).
+function wireEditableBlock(el) {
+  if (el._wired) return;
+  el._wired = true;
+  el.addEventListener("focus", () => { el._before = el.innerHTML; });
+  el.addEventListener("keydown", e => {
+    if (el.classList.contains("pdf-line")) {
+      // a PDF paragraph is one wrapping block: Enter adds a line break, Escape finishes
+      if (e.key === "Escape") { el.blur(); return; }
+      if (e.key === "Enter") { e.preventDefault(); insertLineBreakAtCaret(el); }
+      return;
+    }
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      const node = findNodeAnywhere(el.dataset.edit);
+      // Headings stay single-line: Enter creates a new paragraph below.
+      if (node && node.type === "heading") { splitBlockAtCaret(el); return; }
+      // Paragraphs: Word-style. A lone Enter inserts a soft line break; a second
+      // Enter on an empty line ends the paragraph and starts a new one.
+      if (caretOnEmptyLine(el)) {
+        removeTrailingBreakBeforeCaret(el);
+        splitBlockAtCaret(el);
+      } else {
+        insertLineBreakAtCaret(el);
+      }
+    }
+    // Shift+Enter always inserts a soft line break (handled by default? no — make explicit)
+    else if (e.key === "Enter" && e.shiftKey) {
+      e.preventDefault();
+      insertLineBreakAtCaret(el);
+    }
+  });
+  el.addEventListener("blur", () => {
+    const node = findNodeAnywhere(el.dataset.edit);
+    if (!node) return;
+    if (el.innerHTML !== el._before) {
+      pushUndo();
+      // reconstruct typed runs from the edited DOM, preserving links/refs/footnotes
+      node.content = domToRuns(el);
+      if (node.pdf) {
+        node.pdf.edited = true;
+        node.pdf.bg = el.closest(".pdf-text-item")?.dataset.pdfBg || node.pdf.bg || "#ffffff";
+      }
+      const wasHeading = node.type === "heading";
+      const isUiPanel = node.ui?.role === "tabpanel" || node.ui?.role === "accordion-item";
+      reindex();
+      renderSidebar();
+      if (wasHeading || isUiPanel) render(); // keep grouped UI views stable after panel edits
+    } else if (node.pdf) {
+      unliftPdfParagraph(el); // clicked in but changed nothing: back onto the raster
+    }
+    scheduleGridEvaporation(el, node);
+  });
+}
 function wireDocInteractions() {
   // block-level drag reorder (edit mode): the drag handle is the source, each block
   // wrapper is a drop target. Keeping the handle (not the wrapper) draggable avoids
@@ -3974,45 +5171,7 @@ function wireDocInteractions() {
   });
 
   // editable block text (headings, paragraphs) — commit on blur
-  stage.querySelectorAll("[data-edit]").forEach(el => {
-    el.addEventListener("focus", () => { el._before = el.innerHTML; });
-    el.addEventListener("keydown", e => {
-      if (e.key === "Enter" && !e.shiftKey) {
-        e.preventDefault();
-        const node = findNodeAnywhere(el.dataset.edit);
-        // Headings stay single-line: Enter creates a new paragraph below.
-        if (node && node.type === "heading") { splitBlockAtCaret(el); return; }
-        // Paragraphs: Word-style. A lone Enter inserts a soft line break; a second
-        // Enter on an empty line ends the paragraph and starts a new one.
-        if (caretOnEmptyLine(el)) {
-          removeTrailingBreakBeforeCaret(el);
-          splitBlockAtCaret(el);
-        } else {
-          insertLineBreakAtCaret(el);
-        }
-      }
-      // Shift+Enter always inserts a soft line break (handled by default? no — make explicit)
-      else if (e.key === "Enter" && e.shiftKey) {
-        e.preventDefault();
-        insertLineBreakAtCaret(el);
-      }
-    });
-    el.addEventListener("blur", () => {
-      const node = findNodeAnywhere(el.dataset.edit);
-      if (!node) return;
-      if (el.innerHTML !== el._before) {
-        pushUndo();
-        // reconstruct typed runs from the edited DOM, preserving links/refs/footnotes
-        node.content = domToRuns(el);
-        const wasHeading = node.type === "heading";
-        const isUiPanel = node.ui?.role === "tabpanel" || node.ui?.role === "accordion-item";
-        reindex();
-        renderSidebar();
-        if (wasHeading || isUiPanel) render(); // keep grouped UI views stable after panel edits
-      }
-      scheduleGridEvaporation(el, node);
-    });
-  });
+  stage.querySelectorAll("[data-edit]").forEach(wireEditableBlock);
 
   // editable table cells — commit on blur, recompute formulas
   stage.querySelectorAll("td[contenteditable]").forEach(td => {
@@ -4469,17 +5628,13 @@ function toggleDropdown(menu, toggle) {
 document.addEventListener("click", e => {
   if (!e.target.closest(".dropdown")) closeAllDropdowns();
   if (!e.target.closest("#viewGroup")) closeViewGroup();
-  if (!e.target.closest("#openWrap")) {
-    const menu = $("#recentMenu");
-    if (menu) menu.hidden = true;
-  }
+  if (!e.target.closest("#openWrap")) hideRecentMenu();
 });
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") {
     closeAllDropdowns();
     closeViewGroup();
-    const menu = $("#recentMenu");
-    if (menu) menu.hidden = true;
+    hideRecentMenu();
   }
 });
 $("#exportToggleBtn").addEventListener("click", e => {
@@ -4495,9 +5650,12 @@ if (recentMenu) {
     const btn = e.target.closest("[data-recent-id]");
     if (!btn) return;
     e.stopPropagation();
-    recentMenu.hidden = true;
+    recentMenuSuppressed = true;
+    hideRecentMenu();
+    $("#openBtn")?.blur();
     const buf = await getRecentBuffer(btn.dataset.recentId);
     if (!buf) {
+      recentMenuSuppressed = false;
       showToast("Recent file no longer available", 3000);
       return;
     }
@@ -4509,10 +5667,16 @@ if (recentMenu) {
       await loadFxd(buf);
     } catch (err) {
       showToast(err.message || "Failed to open recent file", 4000);
+    } finally {
+      recentMenuSuppressed = false;
+      hideRecentMenu();
     }
   });
 }
-$("#openBtn").addEventListener("click", () => $("#file").click());
+$("#openBtn").addEventListener("click", () => {
+  hideRecentMenu();
+  $("#file").click();
+});
 $("#pickBtn").addEventListener("click", () => $("#file").click());
 $("#integrityOverrideBtn").addEventListener("click", async () => {
   if (!LAST_FXD_BUFFER) return;
@@ -4538,6 +5702,7 @@ function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;"
 // ---- edit mode -----------------------------------------------------------
 function setEditing(on) {
   if (on && !DOC) return;
+  if (!on) flushDrawText();
   EDITING = on;
   syncToggle();
   document.body.classList.toggle("editing", on);
@@ -4553,6 +5718,7 @@ function setEditing(on) {
   }
   if (!on && VIEW === "source") { VIEW = "reflow"; syncToggle(); }
   if (on && VIEW === "structure") { VIEW = "reflow"; syncToggle(); }
+  // PDF text is edited in place on the page (Page view); Reflow is a read-only text view
   if (on && VIEW === "reflow") { VIEW = "page"; syncToggle(); }
   updateHistoryButtons();
   render();
@@ -4887,6 +6053,9 @@ let addMenuAnchor = null;
 function openAddMenuAt(anchorEl) {
   const m = $("#addMenu");
   addMenuAnchor = anchorEl;
+  // imported PDF pages only show freely placed elements, so hide flow-only blocks there
+  const flowOnly = new Set(["tabs", "accordion", "table", "footnote"]);
+  m.querySelectorAll("[data-add]").forEach(b => { b.hidden = isPdfFacsimile() && flowOnly.has(b.dataset.add); });
   if (anchorEl) {
     const r = anchorEl.getBoundingClientRect();
     m.style.top = (r.bottom + 4) + "px";
@@ -4942,14 +6111,63 @@ function newUiGroup(prefix) {
   return id;
 }
 
-function addBlock(kind) {
+// With nothing selected, "add" lands after the last block in the upper half of the viewport
+// (where the reader is looking) rather than at the very end of the document.
+function visibleAnchorBlockId() {
+  const vh = window.innerHeight || 800;
+  let best = null;
+  for (const eb of stage.querySelectorAll(".eb[data-block]")) {
+    const r = eb.getBoundingClientRect();
+    if (r.bottom <= 130) continue;
+    if (r.top < vh * 0.55) best = eb.dataset.block; else break;
+  }
+  return best;
+}
+// Which flow block sits just above a point on a page? (the insertion anchor for a click there)
+function flowAnchorAtPagePoint(pageIdx, pt) {
+  const pages = [...stage.querySelectorAll(".page")];
+  const pageEl = pages[pageIdx];
+  const pr = pageEl && pageEl.getBoundingClientRect();
+  if (!pr || !pr.height) return {};
+  const g = gridGeometry();
+  const k = pr.height / g.pageH;
+  const nodeId = (id, last) => {
+    const m = /^ui:(?:tabs|accordion):(.+)$/.exec(id);
+    if (!m) return id;
+    const members = DOC.nodes.filter(n => n.ui?.group === m[1]);
+    return (last ? members[members.length - 1] : members[0])?.id || id;
+  };
+  let after = null, first = null;
+  for (const eb of stage.querySelectorAll(".eb[data-block]")) {
+    const pg = pages.indexOf(eb.closest(".page"));
+    if (first === null) first = eb.dataset.block;
+    const top = (eb.getBoundingClientRect().top - pr.top) / k;
+    if (pg < pageIdx || (pg === pageIdx && top <= pt.y)) after = eb.dataset.block; else break;
+  }
+  if (after) return { afterId: nodeId(after, true) };
+  return first ? { beforeId: nodeId(first, false) } : {};
+}
+function addBlock(kind, opts = {}) {
   if (kind === "image") { addImageBlock(); return; }
+  // imported PDF pages only show freely placed elements (flow blocks are hidden there),
+  // so everything is dropped into a free gap; in normal documents a drawing is a flow block
+  // inserted between the surrounding blocks
+  if (isPdfFacsimile() && (kind === "drawing" || ["heading", "paragraph", "list"].includes(kind))) {
+    const pt = visiblePagePoint();
+    gridAddElementFree(kind, pt.page, { x: pt.x, y: pt.y });
+    addMenuAnchor = null;
+    return;
+  }
   pushUndo();
   let nodes = [];
   if (kind === "heading") nodes = [{ id: newId("h"), type: "heading", level: 2, content: [{ type: "text", text: "New heading" }] }];
   else if (kind === "paragraph") nodes = [{ id: newId("p"), type: "paragraph", content: [{ type: "text", text: "New paragraph" }] }];
   else if (kind === "list") nodes = [{ id: newId("ul"), type: "list", ordered: false, items: [[{ type: "text", text: "List item" }]] }];
   else if (kind === "footnote") nodes = [{ id: newId("fn"), type: "footnote", content: [{ type: "text", text: "New footnote" }] }];
+  else if (kind === "drawing") {
+    const W = Math.round(gridGeometry().contentW);
+    nodes = [{ id: newId("draw"), type: "vector", alt: "Drawing", viewBox: `0 0 ${W} 180`, shapes: [], canvas: { kind: "drawing" } }];
+  }
   else if (kind === "tabs") {
     const group = newUiGroup("tabs");
     const [tab1Id, tab2Id] = newIds("p", 2);
@@ -5014,8 +6232,10 @@ function addBlock(kind) {
   const appendAtEnd = !fromPerBlockInsert && (kind === "tabs" || kind === "accordion");
   if (appendAtEnd) {
     DOC.nodes.push(...nodes);
-  } else if (selectedBlock) {
-    const f = DOC.nodes.findIndex(n => n.id === selectedBlock);
+  } else if (opts.beforeId && DOC.nodes.some(n => n.id === opts.beforeId)) {
+    DOC.nodes.splice(DOC.nodes.findIndex(n => n.id === opts.beforeId), 0, ...nodes);
+  } else if (opts.afterId || selectedBlock || visibleAnchorBlockId()) {
+    const f = DOC.nodes.findIndex(n => n.id === (opts.afterId || selectedBlock || visibleAnchorBlockId()));
     if (f >= 0) {
       let at = f + 1;
       const sn = DOC.nodes[f];
@@ -5029,6 +6249,7 @@ function addBlock(kind) {
     DOC.nodes.push(...nodes);
   }
   selectedBlock = lastNode.id;
+  if (kind === "drawing") { DRAW_ACTIVE = firstNode.id; DRAW_TOOL = "pen"; DRAW_SEL = null; DRAW_POP = null; DRAW_TEXT_EDIT = null; }
   reindex(); renderSidebar(); render();
 
   // focus the new block for immediate typing and select its placeholder text
@@ -5084,6 +6305,16 @@ $("#imgFile").addEventListener("change", async e => {
 
   pushUndo();
   const node = { id: newId("img"), type: "image", src: path, alt: file.name.replace(/\.[^.]+$/, "") };
+  if (isPdfFacsimile()) {
+    const pt = visiblePagePoint(), g = gridGeometry();
+    const col = gridColFromX(g, pt.x);
+    node.placement = { mode: "grid", page: pt.page, col, colSpan: gridDefaultSpan(g, col), y: Math.round(pt.y * 100) / 100 };
+    DOC.nodes.push(node);
+    GRID_SELECTED = node.id;
+    _pendingImageInsert = false;
+    reindex(); renderSidebar(); render();
+    return;
+  }
   if (selectedBlock) {
     const f = DOC.nodes.findIndex(n => n.id === selectedBlock);
     if (f >= 0) DOC.nodes.splice(f + 1, 0, node); else DOC.nodes.push(node);
@@ -5224,6 +6455,7 @@ function runsToHTML(runs) {
         if (r.sup) s = `<sup>${s}</sup>`;
         if (r.sub) s = `<sub>${s}</sub>`;
         if (r.underline) s = `<u>${s}</u>`;
+        if (r.color) s = `<span style="color:${htmlEsc(r.color)}">${s}</span>`;
         return s;
       }
       case "link": return `<a href="${htmlEsc(safeHref(r.href))}" rel="noopener noreferrer">${htmlEsc(r.text)}</a>`;
@@ -5329,6 +6561,16 @@ function footnotesToHTML() {
   return `<section class="footnotes"><hr><h2>Notes</h2><ol>${items}</ol></section>`;
 }
 
+function assetDataUri(src) {
+  const bytes = ASSET_BYTES[src];
+  if (!bytes?.length) return src;
+  const ext = (/\.(\w+)$/.exec(src) || [])[1]?.toLowerCase();
+  const mime = ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "png" ? "image/png"
+    : ext === "gif" ? "image/gif" : ext === "webp" ? "image/webp" : "application/octet-stream";
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return `data:${mime};base64,${btoa(bin)}`;
+}
 // Freely placed (grid/fixed) elements export as absolutely positioned items inside
 // fixed-size page containers, so the exported HTML/PDF matches the page editor.
 function placedPagesToHTML(forPrint) {
@@ -5349,6 +6591,30 @@ function placedPagesToHTML(forPrint) {
     const items = byPage.get(pageIdx).map(n => {
       const b = placedBoundsPt(n, g);
       const h = b.h != null ? `height:${b.h}pt;` : "";
+      if (isFullBleedPageImage(n)) {
+        return `<div class="fxd-grid-item" style="left:0;top:0;width:${b.w}pt;${h}"><img src="${htmlEsc(assetDataUri(n.src))}" alt="${htmlEsc(n.alt || "")}" style="display:block;width:100%;height:100%"></div>`;
+      }
+      if (isPdfTextNode(n)) {
+        // unedited paragraphs export as an invisible (selectable/searchable) per-line text
+        // layer; edited ones patch the original ink and carry the new wrapped text
+        const st = DOC?.styles?.typeScale?.[n.style] || {};
+        const size = st.size || 11;
+        const font = `font-family:${pdfFontFamily(st.family)};font-size:${size}pt;`;
+        let inner;
+        let patch = "";
+        if (pdfIsEdited(n)) {
+          const L = pdfEditLayout(n);
+          const bg = n.pdf.bg || "#fff";
+          patch = `background:${bg};box-shadow:0 0 0 1px ${bg};overflow:visible;`;
+          const wrap = L.multi ? "pre-wrap" : "pre";
+          inner = `<div style="position:absolute;left:${L.left}pt;top:0;width:${L.width}pt;min-height:${b.h}pt;${font}line-height:${L.pitch}pt;white-space:${wrap};text-align:${L.align};color:#000">${runsToHTML(n.content)}</div>`;
+        } else {
+          inner = pdfParaLines(n).map(l =>
+            `<div style="position:absolute;left:${l.x}pt;top:${l.y}pt;width:${l.w}pt;height:${l.h}pt;${font}line-height:${l.h}pt;white-space:pre;color:transparent">${runsToHTML(l.runs)}</div>`
+          ).join("");
+        }
+        return `<div class="fxd-grid-item" style="left:${b.x}pt;top:${b.y}pt;width:${b.w}pt;${h}${patch}">${inner}</div>`;
+      }
       const inner = n.type === "vector" ? renderVector(n, { sketch: true }) : nodeToHTML(n);
       return `<div class="fxd-grid-item" style="left:${b.x}pt;top:${b.y}pt;width:${b.w}pt;${h}">${inner}</div>`;
     }).join("\n");
@@ -5409,6 +6675,8 @@ function toHTML(opts = {}) {
     tfoot td { border-top: 2px solid #999; border-bottom: none; }
     figure { margin: 1.2em 0; } figcaption { font-size: .85em; color: #555; font-family: -apple-system, system-ui, sans-serif; margin-top: .4em; }
     .fxd-grid-item { position: absolute; box-sizing: border-box; }
+    .fxd-grid-item a { color: inherit; text-decoration: none; }
+    .fxd-grid-item a::after { content: none !important; }
     .fxd-grid-item svg { display: block; width: 100%; height: 100%; overflow: visible; stroke-linecap: round; stroke-linejoin: round; }
     .fxd-grid-item > h1, .fxd-grid-item > h2, .fxd-grid-item > h3,
     .fxd-grid-item > p, .fxd-grid-item > ul, .fxd-grid-item > ol { margin-top: 0; }
@@ -5519,14 +6787,26 @@ document.addEventListener("keydown", e => {
       }
       if (e.key === "Escape") {
         hideGridAddMenu();
-        if (DRAW_ACTIVE) { DRAW_ACTIVE = null; DRAW_TEXT_EDIT = null; render(); return; }
+        if (DRAW_POP) { DRAW_POP = null; refreshDrawToolbar(); return; }
+        if (DRAW_ACTIVE && DRAW_SEL) { clearDrawSel(); return; }
+        if (DRAW_ACTIVE) { DRAW_ACTIVE = null; DRAW_TEXT_EDIT = null; DRAW_SEL = null; render(); return; }
         if (GRID_SELECTED) { setGridSelection(null); return; }
       }
+      if (DRAW_ACTIVE && DRAW_SEL && (e.key === "Delete" || e.key === "Backspace")) {
+        e.preventDefault();
+        deleteDrawSelection();
+        return;
+      }
       if (DRAW_ACTIVE && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        const toolMap = { p: "pen", r: "rect", e: "ellipse", a: "arrow", t: "text" };
-        if (toolMap[e.key]) {
-          DRAW_TOOL = toolMap[e.key];
-          syncDrawToolbar(); return;
+        const toolMap = { v: "select", p: "pen", r: "rect", e: "ellipse", a: "arrow", t: "text" };
+        const k = String(e.key).toLowerCase();
+        if (toolMap[k]) {
+          flushDrawText();
+          DRAW_TOOL = toolMap[k];
+          DRAW_POP = null;
+          if (DRAW_TOOL !== "select") DRAW_SEL = null;
+          render();
+          return;
         }
       }
     }

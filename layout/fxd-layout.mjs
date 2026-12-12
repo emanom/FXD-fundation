@@ -263,7 +263,9 @@ export function layoutDocument(doc, datasets = {}, opts = {}) {
   const contentHeight = contentBottom - contentTop;
 
   // measure all body blocks (footnotes handled separately)
-  const bodyNodes = flattenNodes(doc.nodes).filter(n => n.type !== "footnote");
+  // Placed (grid/fixed) nodes sit at explicit coordinates and never take part in flow.
+  const isPlaced = n => n?.placement?.mode === "grid" || n?.placement?.mode === "fixed";
+  const bodyNodes = flattenNodes(doc.nodes).filter(n => n.type !== "footnote" && !isPlaced(n));
   const footnotes = flattenNodes(doc.nodes).filter(n => n.type === "footnote");
   const frags = bodyNodes.map(n => measureBlock(n, datasets, contentWidth));
 

@@ -133,7 +133,7 @@ async function bootEditable() {
   const html = readFileSync(join(root, "index.html"), "utf8");
   const scriptBody = html.match(/<script>([\s\S]*?)<\/script>/)[1]
     .replace(/\/\/ ---- try to auto-load[\s\S]*$/, "")
-    + "\nwindow.__loadFxd=loadFxd;window.__setEditing=setEditing;window.__packFxd=packFxd;window.__DOC=()=>DOC;window.__DATASETS=()=>DATASETS;window.__pushUndo=pushUndo;window.__reindex=reindex;window.__undoClick=()=>$('#fmtUndo').click();window.__domToRuns=domToRuns;window.__addBlock=addBlock;window.__selectBlock=selectBlock;window.__moveBlock=moveBlock;window.__sel=()=>selectedBlock;window.__findNode=findNodeAnywhere;window.__splitBlockAtCaret=splitBlockAtCaret;window.__insertFootnote=insertFootnote;window.__render=render;window.__deleteBlock=deleteBlock;window.__ASSETS=()=>ASSETS;window.__setView=v=>{VIEW=v;render();};window.__validateSource=validateSource;";
+    + "\nwindow.__loadFxd=loadFxd;window.__setEditing=setEditing;window.__packFxd=packFxd;window.__DOC=()=>DOC;window.__DATASETS=()=>DATASETS;window.__pushUndo=pushUndo;window.__reindex=reindex;window.__undoClick=()=>$('#fmtUndo').click();window.__domToRuns=domToRuns;window.__addBlock=addBlock;window.__selectBlock=selectBlock;window.__moveBlock=moveBlock;window.__sel=()=>selectedBlock;window.__findNode=findNodeAnywhere;window.__splitBlockAtCaret=splitBlockAtCaret;window.__insertFootnote=insertFootnote;window.__render=render;window.__deleteBlock=deleteBlock;window.__ASSETS=()=>ASSETS;window.__setView=v=>{VIEW=v;render();};window.__validateSource=validateSource;window.gridGeometry=gridGeometry;";
   const domHtml = html.replace(/<script>[\s\S]*?<\/script>/, "");
   const errors = [];
   const vc = new VirtualConsole();
@@ -281,6 +281,166 @@ test("every top-level block gets a drag handle and insert button in edit mode", 
   assert.ok(d.querySelectorAll(".eb-insert").length >= 4);
   // the table is wrapped in a figure; the figure must be a selectable block
   assert.ok(d.querySelector('.eb[data-block="fig_tbl"]'), "figure (with table) is a block");
+});
+
+test("a drawing is inserted between blocks (after the selected one), not at the end", async () => {
+  const { window, d } = await bootEditable();
+  window.__setEditing(true);
+  window.__selectBlock("fig_tbl", false);
+  const count = window.__DOC().nodes.length;
+  window.__addBlock("drawing");
+  await tick();
+  const nodes = window.__DOC().nodes;
+  assert.equal(nodes.length, count + 1);
+  const i = nodes.findIndex(n => n.id === "fig_tbl");
+  assert.equal(nodes[i + 1].type, "vector", "right after the selected block");
+  assert.equal(nodes[i + 1].placement, undefined, "it flows with the text, it is not floating");
+  assert.ok(d.querySelector(`.flow-draw.is-drawing[data-grid-id="${nodes[i + 1].id}"]`), "ready to draw");
+  assert.ok(d.querySelector(".flow-draw [data-draw-toolbar]"), "toolbar is available");
+  await window.__packFxd(); // still a valid document
+});
+
+test("choosing Drawing from the click-on-page menu inserts it in the flow at that spot", async () => {
+  const { window, d } = await bootEditable();
+  window.__setEditing(true);
+  await tick();
+  const page = d.querySelector(".page");
+  const H = window.gridGeometry().pageH;
+  page.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: H, right: 600, bottom: H });
+  const blocks = [...page.querySelectorAll(".eb[data-block]")];
+  assert.ok(blocks.length >= 4);
+  blocks.forEach((eb, i) => { eb.getBoundingClientRect = () => ({ left: 0, top: i * 100, width: 500, height: 80, right: 500, bottom: i * 100 + 80 }); });
+  // click in the gap just below the third block
+  page.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, clientX: 20, clientY: 285 }));
+  assert.equal(d.querySelector("#gridAddMenu").hidden, false);
+  d.querySelector('#gridAddMenu [data-grid-add="drawing"]').click();
+  await tick();
+  const nodes = window.__DOC().nodes;
+  const i = nodes.findIndex(n => n.type === "vector" && n.canvas?.kind === "drawing");
+  assert.ok(i > 0 && i < nodes.length - 1, "not at the bottom of the document");
+  assert.equal(nodes[i - 1].id, blocks[2].dataset.block, "right after the block above the click");
+  assert.equal(nodes[i].placement, undefined, "flows with the text");
+});
+
+test("choosing Heading or Text from the click-on-page menu inserts into the flow and pushes content down", async () => {
+  for (const kind of ["heading", "paragraph"]) {
+    const { window, d } = await bootEditable();
+    window.__setEditing(true);
+    await tick();
+    const page = d.querySelector(".page");
+    const H = window.gridGeometry().pageH;
+    page.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: H, right: 600, bottom: H });
+    const blocks = [...page.querySelectorAll(".eb[data-block]")];
+    blocks.forEach((eb, i) => { eb.getBoundingClientRect = () => ({ left: 0, top: i * 100, width: 500, height: 80, right: 500, bottom: i * 100 + 80 }); });
+    page.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, clientX: 20, clientY: 185 }));
+    d.querySelector(`#gridAddMenu [data-grid-add="${kind}"]`).click();
+    await tick();
+    const nodes = window.__DOC().nodes;
+    const i = nodes.findIndex(n => n.id === blocks[1].dataset.block);
+    assert.equal(nodes[i + 1].type, kind, `${kind} lands right after the block above the click`);
+    assert.equal(nodes[i + 1].placement, undefined, `${kind} flows with the text instead of floating`);
+    assert.ok(nodes.length > i + 2, "the following blocks were pushed down, not overwritten");
+  }
+});
+
+async function flowDrawing() {
+  const { window, d } = await bootEditable();
+  window.__setEditing(true);
+  await tick();
+  window.__addBlock("drawing");
+  await tick();
+  const node = window.__DOC().nodes.find(n => n.type === "vector" && n.canvas?.kind === "drawing");
+  const vbw = Number(node.viewBox.split(" ")[2]), vbh = Number(node.viewBox.split(" ")[3]);
+  const fix = () => {
+    const it = d.querySelector(`.flow-draw[data-grid-id="${node.id}"]`);
+    it.getBoundingClientRect = () => ({ left: 0, top: 0, width: vbw, height: vbh, right: vbw, bottom: vbh });
+    return it;
+  };
+  const press = (x, y, detail = 1) => fix().dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y, detail }));
+  const typeAndBlur = async (text) => {
+    const ed = d.querySelector(".canvas-inline-text");
+    ed.textContent = text;
+    ed.dispatchEvent(new window.FocusEvent("blur"));
+    await tick();
+  };
+  return { window, d, node, press, typeAndBlur, tick };
+}
+
+test("text tool in a drawing: the typed text is kept as a shape", async () => {
+  const { window, d, node, press, typeAndBlur } = await flowDrawing();
+  window.eval("DRAW_TOOL='text'");
+  press(60, 40);
+  await tick();
+  assert.ok(d.querySelector(".canvas-inline-text"), "inline editor opens");
+  await typeAndBlur("Hello");
+  const t = node.shapes.find(s => s.type === "text");
+  assert.ok(t, "text shape saved");
+  assert.equal(t.text, "Hello");
+  assert.equal(t.x, 60);
+  assert.ok(d.querySelector(".flow-draw svg.vec text"), "and drawn");
+});
+
+test("double-click a rectangle or circle to add, edit and remove its label", async () => {
+  const { window, d, node, press, typeAndBlur } = await flowDrawing();
+  node.shapes.push(
+    { type: "rect", x: 20, y: 20, width: 100, height: 60, stroke: "#212121", strokeWidth: 2, fill: "none" },
+    { type: "ellipse", cx: 250, cy: 60, rx: 40, ry: 30, stroke: "#212121", strokeWidth: 2, fill: "#1971c2" },
+  );
+  window.__render(); await tick();
+  press(70, 50, 2); // inside the rectangle
+  await tick();
+  const ed = d.querySelector(".canvas-inline-text.is-label");
+  assert.ok(ed, "label editor opens on double-click");
+  assert.equal(ed.dataset.labelHost, "0");
+  await typeAndBlur("Start");
+  const label = node.shapes.find(s => s.type === "text");
+  assert.equal(label.text, "Start");
+  assert.equal(label.textAnchor, "middle");
+  assert.equal(label.x, 70, "centred on the rectangle");
+  assert.equal(label.group, node.shapes[0].group, "label belongs to its shape");
+
+  // dark fill gets a light label
+  press(250, 60, 2); await tick();
+  await typeAndBlur("End");
+  assert.equal(node.shapes.find(s => s.text === "End").fill, "#ffffff");
+
+  // double-click the label itself edits the same text, emptying it removes it
+  press(70, 50, 2); await tick();
+  assert.equal(d.querySelector(".canvas-inline-text.is-label").textContent, "Start");
+  await typeAndBlur("");
+  assert.equal(node.shapes.filter(s => s.type === "text").length, 1, "only the other label is left");
+
+  // the label belongs to the shape's group, so the select tool moves them together
+  assert.equal(JSON.stringify(window.eval("shapeGroupIdx")(node, 1)), "[1,2]");
+});
+
+test("text typed in a drawing is saved even when the page re-renders before blur", async () => {
+  const { window, d, node, press } = await flowDrawing();
+  window.eval("DRAW_TOOL='text'");
+  press(80, 90); await tick();
+  d.querySelector(".canvas-inline-text").textContent = "Keep me";
+  // e.g. a toolbar click that re-renders without the editor ever blurring
+  d.querySelector('[data-canvas-tool="pen"]').dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  await tick();
+  assert.ok(node.shapes.some(s => s.type === "text" && s.text === "Keep me"), "text survived the re-render");
+});
+
+test("double-clicking blank page space starts editing and stops it again", async () => {
+  const { window, d } = await bootEditable();
+  const page = d.querySelector(".page");
+  const dbl = (el) => {
+    el.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, detail: 2 }));
+    el.dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true, cancelable: true, button: 0, detail: 2 }));
+  };
+  assert.equal(d.body.classList.contains("editing"), false);
+  // double-click on text must not toggle (it selects a word)
+  dbl(d.querySelector(".page p"));
+  assert.equal(d.body.classList.contains("editing"), false, "text is not blank space");
+  dbl(page);
+  assert.equal(d.body.classList.contains("editing"), true, "blank space starts editing");
+  await new Promise(r => setTimeout(r, 500)); // a separate gesture
+  dbl(d.querySelector(".page"));
+  assert.equal(d.body.classList.contains("editing"), false, "and stops it");
 });
 
 test("can insert a paragraph directly below the table", async () => {

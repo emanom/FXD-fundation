@@ -1,0 +1,356 @@
+// In-place editing of imported PDFs: positioned text lines over the page raster.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { tmpdir } from "node:os";
+import { TextEncoder, TextDecoder } from "node:util";
+import { webcrypto } from "node:crypto";
+import { JSDOM, VirtualConsole } from "jsdom";
+import JSZipNode from "jszip";
+import { convertFileToFxdAsync, hasCommand } from "../../conversion/convert.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, "..");
+const popplerOk = ["pdfinfo", "pdftoppm", "pdftotext", "pdftohtml"].every(hasCommand);
+
+const cssShim = { escape: (s) => String(s).replace(/[^a-zA-Z0-9_\u00A0-\uFFFF-]/g, (c) => "\\" + c) };
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+// A one-page Letter PDF: a 24pt heading, a 12pt body line, and (optionally) a wrapped
+// three-line 11pt paragraph.
+const WRAPPED = "BT /F1 11 Tf 14 TL 72 560 Td (This paragraph wraps across) Tj T* (several lines of text in the) Tj T* (original document.) Tj ET\n";
+function makePdf(dir, extra = "") {
+  const stream = "BT /F1 24 Tf 72 700 Td (Big Title) Tj ET\nBT /F1 12 Tf 72 660 Td (Body line one) Tj ET\n" + extra;
+  const objects = [
+    "1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n",
+    "2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n",
+    "3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources<< /Font<< /F1 5 0 R >> >> >>endobj\n",
+    `4 0 obj<< /Length ${Buffer.byteLength(stream)} >>stream\n${stream}endstream\nendobj\n`,
+    "5 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj\n",
+  ];
+  let body = "%PDF-1.4\n";
+  const offsets = [0];
+  for (const obj of objects) { offsets.push(Buffer.byteLength(body)); body += obj; }
+  const xrefStart = Buffer.byteLength(body);
+  let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objects.length; i++) xref += `${String(offsets[i]).padStart(10, "0")} 00000 n \n`;
+  body += xref + `trailer<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
+  const pdf = join(dir, "doc.pdf");
+  writeFileSync(pdf, body);
+  return pdf;
+}
+
+async function bootWith(buffer) {
+  const html = readFileSync(join(root, "index.html"), "utf8");
+  const scriptBody = html.match(/<script>([\s\S]*?)<\/script>/)[1]
+    .replace(/\/\/ ---- try to auto-load[\s\S]*$/, "")
+    + "\nwindow.__loadFxd=loadFxd;window.__setEditing=setEditing;window.__packFxd=packFxd;window.__DOC=()=>DOC;window.__setView=v=>{VIEW=v;render();};window.__undo=()=>$('#fmtUndo').click();window.__addBlock=addBlock;window.__lift=liftPdfParagraph;"
+      + "window.__t={shapeBBox,hitTestShapes,applyAffine,findFreeSpot,newOccupancy,occupyRect,gridGeometry,placedBoundsPt,shapeGroupIdx,sel:()=>DRAW_SEL,pop:()=>DRAW_POP,setTool:t=>{DRAW_TOOL=t;},drawActive:()=>DRAW_ACTIVE};";
+  const domHtml = html.replace(/<script>[\s\S]*?<\/script>/, "");
+  const vc = new VirtualConsole();
+  const dom = new JSDOM(domHtml, {
+    runScripts: "dangerously", virtualConsole: vc,
+    beforeParse(w) {
+      w.JSZip = JSZipNode; w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder;
+      w.requestAnimationFrame = (cb) => { cb(0); return 0; };
+      w.CSS = cssShim;
+      Object.defineProperty(w.HTMLImageElement.prototype, "complete", { get: () => true, configurable: true });
+      try { Object.defineProperty(w, "crypto", { value: webcrypto, configurable: true }); } catch {}
+      let i = 0; w.URL.createObjectURL = () => "blob:fake/" + (i++); w.URL.revokeObjectURL = () => {};
+    },
+  });
+  const s = dom.window.document.createElement("script");
+  s.textContent = scriptBody;
+  dom.window.document.body.appendChild(s);
+  await dom.window.__loadFxd(buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength));
+  await tick();
+  return { window: dom.window, d: dom.window.document };
+}
+
+async function openPdf(extra = "") {
+  const dir = mkdtempSync(join(tmpdir(), "fxd-pdfedit-"));
+  try {
+    const result = await convertFileToFxdAsync(makePdf(dir, extra), { outputPath: join(dir, "doc.fxd") });
+    return { ...(await bootWith(result.buffer)), result };
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+}
+
+const skip = !popplerOk && "poppler (incl. pdftohtml) not installed";
+
+test("PDF import creates positioned, styled text lines", { skip }, async () => {
+  const { window } = await openPdf();
+  const lines = window.__DOC().nodes.filter((n) => n.pdf);
+  assert.equal(lines.length, 2);
+  const [title, body] = lines;
+  const ts = window.__DOC().styles.typeScale;
+  assert.equal(ts[title.style].size, 24);
+  assert.equal(ts[body.style].size, 12);
+  assert.equal(title.placement.mode, "fixed");
+  assert.equal(title.placement.x, 72);
+  assert.ok(title.placement.y < body.placement.y, "title sits above body");
+  assert.equal(body.content[0].text, "Body line one");
+});
+
+test("page view shows the raster with invisible, selectable lines", { skip }, async () => {
+  const { d } = await openPdf();
+  assert.equal(d.querySelectorAll(".page").length, 1);
+  assert.ok(d.querySelector(".page-facsimile"), "page raster present");
+  const items = d.querySelectorAll(".pdf-text-item");
+  assert.equal(items.length, 2);
+  assert.equal(d.querySelectorAll(".pdf-text-item.is-edited").length, 0);
+  assert.equal(d.querySelectorAll(".pdf-line[contenteditable]").length, 0, "read-only until Edit");
+});
+
+test("a wrapped paragraph imports as ONE node that keeps its line geometry", { skip }, async () => {
+  const { window } = await openPdf(WRAPPED);
+  const para = window.__DOC().nodes.find((n) => n.pdf && /wraps across/.test(n.content.map((r) => r.text).join("")));
+  assert.ok(para, "paragraph node exists");
+  assert.equal(para.pdf.lines.length, 3);
+  assert.equal(
+    para.content.map((r) => r.text).join(""),
+    "This paragraph wraps across several lines of text in the original document.",
+  );
+  assert.ok(para.placement.h > para.pdf.lines[0].h * 2, "box spans all lines");
+});
+
+test("unedited paragraphs lay out one invisible box per original line", { skip }, async () => {
+  const { d } = await openPdf(WRAPPED);
+  {
+    const item = [...d.querySelectorAll(".pdf-text-item")].find((i) => /wraps/.test(i.textContent));
+    assert.equal(item.querySelectorAll(".pdf-line").length, 3);
+    assert.equal(item.querySelectorAll("[contenteditable]").length, 0);
+  }
+});
+
+test("clicking a paragraph lifts the whole block as one wrapping editable", { skip }, async () => {
+  const { window, d } = await openPdf(WRAPPED);
+  window.__setEditing(true);
+  await tick();
+  const item = [...d.querySelectorAll(".pdf-text-item")].find((i) => /wraps/.test(i.textContent));
+  assert.equal(item.querySelectorAll("[contenteditable]").length, 0, "untouched paragraphs are not editable boxes");
+  const fresh = window.__lift(item, 10);
+  const edit = fresh.querySelector(".pdf-line[contenteditable='true']");
+  assert.ok(edit, "paragraph becomes one editable block");
+  assert.equal(fresh.querySelectorAll(".pdf-line").length, 1, "lines are merged, not one box per line");
+  assert.equal(
+    edit.textContent,
+    "This paragraph wraps across several lines of text in the original document.",
+  );
+  assert.match(edit.getAttribute("style"), /white-space:pre-wrap/);
+  assert.ok(fresh.classList.contains("is-edited"), "original ink is patched while editing");
+});
+
+test("clicking in and leaving without changes puts the paragraph back", { skip }, async () => {
+  const { window, d } = await openPdf(WRAPPED);
+  window.__setEditing(true);
+  await tick();
+  const before = window.__DOC().nodes.length;
+  const item = [...d.querySelectorAll(".pdf-text-item")].find((i) => /wraps/.test(i.textContent));
+  const edit = window.__lift(item, 0).querySelector(".pdf-line");
+  edit.dispatchEvent(new window.FocusEvent("focus"));
+  edit.dispatchEvent(new window.FocusEvent("blur"));
+  await tick();
+  const back = [...d.querySelectorAll(".pdf-text-item")].find((i) => /wraps/.test(i.textContent));
+  assert.equal(back.classList.contains("is-edited"), false);
+  assert.equal(back.querySelectorAll(".pdf-line").length, 3);
+  assert.equal(window.__DOC().nodes.length, before);
+  assert.ok(!window.__DOC().nodes.some((n) => n.pdf?.edited));
+});
+
+test("editing a paragraph rewrites it as a whole and persists", { skip }, async () => {
+  const { window, d } = await openPdf(WRAPPED);
+  window.__setEditing(true);
+  await tick();
+  const item = [...d.querySelectorAll(".pdf-text-item")].find((i) => /wraps/.test(i.textContent));
+  const edit = window.__lift(item, 4).querySelector(".pdf-line");
+  edit.dispatchEvent(new window.FocusEvent("focus"));
+  edit.textContent = "A fully rewritten paragraph that is no longer split into the original three lines at all.";
+  edit.dispatchEvent(new window.Event("input", { bubbles: true }));
+  edit.dispatchEvent(new window.FocusEvent("blur"));
+  await tick();
+  const paras = window.__DOC().nodes.filter((n) => n.pdf);
+  assert.equal(paras.length, 3, "still one node per paragraph");
+  const node = paras.find((n) => n.pdf.edited);
+  assert.match(node.content.map((r) => r.text).join(""), /^A fully rewritten paragraph/);
+
+  window.__setEditing(false);
+  await tick();
+  const blob = await window.__packFxd();
+  const again = await bootWith(Buffer.from(await blob.arrayBuffer()));
+  const saved = again.window.__DOC().nodes.find((n) => n.pdf && n.pdf.edited);
+  assert.match(saved.content.map((r) => r.text).join(""), /fully rewritten/);
+  assert.equal(again.d.querySelectorAll(".pdf-text-item.is-edited").length, 1);
+});
+
+test("Enter inside a PDF paragraph adds a line break and never splits it", { skip }, async () => {
+  const { window, d } = await openPdf();
+  window.__setEditing(true);
+  await tick();
+  const before = window.__DOC().nodes.length;
+  const item = d.querySelectorAll(".pdf-text-item")[1];
+  const edit = window.__lift(item, 4).querySelector(".pdf-line");
+  edit.dispatchEvent(new window.FocusEvent("focus"));
+  edit.dispatchEvent(new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await tick();
+  assert.equal(window.__DOC().nodes.length, before);
+});
+
+test("emptying a PDF paragraph keeps it (blanks the original text)", { skip }, async () => {
+  const { window, d } = await openPdf();
+  window.__setEditing(true);
+  await tick();
+  const item = d.querySelectorAll(".pdf-text-item")[0];
+  const line = window.__lift(item, 0).querySelector(".pdf-line");
+  line.dispatchEvent(new window.FocusEvent("focus"));
+  line.textContent = "";
+  line.dispatchEvent(new window.Event("input", { bubbles: true }));
+  line.dispatchEvent(new window.FocusEvent("blur"));
+  await new Promise((r) => setTimeout(r, 10));
+  const lines = window.__DOC().nodes.filter((n) => n.pdf);
+  assert.equal(lines.length, 2, "node is not removed");
+  assert.ok(lines.some((n) => n.pdf.edited));
+});
+
+test("elements can be added to a PDF page: text, heading, list and drawing", { skip }, async () => {
+  const { window, d } = await openPdf();
+  window.__setEditing(true);
+  await tick();
+  // the page picture must not swallow clicks
+  assert.equal(d.querySelector(".page-facsimile").closest(".grid-item").classList.contains("is-facsimile"), true);
+  assert.equal(d.querySelector(".grid-item.is-facsimile .grid-item-grip"), null, "no move/delete chrome on the page image");
+
+  // click on empty page space opens the chooser
+  const page = d.querySelector(".page");
+  page.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, clientX: 300, clientY: 400 }));
+  assert.equal(d.querySelector("#gridAddMenu").hidden, false, "add chooser opens on empty page space");
+  assert.ok(d.querySelector('#gridAddMenu [data-grid-add="drawing"]'));
+
+  // toolbar "+ Add element" places visible grid elements, not hidden flow blocks
+  for (const kind of ["paragraph", "heading", "list", "drawing"]) window.__addBlock(kind);
+  await tick();
+  const placed = window.__DOC().nodes.filter((n) => n.placement?.mode === "grid");
+  assert.equal(placed.length, 4);
+  assert.equal(JSON.stringify(placed.map((n) => n.type).sort()), JSON.stringify(["heading", "list", "paragraph", "vector"]));
+  assert.ok(placed.every((n) => n.placement.page === 0));
+  assert.equal(d.querySelectorAll(".grid-item:not(.pdf-text-item):not(.is-facsimile)").length, 4, "they render on the page");
+});
+
+test("new elements are dropped into free gaps and never overlap each other or content", { skip }, async () => {
+  const { window, d } = await openPdf();
+  window.__setEditing(true);
+  await tick();
+  const t = window.__t, g = t.gridGeometry();
+
+  // the finder: a band of content across the middle of the page must be avoided
+  const occ = t.newOccupancy(g);
+  t.occupyRect(occ, { x: 0, y: 200, w: g.pageW, h: 300 }, 8);
+  const spot = t.findFreeSpot(occ, g, 200, 180, { x: 100, y: 300 }, 2);
+  assert.ok(spot, "a gap exists above or below the band");
+  assert.ok(spot.y + 180 <= 192 || spot.y >= 508, `spot y=${spot.y} must clear the band`);
+  // a page that is completely covered has no gap
+  const full = t.newOccupancy(g);
+  t.occupyRect(full, { x: 0, y: 0, w: g.pageW, h: g.pageH }, 0);
+  assert.equal(t.findFreeSpot(full, g, 200, 60, { x: 100, y: 100 }, 2), null);
+
+  // adding several elements in a row stacks them instead of piling them up
+  for (const kind of ["drawing", "drawing", "paragraph", "drawing"]) window.__addBlock(kind);
+  await tick();
+  const placed = window.__DOC().nodes.filter((n) => n.placement?.mode === "grid");
+  assert.equal(placed.length, 4);
+  const box = (n) => { const b = t.placedBoundsPt(n, g); return { x: b.x, y: b.y, w: b.w, h: b.h ?? 32 }; };
+  for (let i = 0; i < placed.length; i++) for (let j = i + 1; j < placed.length; j++) {
+    const a = box(placed[i]), b = box(placed[j]);
+    const overlap = a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    assert.equal(overlap, false, `elements ${i} and ${j} must not overlap`);
+  }
+});
+
+test("the draw toolbar uses compact popups, not always-visible colour grids", { skip }, async () => {
+  const { window, d } = await openPdf();
+  window.__setEditing(true);
+  await tick();
+  window.__addBlock("drawing");
+  await tick();
+  const tb = () => d.querySelector("[data-draw-toolbar]");
+  assert.ok(tb(), "toolbar shows for the active drawing");
+  assert.ok(tb().querySelector('[data-canvas-tool="select"]'), "has a select tool");
+  assert.equal(tb().querySelectorAll("[data-canvas-stroke], [data-canvas-fill], [data-canvas-sw]").length, 0, "no swatches until a popup opens");
+  for (const k of ["stroke", "fill", "width"]) assert.ok(tb().querySelector(`[data-canvas-pop="${k}"]`), `${k} chip`);
+
+  tb().querySelector('[data-canvas-pop="stroke"]').dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  assert.equal(window.__t.pop(), "stroke");
+  assert.ok(tb().querySelector(".canvas-pop [data-canvas-stroke]"), "colours appear inside the popup");
+  assert.equal(tb().querySelectorAll(".canvas-pop [data-canvas-fill]").length, 0);
+  // picking a colour closes the popup and updates the chip
+  tb().querySelector('[data-canvas-stroke="#e03131"]').dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+  assert.equal(window.__t.pop(), null);
+  assert.equal(tb().querySelector(".canvas-pop"), null);
+  assert.match(tb().querySelector('[data-chip-swatch="stroke"]').getAttribute("style"), /#e03131|rgb\(224, 49, 49\)/);
+});
+
+test("select tool: pick, move and resize shapes (arrows move as one) and restyle them", { skip }, async () => {
+  const { window, d } = await openPdf();
+  window.__setEditing(true);
+  await tick();
+  window.__addBlock("drawing");
+  await tick();
+  const t = window.__t;
+  const node = window.__DOC().nodes.find((n) => n.type === "vector");
+  node.shapes.push(
+    { type: "rect", x: 10, y: 10, width: 40, height: 30, stroke: "#111111", strokeWidth: 2, fill: "none" },
+    { type: "line", x1: 100, y1: 100, x2: 160, y2: 100, stroke: "#111111", strokeWidth: 2, group: "a1" },
+    { type: "path", d: "M 150 95 L 160 100 L 150 105 Z", fill: "#111111", stroke: "#111111", strokeWidth: 1, group: "a1" },
+  );
+  assert.equal(t.hitTestShapes(node, { x: 10, y: 25 }, 6), 0, "outline of an unfilled rect is hit");
+  assert.equal(t.hitTestShapes(node, { x: 30, y: 25 }, 6), -1, "its hollow centre is not");
+  assert.equal(t.hitTestShapes(node, { x: 130, y: 101 }, 6), 1);
+  assert.equal(JSON.stringify(t.shapeGroupIdx(node, 1)), "[1,2]", "line + head are one object");
+
+  // moving applies the same offset to every shape type
+  const moved = t.applyAffine(node.shapes[0], { sx: 1, sy: 1, tx: 5, ty: 7 });
+  assert.equal(moved.x, 15); assert.equal(moved.y, 17); assert.equal(moved.width, 40);
+  const head = t.applyAffine(node.shapes[2], { sx: 1, sy: 1, tx: 10, ty: 0 });
+  assert.equal(head.d, "M 160 95 L 170 100 L 160 105 Z");
+  // resizing scales about the anchor
+  const grown = t.applyAffine(node.shapes[0], { sx: 2, sy: 2, tx: -10, ty: -10 });
+  assert.equal(grown.x, 10); assert.equal(grown.width, 80); assert.equal(grown.height, 60);
+
+  // end to end: drag the rectangle's edge with the select tool
+  const item = d.querySelector(`.grid-item[data-grid-id="${node.id}"]`);
+  const vbw = Number(node.viewBox.split(" ")[2]), vbh = Number(node.viewBox.split(" ")[3]);
+  window.__t.setTool("select");
+  window.__setEditing(true);
+  window.__setView("page");
+  await tick();
+  const it = d.querySelector(`.grid-item[data-grid-id="${node.id}"]`);
+  it.getBoundingClientRect = () => ({ left: 0, top: 0, width: vbw, height: vbh, right: vbw, bottom: vbh });
+  const ev = (type, x, y, target) => (target || window).dispatchEvent(new window.MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y }));
+  ev("mousedown", 10, 25, it);
+  assert.equal(JSON.stringify(t.sel().idx), "[0]", "the rectangle is selected");
+  ev("mousemove", 40, 55);
+  ev("mouseup", 40, 55);
+  await tick();
+  const r = node.shapes[0];
+  assert.equal(r.x, 40); assert.equal(r.y, 40);
+  assert.equal(node.shapes.length, 3, "nothing was added or lost");
+  // clicking on empty space clears the selection
+  const it2 = d.querySelector(`.grid-item[data-grid-id="${node.id}"]`);
+  it2.getBoundingClientRect = () => ({ left: 0, top: 0, width: vbw, height: vbh, right: vbw, bottom: vbh });
+  ev("mousedown", 250, 170, it2);
+  assert.equal(t.sel(), null);
+});
+
+test("reflow view lists the extracted text read-only", { skip }, async () => {
+  const { window, d } = await openPdf();
+  window.__setView("reflow");
+  await tick();
+  const text = d.querySelector(".pdf-reflow")?.textContent || "";
+  assert.match(text, /Big Title/);
+  assert.match(text, /Body line one/);
+  assert.equal(d.querySelectorAll(".pdf-reflow [contenteditable]").length, 0);
+});

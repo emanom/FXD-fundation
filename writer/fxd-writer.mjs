@@ -124,6 +124,9 @@ export class FxdDocument {
     const node = { id, type: "paragraph", content: runs(content) };
     if (opts.style) node.style = opts.style;
     if (opts.index) node.index = opts.index;
+    if (opts.placement) node.placement = opts.placement;
+    if (opts.provenance) node.provenance = opts.provenance;
+    if (opts.pdf) node.pdf = opts.pdf;
     this.doc.nodes.push(node);
     return id;
   }
@@ -147,6 +150,8 @@ export class FxdDocument {
     const id = opts.id || this.genId("img");
     const node = { id, type: "image", src, alt };
     if (opts.variants) node.variants = opts.variants;
+    if (opts.placement) node.placement = opts.placement;
+    if (opts.provenance) node.provenance = opts.provenance;
     this.doc.nodes.push(node);
     return id;
   }

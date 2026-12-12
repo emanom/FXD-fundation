@@ -13,7 +13,7 @@ Convert a document to FXD via Pandoc.
 
 Supported inputs: ${supportedFormats().join(", ")}
 
-Requires: pandoc (and pdftotext for PDF — brew install poppler)
+Requires: pandoc for most inputs; poppler (pdfinfo, pdftoppm, pdftotext) for PDF facsimiles
 
 Examples:
   fxd-convert report.docx -o report.fxd
