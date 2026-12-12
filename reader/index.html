@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
 <script src="fxd-convert.js"></script>
@@ -1172,9 +1173,13 @@
               <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2" width="11" height="10" rx="1.5"/><path d="M4.5 5.5L3 7l1.5 1.5M9.5 5.5L11 7l-1.5 1.5M6.5 9l1-4"/></svg>
               Export HTML
             </button>
-            <button class="dropdown-item" id="exportPdfBtn" role="menuitem">
+            <button class="dropdown-item" id="exportPdfBtn" role="menuitem" title="Download a PDF file">
               <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="11" height="11" rx="1.5"/><path d="M4 5h3.5a1.5 1.5 0 0 1 0 3H4V5zM4 8h2M9.5 5v6"/></svg>
-              Export PDF
+              <span id="exportPdfLabel">Export PDF</span>
+            </button>
+            <button class="dropdown-item" id="exportPrintBtn" role="menuitem" hidden title="Open the browser print dialog">
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5V1.5h6V5M4 10H2V5h10v5h-2M4 8.5h6v4H4z"/></svg>
+              Print…
             </button>
           </div>
         </div>
@@ -3008,6 +3013,7 @@ function pdfRotWrap(n, k, unit, inner) {
 const PDF_LS_CACHE = new WeakMap();
 let PDF_MEASURE_CTX;
 function pdfLetterSpacingPt(n) {
+  if (typeof n.pdf?.ls === "number") return n.pdf.ls; // precomputed when the original lines were scrubbed
   if (PDF_LS_CACHE.has(n)) return PDF_LS_CACHE.get(n);
   let ls = 0;
   try {
@@ -4059,11 +4065,17 @@ function showGridGhost(layer, g, xPt, yPt, wPt, hPt, kScale) {
 function hideGridGhost() {
   stage.querySelectorAll(".grid-ghost").forEach(el => { el.hidden = true; });
 }
+/** Removing an imported paragraph keeps it as an empty edited one, so the old ink is still patched out. */
+function blankPdfParagraph(n) {
+  n.content = [{ type: "text", text: "" }];
+  n.pdf.edited = true;
+}
 function deleteGridNode(id) {
   const i = DOC.nodes.findIndex(n => n.id === id);
   if (i < 0) return;
   pushUndo();
-  DOC.nodes.splice(i, 1);
+  if (isPdfTextNode(DOC.nodes[i])) blankPdfParagraph(DOC.nodes[i]); // the ink lives in the page image: blank it, don't drop the patch
+  else DOC.nodes.splice(i, 1);
   if (GRID_SELECTED === id) GRID_SELECTED = null;
   if (DRAW_ACTIVE === id) { DRAW_ACTIVE = null; DRAW_TEXT_EDIT = null; }
   render();
@@ -5776,6 +5788,9 @@ document.addEventListener("keydown", e => {
 });
 $("#exportToggleBtn").addEventListener("click", e => {
   e.stopPropagation();
+  const real = isPdfFacsimile();
+  $("#exportPdfLabel").textContent = real ? "Export PDF" : "Export PDF (print dialog)";
+  $("#exportPrintBtn").hidden = !real;
   toggleDropdown($("#exportMenu"), $("#exportToggleBtn"));
 });
 
@@ -6178,7 +6193,8 @@ function deleteBlock(id) {
   const idx = DOC.nodes.findIndex(n => n.id === id);
   if (idx < 0) return;
   pushUndo();
-  DOC.nodes.splice(idx, 1);
+  if (isPdfTextNode(DOC.nodes[idx])) blankPdfParagraph(DOC.nodes[idx]);
+  else DOC.nodes.splice(idx, 1);
   if (selectedBlock === id) selectedBlock = null;
   reindex(); renderSidebar(); render();
 }
@@ -6511,8 +6527,343 @@ async function sha256strOrBytes(data) {
   return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function packFxd() {
+// ---- PDF edit safety + real PDF export ---------------------------------------------
+// An edited paragraph of an imported PDF is drawn as a background-coloured patch over the
+// page image, with the new text on top. The page image still holds the old ink and the
+// paragraph still carries its original lines, so a saved file could give the old text back.
+// Saving or exporting therefore works from a "safe view": the patches are painted into new
+// copies of the page images and the original line text is dropped. The live document (and
+// its undo history) is left alone.
+const PDF_PATCH_PAD_PT = 1;
+const PDF_RASTER = {
+  async width(bytes, path) {
+    const blob = new Blob([toU8(bytes)], { type: assetMime(path) });
+    if (typeof createImageBitmap === "function") {
+      const bmp = await createImageBitmap(blob);
+      const w = bmp.width; if (bmp.close) bmp.close(); return w;
+    }
+    const img = new Image(); img.src = URL.createObjectURL(blob);
+    await img.decode(); return img.naturalWidth;
+  },
+  /** Decode an image, fill each rect (pixel coords) with a solid colour, optionally paint more, re-encode. */
+  async patch(bytes, mime, rects, paint) {
+    const blob = new Blob([bytes], { type: mime });
+    let src, w, h;
+    if (typeof createImageBitmap === "function") {
+      src = await createImageBitmap(blob); w = src.width; h = src.height;
+    } else {
+      src = new Image();
+      src.src = URL.createObjectURL(blob);
+      await src.decode();
+      w = src.naturalWidth; h = src.naturalHeight;
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("canvas is unavailable");
+    ctx.drawImage(src, 0, 0);
+    for (const r of rects) {
+      ctx.fillStyle = r.fill;
+      ctx.fillRect(r.x, r.y, r.w, r.h);
+    }
+    if (paint) await paint(ctx, w, h);
+    const out = await new Promise((res, rej) => canvas.toBlob(b => b ? res(b) : rej(new Error("could not encode image")), mime, 0.92));
+    const buf = new Uint8Array(await out.arrayBuffer());
+    return { bytes: buf, width: w, height: h };
+  },
+};
+const toU8 = b => b instanceof Uint8Array ? b : (b && b.buffer ? new Uint8Array(b.buffer, b.byteOffset || 0, b.byteLength) : new Uint8Array(b));
+const assetMime = p => /\.jpe?g$/i.test(p) ? "image/jpeg" : "image/png";
+const pdfPageOf = n => n.placement?.page ?? 0;
+
+/** Rects (in pixels of an image `pxPerPt` times larger than the page) covering edited paragraphs. */
+async function pdfPatchRects(nodes, pxPerPt) {
+  const rects = [];
+  for (const n of nodes) {
+    const p = n.placement, pad = PDF_PATCH_PAD_PT;
+    const x0 = Math.floor((p.x - pad) * pxPerPt), y0 = Math.floor((p.y - pad) * pxPerPt);
+    const x1 = Math.ceil((p.x + p.w + pad) * pxPerPt), y1 = Math.ceil((p.y + p.h + pad) * pxPerPt);
+    rects.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0, fill: n.pdf.bg || await pdfSampleBackground(n) });
+  }
+  return rects;
+}
+/** A copy of an edited paragraph with the original line text removed. */
+function pdfScrubNode(n, bg) {
+  const lines = pdfParaLines(n);
+  return {
+    ...n,
+    pdf: {
+      ...n.pdf, edited: true, bg, ls: pdfLetterSpacingPt(n),
+      lines: lines.map(l => ({ ...l, sep: "", runs: [] })),
+    },
+  };
+}
+/**
+ * The document as it must be written to disk: edited PDF paragraphs have their patches baked
+ * into new page images and no longer carry the replaced text. Returns null when nothing needs it.
+ * Throws if any page cannot be baked (callers decide whether to fall back).
+ */
+async function pdfSafeView() {
+  if (!isPdfFacsimile()) return null;
+  const edited = DOC.nodes.filter(n => isPdfTextNode(n) && pdfIsEdited(n));
+  if (!edited.length) return null;
+  const assetBytes = { ...ASSET_BYTES };
+  const imgByPage = new Map(DOC.nodes.filter(isFullBleedPageImage).map(n => [pdfPageOf(n), n]));
+  const byPage = new Map();
+  for (const n of edited) { const pg = pdfPageOf(n); (byPage.get(pg) || byPage.set(pg, []).get(pg)).push(n); }
+  const newSrc = new Map(); // page -> baked asset path
+  const bgById = new Map();
+  const pages = [];
+  for (const [pg, nodes] of byPage) {
+    const img = imgByPage.get(pg);
+    const orig = img && ASSET_BYTES[img.src];
+    if (!img || !orig) throw new Error(`page ${pg + 1} has no page image to bake the edit into`);
+    const bmpW = await PDF_RASTER.width(orig, img.src);
+    const rects = await pdfPatchRects(nodes, bmpW / (DOC.page?.width || 612));
+    nodes.forEach((n, i) => bgById.set(n.id, rects[i].fill));
+    const baked = await PDF_RASTER.patch(toU8(orig), assetMime(img.src), rects);
+    const ext = /\.jpe?g$/i.test(img.src) ? "jpg" : "png";
+    const path = `assets/${(await sha256hex(baked.bytes)).slice(0, 16)}.${ext}`;
+    assetBytes[path] = baked.bytes;
+    newSrc.set(pg, path);
+    pages.push({ page: pg, paragraphs: nodes.length });
+  }
+  const nodes = [];
+  for (const n of DOC.nodes) {
+    if (isFullBleedPageImage(n) && newSrc.has(pdfPageOf(n))) nodes.push({ ...n, src: newSrc.get(pdfPageOf(n)) });
+    else if (isPdfTextNode(n) && pdfIsEdited(n)) nodes.push(pdfScrubNode(n, bgById.get(n.id)));
+    else nodes.push(n);
+  }
+  return { nodes, assetBytes, pages, paragraphs: edited.length };
+}
+/** Ask before writing a file that might still contain replaced text. */
+function pdfSafeViewFailed(err, what) {
+  console.error("PDF edit bake failed", err);
+  return confirm(`The edits to this PDF could not be permanently applied to the page images (${err && err.message || err}).\n\n`
+    + `${what} would still contain the original, replaced text. Continue anyway?`);
+}
+function toastText(msg, ms = 1600) {
+  const t = $("#savedToast"); t.textContent = msg; t.classList.add("show");
+  setTimeout(() => { t.classList.remove("show"); t.textContent = "Saved"; }, ms);
+}
+
+// ---- real PDF export (facsimile documents) ----
+const PDF_LIB_SRC = "vendor/pdf-lib.min.js";
+let PDF_LIB_LOADING = null;
+function loadPdfLib() {
+  if (window.PDFLib) return Promise.resolve(window.PDFLib);
+  if (!PDF_LIB_LOADING) {
+    PDF_LIB_LOADING = new Promise((res, rej) => {
+      const s = document.createElement("script");
+      s.src = PDF_LIB_SRC;
+      s.onload = () => window.PDFLib ? res(window.PDFLib) : rej(new Error("pdf-lib did not initialise"));
+      s.onerror = () => { PDF_LIB_LOADING = null; rej(new Error("could not load the PDF library")); };
+      document.head.appendChild(s);
+    });
+  }
+  return PDF_LIB_LOADING;
+}
+function pdfSegments(runs, base) {
+  const segs = [];
+  for (const r of Array.isArray(runs) ? runs : []) {
+    if (r.type === "break") { segs.push({ br: true }); continue; }
+    const text = r.type === "text" || r.type === "link" ? r.text : (r.text || "");
+    if (!text) continue;
+    segs.push({
+      text,
+      bold: base.bold || r.weight >= 600, italic: base.italic || !!r.italic,
+      code: !!r.code, underline: !!r.underline || r.type === "link",
+      color: r.type === "link" ? "#1154cc" : r.color || "#000000",
+      sup: !!r.sup, sub: !!r.sub,
+    });
+  }
+  return segs;
+}
+const pdfFontOf = (seg, px, family) => `${seg.italic ? "italic " : ""}${seg.bold ? "700 " : "400 "}${px}px ${seg.code ? "monospace" : family}`;
+/** Lay out styled text into lines (all numbers in canvas pixels). */
+function pdfLayoutText(ctx, segs, o) {
+  const lines = [[]]; let x = 0;
+  const widthOf = (seg, text) => {
+    ctx.font = pdfFontOf(seg, o.size, o.family);
+    return ctx.measureText(text).width + o.ls * [...text].length;
+  };
+  for (const seg of segs) {
+    if (seg.br) { lines.push([]); x = 0; continue; }
+    for (const piece of seg.text.split(/(\n|[ \t]+)/)) {
+      if (!piece) continue;
+      if (piece === "\n") { lines.push([]); x = 0; continue; }
+      const space = /^[ \t]+$/.test(piece);
+      const w = widthOf(seg, piece);
+      if (o.wrap && !space && x > 0 && x + w > o.width) { lines.push([]); x = 0; }
+      if (o.wrap && space && x === 0 && lines.length > 1) continue;
+      lines[lines.length - 1].push({ ...seg, text: piece, x, w, space });
+      x += w;
+    }
+  }
+  ctx.font = pdfFontOf({}, o.size, o.family);
+  const m = ctx.measureText("Hg");
+  const asc = m.fontBoundingBoxAscent ?? o.size * 0.8, desc = m.fontBoundingBoxDescent ?? o.size * 0.2;
+  return lines.map((segsOfLine, i) => {
+    let end = segsOfLine.length;
+    while (end > 0 && segsOfLine[end - 1].space) end--;
+    const kept = segsOfLine.slice(0, end);
+    const w = kept.length ? kept[end - 1].x + kept[end - 1].w : 0;
+    const x0 = o.align === "center" ? o.left + (o.boxW - w) / 2 : o.align === "right" ? o.left + o.boxW - w : o.left;
+    return { segs: kept, w, x0, baseline: i * o.pitch + (o.pitch - (asc + desc)) / 2 + asc };
+  });
+}
+function pdfDrawLines(ctx, lines, o) {
+  for (const ln of lines) {
+    for (const seg of ln.segs) {
+      ctx.font = pdfFontOf(seg, o.size * (seg.sup || seg.sub ? 0.7 : 1), o.family);
+      ctx.fillStyle = seg.color;
+      const y = ln.baseline + (seg.sup ? -o.size * 0.33 : seg.sub ? o.size * 0.15 : 0);
+      if (o.ls) {
+        let cx = ln.x0 + seg.x;
+        for (const ch of seg.text) { ctx.fillText(ch, cx, y); cx += ctx.measureText(ch).width + o.ls; }
+      } else ctx.fillText(seg.text, ln.x0 + seg.x, y);
+      if (seg.underline && !seg.space) {
+        ctx.fillRect(ln.x0 + seg.x, y + o.size * 0.12, seg.w, Math.max(1, o.size * 0.06));
+      }
+    }
+  }
+}
+/** Paint an edited PDF paragraph at its page position. Returns its text lines in page points (null if rotated). */
+function pdfPaintEdited(ctx, n, k) {
+  const st = DOC.styles?.typeScale?.[n.style] || {};
+  const L = pdfEditLayout(n), fr = pdfFrame(n), p = n.placement, rot = pdfRot(n);
+  const o = {
+    size: (st.size || 11) * k, family: pdfFontFamily(st.family, n.pdf?.generic), ls: pdfLetterSpacingPt(n) * k,
+    pitch: L.pitch * k, wrap: L.multi, width: L.width * k, left: L.multi ? L.left * k : 0,
+    boxW: L.multi ? L.width * k : fr.w * k, align: L.align,
+  };
+  const lines = pdfLayoutText(ctx, pdfSegments(n.content, {}), o);
+  ctx.save();
+  ctx.fillStyle = "#000";
+  ctx.translate(p.x * k, p.y * k);
+  if (rot) {
+    ctx.translate(p.w * k / 2, p.h * k / 2);
+    ctx.rotate(rot * Math.PI / 180);
+    ctx.translate(-fr.w * k / 2, -fr.h * k / 2);
+  }
+  pdfDrawLines(ctx, lines, o);
+  ctx.restore();
+  if (rot) return null;
+  return lines.filter(l => l.segs.length).map(l => ({
+    text: l.segs.map(s => s.text).join(""),
+    x: p.x + l.x0 / k, baseline: p.y + l.baseline / k, size: o.size / k,
+  }));
+}
+async function pdfDecodeImage(bytes, mime) {
+  const blob = new Blob([toU8(bytes)], { type: mime });
+  if (typeof createImageBitmap === "function") return createImageBitmap(blob);
+  const img = new Image(); img.src = URL.createObjectURL(blob); await img.decode(); return img;
+}
+/** Paint a node that was added on top of the page (text block, image, shape). Returns false if unsupported. */
+async function pdfPaintAdded(ctx, n, k, g) {
+  const b = placedBoundsPt(n, g);
+  if (n.type === "paragraph" || n.type === "heading") {
+    const st = DOC.styles?.typeScale?.[n.style] || {};
+    const size = (st.size || 11) * k;
+    const o = {
+      size, family: pdfFontFamily(st.family), ls: 0, pitch: size * (st.lineHeight || 1.3), wrap: true,
+      width: b.w * k, left: 0, boxW: b.w * k, align: n.align || "left",
+    };
+    const segs = pdfSegments(n.content, { bold: (st.weight || 400) >= 600 || n.type === "heading", italic: !!st.italic });
+    const lines = pdfLayoutText(ctx, segs, o);
+    ctx.save(); ctx.translate(b.x * k, b.y * k); pdfDrawLines(ctx, lines, o); ctx.restore();
+    return true;
+  }
+  if (n.type === "image" && ASSET_BYTES[n.src]) {
+    const bmp = await pdfDecodeImage(ASSET_BYTES[n.src], assetMime(n.src));
+    ctx.drawImage(bmp, b.x * k, b.y * k, b.w * k, (b.h ?? b.w * (bmp.height / bmp.width)) * k);
+    return true;
+  }
+  if (n.type === "vector") {
+    const h = b.h ?? b.w;
+    const svg = renderVector(n).replace("<svg ", `<svg xmlns="http://www.w3.org/2000/svg" width="${b.w * k}" height="${h * k}" `);
+    const img = new Image();
+    img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    await img.decode();
+    ctx.drawImage(img, b.x * k, b.y * k, b.w * k, h * k);
+    return true;
+  }
+  return false;
+}
+function pdfStdFont(PDFLib, n, bold) {
+  const g = n?.pdf?.generic;
+  const F = PDFLib.StandardFonts;
+  if (g === "monospace") return bold ? F.CourierBold : F.Courier;
+  if (g === "serif") return bold ? F.TimesRomanBold : F.TimesRoman;
+  return bold ? F.HelveticaBold : F.Helvetica;
+}
+/**
+ * Build a real PDF from a PDF-facsimile document: each page is the (patched) page image with the
+ * edited and added content painted in, plus an invisible text layer so the result stays searchable.
+ */
+async function exportPdfFile() {
+  const PDFLib = await loadPdfLib();
   reindex();
+  const pageImgs = DOC.nodes.filter(isFullBleedPageImage).sort((a, b) => pdfPageOf(a) - pdfPageOf(b));
+  if (!pageImgs.length) throw new Error("this document has no pages to export");
+  const pdf = await PDFLib.PDFDocument.create();
+  const meta = DOC.meta || {};
+  if (meta.title) pdf.setTitle(String(meta.title));
+  if (meta.author) pdf.setAuthor(String(meta.author));
+  pdf.setProducer("FXD Reader"); pdf.setCreator("FXD Reader");
+  const fonts = {};
+  const fontFor = async (n, bold) => {
+    const key = pdfStdFont(PDFLib, n, bold);
+    return fonts[key] || (fonts[key] = await pdf.embedFont(key));
+  };
+  const g = gridGeometry();
+  const skipped = [];
+  for (const img of pageImgs) {
+    const pg = pdfPageOf(img), pw = img.placement.w, ph = img.placement.h;
+    const onPage = DOC.nodes.filter(n => pdfPageOf(n) === pg && n !== img);
+    const edited = onPage.filter(n => isPdfTextNode(n) && pdfIsEdited(n));
+    const extras = onPage.filter(n => !isPdfTextNode(n) && isPlacedNode(n));
+    const orig = ASSET_BYTES[img.src];
+    if (!orig) throw new Error(`page ${pg + 1} has no page image`);
+    let bytes = toU8(orig), mime = assetMime(img.src);
+    const textLines = []; // invisible text layer for edited paragraphs
+    if (edited.length || extras.length) {
+      const k = (await PDF_RASTER.width(orig, img.src)) / pw;
+      const rects = await pdfPatchRects(edited, k);
+      const baked = await PDF_RASTER.patch(bytes, mime, rects, async (ctx) => {
+        for (const n of extras) { if (!(await pdfPaintAdded(ctx, n, k, g))) skipped.push(n.type); }
+        for (const n of edited) { const ls = pdfPaintEdited(ctx, n, k); if (ls) textLines.push({ n, ls }); }
+      });
+      bytes = baked.bytes;
+    }
+    const embedded = mime === "image/jpeg" ? await pdf.embedJpg(bytes) : await pdf.embedPng(bytes);
+    const page = pdf.addPage([pw, ph]);
+    page.drawImage(embedded, { x: 0, y: 0, width: pw, height: ph });
+    page.pushOperators(PDFLib.setTextRenderingMode(3)); // invisible, but selectable and searchable
+    const emit = async (n, text, x, baseline, size) => {
+      const font = await fontFor(n, false);
+      const safe = text.replace(/[^\x20-\x7E\xA0-\xFF]/g, "?");
+      if (!safe.trim()) return;
+      page.drawText(safe, { x, y: ph - baseline, size: Math.max(1, size), font });
+    };
+    for (const n of onPage) {
+      if (!isPdfTextNode(n) || pdfIsEdited(n) || pdfRot(n)) continue;
+      const st = DOC.styles?.typeScale?.[n.style] || {}, p = n.placement;
+      for (const l of pdfParaLines(n)) {
+        const text = plain(l.runs);
+        if (text) await emit(n, text, p.x + l.x, p.y + l.y + l.h * 0.8, st.size || 11);
+      }
+    }
+    for (const { n, ls } of textLines) for (const l of ls) await emit(n, l.text, l.x, l.baseline, l.size);
+  }
+  const bytes = await pdf.save();
+  return { blob: new Blob([bytes], { type: "application/pdf" }), skipped };
+}
+
+async function packFxd(view = null) {
+  reindex();
+  const nodes = view ? view.nodes : DOC.nodes;
+  const assetBytes = view ? view.assetBytes : ASSET_BYTES;
   // resolve formulas for each dataset, cache under resolved
   const datasets = {};
   for (const [k, ds] of Object.entries(DATASETS)) {
@@ -6526,7 +6877,7 @@ async function packFxd() {
   const body = {
     version: DOC.version, profile: DOC.profile, engine: DOC.engine,
     meta: { ...DOC.meta, modified: new Date().toISOString() },
-    styles: DOC.styles, page: DOC.page, nodes: DOC.nodes,
+    styles: DOC.styles, page: DOC.page, nodes,
   };
 
   const zip = new JSZip();
@@ -6537,14 +6888,14 @@ async function packFxd() {
   await addJson("index/outline.json", INDEX.outline);
   await addJson("index/entries.json", INDEX.entries);
 
-  const layout = layoutDocument(DOC, datasets);
+  const layout = layoutDocument(view ? { ...DOC, nodes } : DOC, datasets);
   const layoutBytes = encodeLayoutCache(layout);
   zip.file(LAYOUT_CACHE_PATH, layoutBytes);
   parts[LAYOUT_CACHE_PATH] = await sha256strOrBytes(layoutBytes);
 
   // write binary assets that are still referenced by an image node
-  const usedAssets = new Set(DOC.nodes.filter(n => n.type === "image" && n.src).map(n => n.src));
-  for (const [path, bytes] of Object.entries(ASSET_BYTES)) {
+  const usedAssets = new Set(nodes.filter(n => n.type === "image" && n.src).map(n => n.src));
+  for (const [path, bytes] of Object.entries(assetBytes)) {
     if (!usedAssets.has(path)) continue;
     const view = (bytes && bytes.buffer) ? new Uint8Array(bytes.buffer, bytes.byteOffset || 0, bytes.byteLength) : new Uint8Array(bytes);
     // base64 is a plain string -> accepted by JSZip in any realm, and lets us hash uniformly
@@ -6569,13 +6920,16 @@ async function packFxd() {
 $("#saveBtn").addEventListener("click", async () => {
   // commit any focused editable first
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-  const blob = await packFxd();
+  let view = null;
+  try { view = await pdfSafeView(); }
+  catch (e) { if (!pdfSafeViewFailed(e, "The saved file")) return; }
+  const blob = await packFxd(view);
   const name = (DOC.meta.title || "document").replace(/[^\w-]+/g, "_").toLowerCase() + ".fxd";
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  const t = $("#savedToast"); t.classList.add("show"); setTimeout(() => t.classList.remove("show"), 1400);
+  toastText(view ? `Saved · ${view.paragraphs} PDF edit${view.paragraphs === 1 ? "" : "s"} applied to the page image` : "Saved", view ? 2600 : 1400);
 });
 
 // ---- export to standalone HTML ----
@@ -6767,6 +7121,12 @@ function placedPagesToHTML(forPrint) {
 }
 
 function toHTML(opts = {}) {
+  if (opts.view) { // render from the safe view, then put the live document back
+    const live = { nodes: DOC.nodes, bytes: ASSET_BYTES };
+    DOC.nodes = opts.view.nodes; ASSET_BYTES = opts.view.assetBytes;
+    try { return toHTML({ ...opts, view: null }); }
+    finally { DOC.nodes = live.nodes; ASSET_BYTES = live.bytes; reindex(); }
+  }
   reindex();
   const forPrint = !!opts.forPrint;
   const meta = DOC.meta || {};
@@ -6848,10 +7208,13 @@ ${body}
 </html>`;
 }
 
-$("#exportHtmlBtn").addEventListener("click", () => {
+$("#exportHtmlBtn").addEventListener("click", async () => {
   closeAllDropdowns();
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-  const html = toHTML();
+  let view = null;
+  try { view = await pdfSafeView(); }
+  catch (e) { if (!pdfSafeViewFailed(e, "The exported HTML")) return; }
+  const html = toHTML({ view });
   const blob = new Blob([html], { type: "text/html" });
   const name = (DOC.meta.title || "document").replace(/[^\w-]+/g, "_").toLowerCase() + ".html";
   const a = document.createElement("a");
@@ -6867,10 +7230,13 @@ $("#exportHtmlBtn").addEventListener("click", () => {
 // where the user chooses "Save as PDF". This produces a faithful PDF with selectable
 // text, real pagination, and the document's own page size/margins — no PDF library
 // needed, and far better fidelity than reimplementing layout ourselves.
-function exportPDF() {
+async function printPDF() {
   closeAllDropdowns();
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
-  const html = toHTML({ forPrint: true });
+  let view = null;
+  try { view = await pdfSafeView(); }
+  catch (e) { if (!pdfSafeViewFailed(e, "The printout")) return; }
+  const html = toHTML({ forPrint: true, view });
   const iframe = document.createElement("iframe");
   iframe.setAttribute("aria-hidden", "true");
   iframe.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden;";
@@ -6904,7 +7270,27 @@ function exportPDF() {
   const t = $("#savedToast"); t.textContent = "Opening print…"; t.classList.add("show");
   setTimeout(() => { t.classList.remove("show"); t.textContent = "Saved"; }, 1600);
 }
+async function exportPDF() {
+  if (!isPdfFacsimile()) return printPDF();
+  closeAllDropdowns();
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  toastText("Building PDF…", 60000);
+  try {
+    const { blob, skipped } = await exportPdfFile();
+    const name = (DOC.meta.title || "document").replace(/[^\w-]+/g, "_").toLowerCase() + ".pdf";
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    toastText(skipped.length ? `Exported PDF · ${skipped.length} added element${skipped.length === 1 ? "" : "s"} not supported yet` : "Exported PDF", 2600);
+  } catch (e) {
+    console.error("PDF export failed", e);
+    toastText("PDF export failed", 2600);
+    alert(`The PDF could not be created: ${e && e.message || e}`);
+  }
+}
 $("#exportPdfBtn").addEventListener("click", exportPDF);
+$("#exportPrintBtn").addEventListener("click", printPDF);
 
 // ---- keyboard shortcut hint in empty state ----
 const shortcutEl = $("#openShortcut");

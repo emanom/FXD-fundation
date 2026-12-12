@@ -5,6 +5,7 @@
 //   reader/vendor/mammoth.browser.min.js     DOCX -> HTML   (mammoth, BSD-2-Clause)
 //   reader/vendor/pdf.min.js                 PDF parsing    (pdf.js 3.x classic build, Apache-2.0)
 //   reader/vendor/pdf.worker.min.js          pdf.js worker
+//   reader/vendor/pdf-lib.min.js             PDF writing for Export PDF (pdf-lib, MIT)
 //
 // The outputs are committed so the reader works from file:// or any static host without a
 // build step. Re-run after changing conversion/browser/* or bumping mammoth / pdfjs-dist:
@@ -32,12 +33,14 @@ const copies = [
   ["pdfjs-dist/build/pdf.min.js", "pdf.min.js"],
   ["pdfjs-dist/build/pdf.worker.min.js", "pdf.worker.min.js"],
   ["pdfjs-dist/LICENSE", "LICENSE-pdfjs.txt"],
+  ["pdf-lib/dist/pdf-lib.min.js", "pdf-lib.min.js"],
+  ["pdf-lib/LICENSE.md", "LICENSE-pdf-lib.txt"],
 ];
 for (const [from, to] of copies) copyFileSync(join(root, "node_modules", from), join(vendor, to));
 
 const kb = (p) => `${Math.round(statSync(p).size / 1024)} KB`;
 console.log(`reader/fxd-convert.js               ${kb(join(reader, "fxd-convert.js"))}`);
-for (const f of ["mammoth.browser.min.js", "pdf.min.js", "pdf.worker.min.js"]) {
+for (const f of ["mammoth.browser.min.js", "pdf.min.js", "pdf.worker.min.js", "pdf-lib.min.js"]) {
   console.log(`reader/vendor/${f.padEnd(24)} ${kb(join(vendor, f))}`);
 }
-console.log(`mammoth ${pkgVersion("mammoth")}, pdfjs-dist ${pkgVersion("pdfjs-dist")}`);
+console.log(`mammoth ${pkgVersion("mammoth")}, pdfjs-dist ${pkgVersion("pdfjs-dist")}, pdf-lib ${pkgVersion("pdf-lib")}`);

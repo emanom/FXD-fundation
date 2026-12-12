@@ -137,6 +137,24 @@ letter-spaced so a substitute font matches the original line width. Embedding th
 fonts is deliberately not done: PDF fonts are usually subsets (any newly typed glyph would be
 missing) and their licences often forbid re-distribution.
 
+**Edits are permanent when you save or export.** An edited paragraph is a patch over the page
+image, so the old ink would still be in the image and the old text in the paragraph's imported
+lines. Saving (`.fxd`), exporting HTML and printing therefore work from a "safe view": the patch
+is painted into a new copy of the page image (content-addressed, so the old image is not
+shipped) and the original line text is dropped. Nothing in the saved file can give the replaced
+text back; the open document keeps it, so undo still works until you close the tab. Deleting an
+imported paragraph blanks it rather than removing it, for the same reason. If a page cannot be
+baked (for example the browser has no canvas), the reader asks before writing a file that could
+still contain the old text.
+
+**Export PDF** (PDF-sourced documents) builds a real PDF in the browser with the vendored
+[pdf-lib](https://pdf-lib.js.org/): each page is the patched page image with edited and added
+content drawn in, plus an invisible text layer so it stays searchable. Limits: added tables and
+other complex blocks are skipped (the toast says how many), added text blocks are not in the
+text layer, rotated text is not in the text layer, and it is not the original vector PDF. Other
+documents still use the browser print dialog (the menu says so); PDF-sourced documents also
+have a separate "Print..." entry.
+
 The page image is always the faithful rendering. Limits on import size, since the whole
 document is held in browser memory: pages above ~16 megapixels are rasterised at a lower scale;
 long documents use a lower resolution (150 dpi up to 40 pages, then 120, 96 and 72 dpi from

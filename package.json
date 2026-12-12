@@ -53,6 +53,7 @@
     "validate:corpus": "node corpus/validate.mjs",
     "pandoc:example": "pandoc corpus/sources/minimal.md -t pandoc/fxd-writer.lua -o fxd-example.fxd",
     "build:reader-libs": "node scripts/build-reader-libs.mjs",
+    "test:e2e": "playwright test -c e2e/playwright.config.mjs",
     "app": "cd app && npm start",
     "app:stage": "node app/stage.mjs"
   },
@@ -72,9 +73,11 @@
     "jszip": "^3.10.1"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "esbuild": "^0.28.2",
     "jsdom": "^26.1.0",
     "mammoth": "^1.13.1",
+    "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^3.11.174"
   }
 }

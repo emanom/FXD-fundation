@@ -51,7 +51,7 @@ async function bootWith(buffer) {
   const scriptBody = html.match(/<script>([\s\S]*?)<\/script>/)[1]
     .replace(/\/\/ ---- try to auto-load[\s\S]*$/, "")
     + "\nwindow.__loadFxd=loadFxd;window.__setEditing=setEditing;window.__packFxd=packFxd;window.__DOC=()=>DOC;window.__setView=v=>{VIEW=v;render();};window.__undo=()=>$('#fmtUndo').click();window.__addBlock=addBlock;window.__lift=liftPdfParagraph;"
-      + "window.__t={toHTML,pdfFontFamily,pdfLetterSpacingPt,shapeBBox,hitTestShapes,applyAffine,findFreeSpot,newOccupancy,occupyRect,gridGeometry,placedBoundsPt,shapeGroupIdx,sel:()=>DRAW_SEL,pop:()=>DRAW_POP,setTool:t=>{DRAW_TOOL=t;},drawActive:()=>DRAW_ACTIVE};";
+      + "window.__t={deleteBlock,pdfSafeView,PDF_RASTER,toHTML,pdfFontFamily,pdfLetterSpacingPt,shapeBBox,hitTestShapes,applyAffine,findFreeSpot,newOccupancy,occupyRect,gridGeometry,placedBoundsPt,shapeGroupIdx,sel:()=>DRAW_SEL,pop:()=>DRAW_POP,setTool:t=>{DRAW_TOOL=t;},drawActive:()=>DRAW_ACTIVE};";
   const domHtml = html.replace(/<script>[\s\S]*?<\/script>/, "");
   const vc = new VirtualConsole();
   const dom = new JSDOM(domHtml, {
@@ -428,4 +428,88 @@ test("rotated PDF text renders in a turned frame, lifts for editing, and exports
   const html = window.__t.toHTML({ forPrint: true });
   assert.match(html, /transform:rotate\(270deg\)/);
   assert.match(html, /transform:rotate\(90deg\)/);
+});
+
+// ---- edit safety: edited text must not be recoverable from a saved file ----
+
+async function editedPdfDoc() {
+  const doc = await openPdf();
+  const { window } = doc;
+  const D = window.__DOC();
+  const node = D.nodes.find((n) => n.pdf && /Body line one/.test(n.content.map((r) => r.text).join("")));
+  node.content = [{ type: "text", text: "Totally different words" }];
+  node.pdf.edited = true;
+  const calls = [];
+  const R = window.__t.PDF_RASTER;
+  R.width = async () => 1224; // pretend the page image is 2x
+  R.patch = async (bytes, mime, rects) => { calls.push({ rects }); return { bytes: Uint8Array.from([137, 80, 78, 71, 1, 2, 3, calls.length]), width: 1224, height: 1584 }; };
+  return { ...doc, node, calls };
+}
+
+test("saving bakes edited paragraphs into a new page image and drops the replaced text", { skip }, async () => {
+  const { window, node, calls } = await editedPdfDoc();
+  const view = await window.__t.pdfSafeView();
+  assert.ok(view, "an edited facsimile needs a safe view");
+  assert.equal(calls.length, 1);
+  const r = calls[0].rects[0], p = node.placement;
+  assert.ok(r.x <= p.x * 2 && r.y <= p.y * 2 && r.x + r.w >= (p.x + p.w) * 2 && r.y + r.h >= (p.y + p.h) * 2, "patch rect covers the paragraph");
+
+  const json = JSON.stringify(view.nodes);
+  assert.ok(!json.includes("Body line one"), "original text is gone from the saved nodes");
+  assert.match(json, /Totally different words/);
+  const scrubbed = view.nodes.find((n) => n.id === node.id);
+  assert.ok(scrubbed.pdf.lines.every((l) => l.runs.length === 0));
+  assert.equal(typeof scrubbed.pdf.ls, "number");
+
+  const page = view.nodes.find((n) => n.type === "image");
+  const live = window.__DOC().nodes.find((n) => n.type === "image");
+  assert.notEqual(page.src, live.src, "page image is replaced by the baked copy");
+  assert.ok(view.assetBytes[page.src], "baked image is shipped");
+
+  // the live document is untouched, so undo still works
+  assert.ok(JSON.stringify(window.__DOC().nodes).includes("Body line one"));
+});
+
+test("the packed .fxd has no replaced text in any entry", { skip }, async () => {
+  const { window } = await editedPdfDoc();
+  const view = await window.__t.pdfSafeView();
+  const blob = await window.__packFxd(view);
+  const zip = await JSZipNode.loadAsync(Buffer.from(await blob.arrayBuffer()));
+  for (const [path, f] of Object.entries(zip.files)) {
+    if (f.dir) continue;
+    const bytes = await f.async("nodebuffer");
+    assert.ok(!bytes.includes(Buffer.from("Body line one")), `${path} still has the replaced text`);
+  }
+  const manifest = JSON.parse(await zip.file("manifest.json").async("string"));
+  assert.ok(Object.keys(manifest.parts).some((p) => p.startsWith("assets/")));
+});
+
+test("exported HTML is built from the safe view and the live document is restored", { skip }, async () => {
+  const { window } = await editedPdfDoc();
+  const view = await window.__t.pdfSafeView();
+  const html = window.__t.toHTML({ view });
+  assert.ok(!html.includes("Body line one"));
+  assert.match(html, /Totally different words/);
+  assert.ok(JSON.stringify(window.__DOC().nodes).includes("Body line one"), "live nodes restored after export");
+});
+
+test("an untouched PDF needs no safe view", { skip }, async () => {
+  const { window } = await openPdf();
+  assert.equal(await window.__t.pdfSafeView(), null);
+});
+
+test("a failed bake is reported, not swallowed", { skip }, async () => {
+  const { window } = await editedPdfDoc();
+  window.__t.PDF_RASTER.patch = async () => { throw new Error("canvas is unavailable"); };
+  await assert.rejects(() => window.__t.pdfSafeView(), /canvas is unavailable/);
+});
+
+test("deleting an imported paragraph blanks it instead of dropping its patch", { skip }, async () => {
+  const { window, node } = await editedPdfDoc();
+  const target = window.__DOC().nodes.find((n) => n.pdf && n.id !== node.id);
+  window.__t.deleteBlock(target.id);
+  const kept = window.__DOC().nodes.find((n) => n.id === target.id);
+  assert.ok(kept, "node is kept");
+  assert.equal(kept.content.map((r) => r.text).join(""), "");
+  assert.equal(kept.pdf.edited, true);
 });
