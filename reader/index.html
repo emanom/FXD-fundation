@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-bln6mAbmJngcYz/gvSFFJ2/yyVtwZ4SWKIMDdcVddkw='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-kQ17lRbCkjGiWqNfZ1aGxqvwfDj+r1ZvQJnqUvaires='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -1083,8 +1083,9 @@
   .fmtbar button.fmt-wide { min-width: 0; padding: 0 11px; }
   .fmtbar .fmt-add { grid-column: 3; justify-self: end; margin-left: 8px; font-weight: 600; }
   .fmtbar .fmt-redact[hidden] { display: none !important; }
-  body.redacting .grid-layer { cursor: crosshair; }
+  body.redacting .grid-layer { cursor: crosshair; pointer-events: auto; touch-action: none; }
   body.redacting .grid-layer .grid-item.pdf-text-item { pointer-events: none; }
+  body.redacting .grid-layer .grid-item.is-facsimile { pointer-events: none; }
   .pdf-redact-layer { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
   .pdf-redact-mark {
     position: absolute; background: #000; opacity: .92;
@@ -4757,15 +4758,17 @@ function endDrawDrag() {
 }
 
 // delegated pointer handling for the page grid (registered once)
+stage.addEventListener("pointerdown", e => {
+  if (!EDITING || VIEW !== "page" || !DOC || !REDACT_MODE || !isPdfFacsimile()) return;
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  const page = e.target.closest(".page");
+  if (page && !e.target.closest("button, a, .fmtbar, #gridAddMenu, input, textarea, select")) {
+    beginRedactDrag(e, page);
+  }
+}, { passive: false });
 stage.addEventListener("mousedown", e => {
   if (!EDITING || VIEW !== "page" || !DOC || e.button !== 0) return;
-  if (REDACT_MODE && isPdfFacsimile()) {
-    const page = e.target.closest(".page");
-    if (page && !e.target.closest("button, a, .fmtbar, #gridAddMenu")) {
-      beginRedactDrag(e, page);
-      return;
-    }
-  }
+  if (REDACT_MODE && isPdfFacsimile()) return; // pointerdown owns redact drags
   if (e.target.closest(".draw-toolbar-float")) return;
   if (e.target.closest("[data-draw-text]")) return;
   // pressing anywhere else first saves a text / label that is still being typed
@@ -6830,6 +6833,9 @@ function renderRedactionOverlays(pageIdx, pxPerPt) {
   ).join("")}</div>`;
 }
 function beginRedactDrag(e, pageEl) {
+  // Pointer events cover mouse and touch (mobile Chrome / Samsung-class viewports).
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  if (REDACT_DRAG) return;
   const page = pageIndexOf(pageEl);
   const pt = pagePt(pageEl, e.clientX, e.clientY);
   const live = document.createElement("div");
@@ -6843,13 +6849,15 @@ function beginRedactDrag(e, pageEl) {
   live.style.width = "0px";
   live.style.height = "0px";
   layer.appendChild(live);
-  REDACT_DRAG = { page, x0: pt.x, y0: pt.y, el: live, layer, scaleX, scaleY };
+  REDACT_DRAG = { page, x0: pt.x, y0: pt.y, el: live, layer, scaleX, scaleY, pointerId: e.pointerId };
   e.preventDefault();
-  window.addEventListener("mousemove", onRedactMove);
-  window.addEventListener("mouseup", endRedactDrag);
+  try { stage.setPointerCapture?.(e.pointerId); } catch {}
+  window.addEventListener("pointermove", onRedactMove);
+  window.addEventListener("pointerup", endRedactDrag);
+  window.addEventListener("pointercancel", endRedactDrag);
 }
 function onRedactMove(e) {
-  const d = REDACT_DRAG; if (!d) return;
+  const d = REDACT_DRAG; if (!d || (d.pointerId != null && e.pointerId !== d.pointerId)) return;
   const pageEl = d.layer.closest(".page") || d.layer;
   const pt = pagePt(pageEl, e.clientX, e.clientY);
   const x = Math.min(d.x0, pt.x), y = Math.min(d.y0, pt.y);
@@ -6860,10 +6868,13 @@ function onRedactMove(e) {
   d.el.style.height = (h * d.scaleY) + "px";
 }
 function endRedactDrag(e) {
-  window.removeEventListener("mousemove", onRedactMove);
-  window.removeEventListener("mouseup", endRedactDrag);
+  window.removeEventListener("pointermove", onRedactMove);
+  window.removeEventListener("pointerup", endRedactDrag);
+  window.removeEventListener("pointercancel", endRedactDrag);
   const d = REDACT_DRAG; REDACT_DRAG = null;
   if (!d) return;
+  if (d.pointerId != null && e && e.pointerId !== d.pointerId) return;
+  try { if (e) stage.releasePointerCapture?.(e.pointerId); } catch {}
   const pageEl = d.layer.closest(".page") || d.layer;
   const pt = pagePt(pageEl, e.clientX, e.clientY);
   const x = Math.min(d.x0, pt.x), y = Math.min(d.y0, pt.y);

@@ -120,24 +120,29 @@ test.describe("PDF edit safety", () => {
     await expect(page.locator("#redactBtn")).toBeVisible();
     await page.click("#redactBtn");
     await expect(page.locator("#redactBtn")).toHaveAttribute("aria-pressed", "true");
+    // PointerEvent drag (not page.mouse): Pixel 7 / touch projects do not deliver mouse
+    // presses to the page the way desktop Chromium does.
     const box = await page.evaluate((needle) => {
       const n = DOC.nodes.find(x => x.pdf && (x.content || []).some(r => (r.text || "").includes(needle)));
       const pageEl = document.querySelector(".page");
+      pageEl.scrollIntoView({ block: "center", inline: "nearest" });
       const r = pageEl.getBoundingClientRect();
       const pw = DOC.page.width, ph = DOC.page.height;
       const p = n.placement;
-      // Match pagePt(): client coords from the page sheet, in page points.
-      return {
-        rect: { ...p },
-        pageWidth: pw,
-        from: { x: r.left + (p.x / pw) * r.width, y: r.top + (p.y / ph) * r.height },
-        to: { x: r.left + ((p.x + p.w) / pw) * r.width, y: r.top + ((p.y + p.h) / ph) * r.height },
-      };
+      const from = { x: r.left + (p.x / pw) * r.width, y: r.top + (p.y / ph) * r.height };
+      const to = { x: r.left + ((p.x + p.w) / pw) * r.width, y: r.top + ((p.y + p.h) / ph) * r.height };
+      const target = pageEl.querySelector(".grid-layer") || pageEl;
+      const fire = (type, x, y, extras = {}) => target.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, composed: true,
+        clientX: x, clientY: y, pointerId: 1, pointerType: "touch",
+        isPrimary: true, buttons: type === "pointerup" ? 0 : 1, ...extras,
+      }));
+      fire("pointerdown", from.x, from.y);
+      fire("pointermove", to.x, to.y);
+      fire("pointerup", to.x, to.y);
+      return { rect: { ...p }, pageWidth: pw, marks: PDF_REDACTIONS.length };
     }, "CONFIDENTIAL");
-    await page.mouse.move(box.from.x, box.from.y);
-    await page.mouse.down();
-    await page.mouse.move(box.to.x, box.to.y, { steps: 8 });
-    await page.mouse.up();
+    expect(box.marks, "pointer drag should create a redaction mark").toBe(1);
     await expect(page.locator(".pdf-redact-mark")).toHaveCount(1);
     const mark = await page.evaluate(() => PDF_REDACTIONS[0]);
     expect(mark.w).toBeGreaterThan(10);
