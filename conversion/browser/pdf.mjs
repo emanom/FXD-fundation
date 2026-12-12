@@ -263,6 +263,32 @@ export async function renderPageToPng(page, scale) {
   return (await renderPageWithPixels(page, scale)).png;
 }
 
+
+/** Map a pdf.js Widget annotation to a simple FXD form kind, or null if unsupported. */
+function formKindOf(a) {
+  const ft = String(a.fieldType || "").toUpperCase();
+  if (ft === "TX") return "text";
+  if (ft === "CH") return "choice";
+  if (ft === "BTN") {
+    // Pushbuttons are actions, not fillable values; radio/checkbox are.
+    if (a.pushButton) return null;
+    if (a.checkBox || a.radioButton || a.fieldFlags != null) return "checkbox";
+    return "checkbox";
+  }
+  return null;
+}
+function formValueOf(a, kind) {
+  if (kind === "checkbox") {
+    const v = a.fieldValue ?? a.buttonValue;
+    if (v === true || v === "Yes" || v === "On" || v === "ON" || v === a.exportValue) return true;
+    if (Array.isArray(v) && v.length) return true;
+    return false;
+  }
+  if (a.fieldValue == null) return "";
+  if (Array.isArray(a.fieldValue)) return a.fieldValue.map(String).join(", ");
+  return String(a.fieldValue);
+}
+
 function viewportRect(viewport, rect) {
   // pdf.js viewports expose convertToViewportRectangle; fall back to a manual transform
   if (typeof viewport.convertToViewportRectangle === "function") {
@@ -324,6 +350,7 @@ export async function pdfToModel(data, opts = {}) {
     const dpi = opts.dpi || rasterDpiForPages(Math.min(total, maxPages));
     const scale = dpi / 72;
     const pageText = [];
+    const allFormFields = [];
     const notes = [];
     let imageBytes = 0;
     let imported = 0;
@@ -351,9 +378,22 @@ export async function pdfToModel(data, opts = {}) {
       if (typeof page.getOperatorList === "function") { try { await page.getOperatorList(); } catch { /* text still usable */ } }
       const content = await page.getTextContent();
       const links = [];
+      const formWidgets = [];
       try {
         for (const a of await page.getAnnotations({ intent: "display" })) {
           if (a.subtype === "Link" && a.url && a.rect) links.push({ url: a.url, rect: viewportRect(viewport, a.rect) });
+          else if (a.subtype === "Widget" && a.rect) {
+            const kind = formKindOf(a);
+            if (!kind) continue;
+            const [x0, y0, x1, y1] = viewportRect(viewport, a.rect);
+            formWidgets.push({
+              kind,
+              name: String(a.fieldName || a.alternativeText || `field-${formWidgets.length + 1}`),
+              value: formValueOf(a, kind),
+              options: kind === "choice" ? (a.options || []).map(o => String(o?.exportValue ?? o?.displayValue ?? o)).filter(Boolean) : undefined,
+              box: { x: round2(x0), y: round2(y0), w: round2(x1 - x0), h: round2(y1 - y0) },
+            });
+          }
         }
       } catch { /* annotations are optional */ }
 
@@ -367,6 +407,7 @@ export async function pdfToModel(data, opts = {}) {
       const frags = fragmentsFromTextContent(content, viewport, { getFont, links, sampleColor });
       const blocks = pageBlocks(frags, viewport.width, viewport.height);
       pageText.push({ number: n, blocks });
+      for (const f of formWidgets) allFormFields.push({ ...f, page: n - 1 });
 
       page.cleanup?.();
       imported = n;
@@ -419,9 +460,34 @@ export async function pdfToModel(data, opts = {}) {
       }
     }
 
+    for (const f of allFormFields) {
+      const label = f.kind === "checkbox" ? (f.value ? "Yes" : "No") : String(f.value || "");
+      b.push({
+        type: "paragraph",
+        content: [{ type: "text", text: label }],
+        placement: { mode: "fixed", page: f.page, x: f.box.x, y: f.box.y, w: Math.max(8, f.box.w), h: Math.max(10, f.box.h) },
+        provenance: { generatedBy: "pdfjs", source: sourceName },
+        pdf: {
+          form: {
+            kind: f.kind,
+            name: f.name,
+            value: f.value,
+            ...(f.options && f.options.length ? { options: f.options } : {}),
+          },
+        },
+      }, "form");
+    }
+    if (allFormFields.length) {
+      b.opts.meta = {
+        ...(b.opts.meta || {}),
+        import: { ...(b.opts.meta?.import || {}), forms: allFormFields.length },
+      };
+    }
+
     const model = b.build({ title, language: meta?.info?.Language || "en" });
     const warnings = [...notes];
     if (!hasText) warnings.unshift("No selectable text was found (scanned or image-only PDF). The pages are shown as images; text cannot be edited.");
+    if (allFormFields.length) warnings.push(`Imported ${allFormFields.length} fillable form field${allFormFields.length === 1 ? "" : "s"} (text, checkbox or choice).`);
     if (warnings.length) model.warnings = warnings;
     return model;
   } finally {

@@ -357,3 +357,11 @@ A single checklist to call it a launch:
 ## Status update (Phase 0 slice 3)
 
 Redaction foundation UI landed on top of the bake path: Edit mode shows **Redact** for PDF-sourced documents; drag a rectangle; Save / Export HTML / Export PDF / print burn it. Pending marks are kept in undo and in auto-saved drafts (`meta.pendingRedactions`) until a baked save. Signing, forms, DocLang Phase A, Safari/Samsung hand-test, and browser-matrix expansion remain later.
+
+
+## Status update (Phase 0 slice 4)
+
+- Mobile-chrome Redact e2e fixed (pointer events).
+- **Forms baseline:** AcroForm text/checkbox/choice widgets import as fillable overlays; values persist in the `.fxd` and bake into the page image on save/export.
+- **Signing baseline:** Edit → Sign, type a name, click to place; burns into the page image on save/export (not a cryptographic / certificate signature).
+- Not full Acrobat parity: no ink drawing, no cert-based digital signatures, no radio groups / XFA, no form creation UI.

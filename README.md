@@ -153,6 +153,11 @@ imported paragraph blanks it rather than removing it, for the same reason. If a 
 baked (for example the browser has no canvas), the reader asks before writing a file that could
 still contain the old text.
 
+**Forms and signing (baseline).** AcroForm text, checkbox and choice fields import as fillable
+overlays. Edit → **Sign** places a typed signature stamp. Redact, signatures and filled form
+appearances burn into the page image on save/export. This is not Acrobat parity: no ink capture,
+no certificate / PAdES signatures, no form-authoring UI and no XFA.
+
 **Export PDF** (PDF-sourced documents) builds a real PDF in the browser with the vendored
 [pdf-lib](https://pdf-lib.js.org/): each page is the patched page image with edited and added
 content drawn in, plus an invisible text layer so it stays searchable. Limits: added tables and

@@ -17,6 +17,24 @@ export async function makePdf() {
   return Buffer.from(await doc.save());
 }
 
+/** A one-page PDF with an AcroForm text field and checkbox (for forms baseline tests). */
+export async function makeFormPdf() {
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const page = doc.addPage([612, 792]);
+  page.drawText("Application", { x: 72, y: 720, size: 20, font });
+  page.drawText(KEEP, { x: 72, y: 680, size: 12, font });
+  page.drawText("Full name", { x: 72, y: 640, size: 12, font });
+  page.drawText("I agree", { x: 72, y: 590, size: 12, font });
+  const form = doc.getForm();
+  const name = form.createTextField("FullName");
+  name.setText("");
+  name.addToPage(page, { x: 72, y: 610, width: 240, height: 22 });
+  const agree = form.createCheckBox("Agree");
+  agree.addToPage(page, { x: 72, y: 560, width: 14, height: 14 });
+  return Buffer.from(await doc.save());
+}
+
 export async function openPdf(page, buffer, name = "board.pdf") {
   await page.goto("/reader/index.html");
   await page.setInputFiles("#file", { name, mimeType: "application/pdf", buffer });

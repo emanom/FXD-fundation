@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-kQ17lRbCkjGiWqNfZ1aGxqvwfDj+r1ZvQJnqUvaires='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-j5iWONoK5wZaeMVzhNIEXWpRJVh6DuJLSCrovq87xio='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -1086,6 +1086,28 @@
   body.redacting .grid-layer { cursor: crosshair; pointer-events: auto; touch-action: none; }
   body.redacting .grid-layer .grid-item.pdf-text-item { pointer-events: none; }
   body.redacting .grid-layer .grid-item.is-facsimile { pointer-events: none; }
+  .grid-item.pdf-form-item {
+    z-index: 4; background: #fffce8cc; border: 1px solid #c9a227aa; border-radius: 2px;
+    padding: 0; overflow: hidden;
+  }
+  .grid-item.pdf-form-item input, .grid-item.pdf-form-item select {
+    width: 100%; height: 100%; border: 0; background: transparent; padding: 1px 4px;
+    font: 12px/1.2 "Helvetica Neue", Helvetica, Arial, sans-serif; box-sizing: border-box;
+  }
+  .grid-item.pdf-form-item input[type="checkbox"] {
+    width: auto; height: auto; margin: 2px; accent-color: #0b6a61;
+  }
+  body:not(.editing) .grid-item.pdf-form-item input,
+  body:not(.editing) .grid-item.pdf-form-item select { pointer-events: none; }
+  .pdf-sign-layer { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
+  .pdf-sign-mark {
+    position: absolute; color: #1a1a6a; font: italic 700 18px "Segoe Script", "Brush Script MT", "Apple Chancery", cursive, serif;
+    white-space: nowrap; line-height: 1; text-shadow: 0 0 1px #fff;
+  }
+  body.signing .grid-layer { cursor: crosshair; pointer-events: auto; touch-action: none; }
+  body.signing .grid-layer .grid-item.pdf-text-item { pointer-events: none; }
+  body.signing .grid-layer .grid-item.is-facsimile { pointer-events: none; }
+
   .pdf-redact-layer { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
   .pdf-redact-mark {
     position: absolute; background: #000; opacity: .92;
@@ -1300,6 +1322,8 @@
     <span class="fmt-sep fmt-redact-sep" hidden></span>
     <button type="button" class="fmt-redact" id="redactBtn" hidden aria-pressed="false"
       title="Draw a black box over text to remove. Saving burns it into the page image.">Redact</button>
+    <button type="button" class="fmt-redact" id="signBtn" hidden aria-pressed="false"
+      title="Click the page to place a typed signature. Saving burns it into the page image.">Sign</button>
     </div>
     <button class="fmt-add" id="addBtn" title="Add a new block">+ Add element</button>
   </div>
@@ -1771,6 +1795,7 @@ function snapshot() {
   return JSON.stringify({
     nodes: DOC.nodes, datasets: DATASETS, meta: DOC.meta, page: DOC.page,
     redactions: PDF_REDACTIONS,
+    signatures: PDF_SIGNATURES,
   });
 }
 function restore(snap) {
@@ -1778,6 +1803,7 @@ function restore(snap) {
   DOC.nodes = s.nodes; DATASETS = s.datasets; DOC.meta = s.meta;
   if (s.page !== undefined) DOC.page = s.page;
   PDF_REDACTIONS = Array.isArray(s.redactions) ? s.redactions.map(normalizeRedaction).filter(Boolean) : [];
+  PDF_SIGNATURES = Array.isArray(s.signatures) ? s.signatures.map(normalizeSignature).filter(Boolean) : [];
 }
 function pushUndo() { scheduleDraft(); CACHED_LAYOUT = null; undoStack.push(snapshot()); if (undoStack.length > 200) undoStack.shift(); redoStack.length = 0; updateHistoryButtons(); }
 function updateHistoryButtons() {
@@ -1982,7 +2008,10 @@ function finishDocumentLoad() {
   const pending = DOC?.meta?.pendingRedactions;
   if (DOC?.meta && "pendingRedactions" in DOC.meta) delete DOC.meta.pendingRedactions;
   PDF_REDACTIONS = Array.isArray(pending) ? pending.map(normalizeRedaction).filter(Boolean) : [];
-  setRedactMode(false);
+  const pendingSigns = DOC?.meta?.pendingSignatures;
+  if (DOC?.meta && "pendingSignatures" in DOC.meta) delete DOC.meta.pendingSignatures;
+  PDF_SIGNATURES = Array.isArray(pendingSigns) ? pendingSigns.map(normalizeSignature).filter(Boolean) : [];
+  setRedactMode(false); setSignMode(false);
   updateIntegrityPill(integrityOk());
   resetPageMeasureCache();
   tableState = {};
@@ -2099,7 +2128,10 @@ const DRAFT_DELAY_MS = 2500;
 const DRAFT_MAX_BYTES = 100 * 1024 * 1024;
 const DRAFT_MAX_AGE_MS = 30 * 24 * 3600 * 1000;
 let PDF_REDACTIONS = []; // pending marks; burned on save/export (see pdfSafeView)
+let PDF_SIGNATURES = []; // pending typed signatures; burned on save/export
 let REDACT_MODE = false;
+let SIGN_MODE = false;
+let SIGN_NAME = "";
 let REDACT_DRAG = null; // { page, x0, y0, el }
 let CLEAN_SNAP = null, DIRTY = false, DRAFT_TIMER = 0, DRAFT_BUSY = false, DRAFT_AGAIN = false, DRAFT_WARNED = false;
 let DOC_KEY = null; // file name the open document came from; keys its draft
@@ -2599,7 +2631,7 @@ function newDocument() {
   reindex();
   renderSidebar();
   VIEW = "reflow"; syncToggle();
-  PDF_REDACTIONS = []; DOC_KEY = null; markClean();
+  PDF_REDACTIONS = []; PDF_SIGNATURES = []; DOC_KEY = null; markClean();
   setEditing(true);
   // focus the title heading for immediate editing
   const focusTitle = () => {
@@ -2657,7 +2689,7 @@ function newBlankPage() {
   renderSidebar();
   VIEW = "page";
   syncToggle();
-  PDF_REDACTIONS = []; DOC_KEY = null; markClean();
+  PDF_REDACTIONS = []; PDF_SIGNATURES = []; DOC_KEY = null; markClean();
   setEditing(true);
 }
 
@@ -3191,7 +3223,7 @@ function isPdfFacsimile() {
 }
 /** One positioned line of text from an imported PDF (editable in place). */
 function isPdfTextNode(n) {
-  return n?.type === "paragraph" && !!n.pdf && n.placement?.mode === "fixed";
+  return n?.type === "paragraph" && !!n.pdf && !n.pdf.form && n.placement?.mode === "fixed";
 }
 // Font substitutes for the PDF fonts people actually meet, in the order a browser should try them.
 const PDF_FONT_STACKS = [
@@ -4236,6 +4268,24 @@ function renderGridItem(n, g, pxPerPt, displayScale, opts = {}) {
   const selected = EDITING && GRID_SELECTED === n.id ? " is-selected" : "";
   const drawing = EDITING && DRAW_ACTIVE === n.id ? " is-drawing" : "";
   const facsimile = isFullBleedPageImage(n);
+  if (isPdfFormNode(n)) {
+    const f = n.pdf.form, p = n.placement;
+    const left = p.x * pxPerPt, top = p.y * pxPerPt, w = p.w * pxPerPt, h = p.h * pxPerPt;
+    let control = "";
+    if (f.kind === "checkbox") {
+      control = `<label style="display:flex;align-items:center;gap:4px;height:100%;padding:0 4px;font:12px sans-serif">`
+        + `<input type="checkbox" data-form-id="${esc(n.id)}" ${f.value ? "checked" : ""} ${EDITING ? "" : "disabled"}>`
+        + `<span>${esc(f.name || "Check")}</span></label>`;
+    } else if (f.kind === "choice" && Array.isArray(f.options) && f.options.length) {
+      control = `<select data-form-id="${esc(n.id)}" ${EDITING ? "" : "disabled"}>`
+        + `<option value="">${esc(f.name || "Choose…")}</option>`
+        + f.options.map(o => `<option value="${esc(o)}" ${String(f.value) === String(o) ? "selected" : ""}>${esc(o)}</option>`).join("")
+        + `</select>`;
+    } else {
+      control = `<input type="text" data-form-id="${esc(n.id)}" value="${esc(f.value ?? "")}" placeholder="${esc(f.name || "")}" ${EDITING ? "" : "readonly"}>`;
+    }
+    return `<div class="grid-item pdf-form-item" data-grid-id="${esc(n.id)}" style="left:${left}px;top:${top}px;width:${w}px;height:${h}px">${control}</div>`;
+  }
   if (isPdfTextNode(n)) {
     const t = renderPdfTextItem(n, pxPerPt, !!opts.lifted);
     const cls = `grid-item pdf-text-item${t.edited ? " is-edited" : ""}${selected}`;
@@ -4758,13 +4808,39 @@ function endDrawDrag() {
 }
 
 // delegated pointer handling for the page grid (registered once)
+
+function changeFormValue(id, value) {
+  const n = DOC.nodes.find(x => x.id === id && isPdfFormNode(x));
+  if (!n) return;
+  pushUndo();
+  n.pdf.form.value = n.pdf.form.kind === "checkbox" ? !!value : value;
+  n.content = [{ type: "text", text: n.pdf.form.kind === "checkbox" ? (value ? "Yes" : "No") : String(value || "") }];
+  scheduleDraft();
+}
+stage.addEventListener("change", e => {
+  const el = e.target.closest("[data-form-id]");
+  if (!el || !EDITING) return;
+  const id = el.dataset.formId;
+  if (el.type === "checkbox") changeFormValue(id, el.checked);
+  else changeFormValue(id, el.value);
+});
+stage.addEventListener("input", e => {
+  const el = e.target.closest("input[type='text'][data-form-id]");
+  if (!el || !EDITING) return;
+  // live-update without a push per keystroke: mark dirty via schedule only after blur/change
+  const n = DOC.nodes.find(x => x.id === el.dataset.formId && isPdfFormNode(x));
+  if (!n) return;
+  n.pdf.form.value = el.value;
+  n.content = [{ type: "text", text: el.value }];
+  scheduleDraft();
+});
 stage.addEventListener("pointerdown", e => {
-  if (!EDITING || VIEW !== "page" || !DOC || !REDACT_MODE || !isPdfFacsimile()) return;
+  if (!EDITING || VIEW !== "page" || !DOC || !isPdfFacsimile()) return;
   if (e.pointerType === "mouse" && e.button !== 0) return;
   const page = e.target.closest(".page");
-  if (page && !e.target.closest("button, a, .fmtbar, #gridAddMenu, input, textarea, select")) {
-    beginRedactDrag(e, page);
-  }
+  if (!page || e.target.closest("button, a, .fmtbar, #gridAddMenu, input, textarea, select, .pdf-form-item")) return;
+  if (SIGN_MODE) { e.preventDefault(); placeSignatureAt(page, e.clientX, e.clientY); return; }
+  if (REDACT_MODE) beginRedactDrag(e, page);
 }, { passive: false });
 stage.addEventListener("mousedown", e => {
   if (!EDITING || VIEW !== "page" || !DOC || e.button !== 0) return;
@@ -6126,6 +6202,7 @@ function setEditing(on) {
     DRAW_ACTIVE = null;
     DRAW_TEXT_EDIT = null;
     setRedactMode(false);
+    setSignMode(false);
   }
   if (!on && VIEW === "source") { VIEW = "reflow"; syncToggle(); }
   if (on && VIEW === "structure") { VIEW = "reflow"; syncToggle(); }
@@ -6141,8 +6218,15 @@ $("#redactBtn").addEventListener("click", () => {
   if (!isPdfFacsimile()) return;
   setRedactMode(!REDACT_MODE);
 });
+$("#signBtn").addEventListener("click", () => {
+  if (!isPdfFacsimile()) return;
+  if (SIGN_MODE) setSignMode(false);
+  else setSignMode(true);
+});
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape" && REDACT_MODE) { setRedactMode(false); e.preventDefault(); }
+  if (e.key === "Escape" && (REDACT_MODE || SIGN_MODE)) {
+    setRedactMode(false); setSignMode(false); e.preventDefault();
+  }
 });
 
 
@@ -6800,19 +6884,33 @@ function normalizeRedaction(m) {
   if (page < 0 || w <= 0 || h <= 0) return null;
   return { page: Math.floor(page), x, y, w, h };
 }
+function normalizeSignature(m) {
+  if (!m || typeof m !== "object") return null;
+  const page = Number(m.page), x = Number(m.x), y = Number(m.y), w = Number(m.w), h = Number(m.h);
+  const name = String(m.text || "").trim().slice(0, 80);
+  if (!name || ![page, x, y, w, h].every(Number.isFinite) || page < 0 || w <= 0 || h <= 0) return null;
+  return { page: Math.floor(page), x, y, w, h, text: name, size: Number(m.size) > 0 ? Number(m.size) : 18 };
+}
+function isPdfFormNode(n) {
+  return n?.type === "paragraph" && !!n.pdf?.form && n.placement?.mode === "fixed";
+}
+
 function setRedactions(list) {
   PDF_REDACTIONS = (Array.isArray(list) ? list : []).map(normalizeRedaction).filter(Boolean);
 }
 function syncRedactChrome() {
   const on = !!(DOC && isPdfFacsimile());
-  const btn = $("#redactBtn");
+  const btn = $("#redactBtn"), sign = $("#signBtn");
   const sep = document.querySelector(".fmt-redact-sep");
   if (btn) { btn.hidden = !on; if (!on) btn.setAttribute("aria-pressed", "false"); }
+  if (sign) { sign.hidden = !on; if (!on) sign.setAttribute("aria-pressed", "false"); }
   if (sep) sep.hidden = !on;
   if (!on && REDACT_MODE) setRedactMode(false);
+  if (!on && SIGN_MODE) setSignMode(false);
 }
 function setRedactMode(on) {
   const next = !!(on && EDITING && isPdfFacsimile());
+  if (next) setSignMode(false);
   REDACT_MODE = next;
   document.body.classList.toggle("redacting", next);
   const btn = $("#redactBtn");
@@ -6825,12 +6923,48 @@ function setRedactMode(on) {
     REDACT_DRAG = null;
   }
 }
+function setSignMode(on) {
+  const next = !!(on && EDITING && isPdfFacsimile());
+  if (next) {
+    setRedactMode(false);
+    if (!SIGN_NAME) {
+      const typed = prompt("Type the signature to place (name or initials):", SIGN_NAME || "");
+      if (typed == null) { SIGN_MODE = false; document.body.classList.remove("signing"); return; }
+      SIGN_NAME = String(typed).trim().slice(0, 80);
+      if (!SIGN_NAME) { showToast("Enter a signature first", 2000); return; }
+    }
+  }
+  SIGN_MODE = next;
+  document.body.classList.toggle("signing", next);
+  const btn = $("#signBtn");
+  if (btn) {
+    btn.setAttribute("aria-pressed", next ? "true" : "false");
+    btn.classList.toggle("active", next);
+  }
+}
+function placeSignatureAt(pageEl, clientX, clientY) {
+  if (!SIGN_NAME) return;
+  const page = pageIndexOf(pageEl);
+  const pt = pagePt(pageEl, clientX, clientY);
+  const size = 18;
+  const w = Math.max(40, SIGN_NAME.length * size * 0.55), h = size * 1.35;
+  pushUndo();
+  PDF_SIGNATURES = PDF_SIGNATURES.concat([{ page, x: pt.x, y: pt.y - h * 0.75, w, h, text: SIGN_NAME, size }]);
+  scheduleDraft();
+  render();
+  toastText("Signature placed — Save to burn it into the page", 2200);
+}
 function renderRedactionOverlays(pageIdx, pxPerPt) {
   const marks = PDF_REDACTIONS.filter(m => m.page === pageIdx && m.w > 0 && m.h > 0);
-  if (!marks.length) return "";
-  return `<div class="pdf-redact-layer" aria-hidden="true">${marks.map(m =>
+  const signs = PDF_SIGNATURES.filter(m => m.page === pageIdx && m.text);
+  let html = "";
+  if (marks.length) html += `<div class="pdf-redact-layer" aria-hidden="true">${marks.map(m =>
     `<div class="pdf-redact-mark" style="left:${m.x * pxPerPt}px;top:${m.y * pxPerPt}px;width:${m.w * pxPerPt}px;height:${m.h * pxPerPt}px"></div>`
   ).join("")}</div>`;
+  if (signs.length) html += `<div class="pdf-sign-layer" aria-hidden="true">${signs.map(m =>
+    `<div class="pdf-sign-mark" style="left:${m.x * pxPerPt}px;top:${m.y * pxPerPt}px;font-size:${(m.size || 18) * pxPerPt}px">${esc(m.text)}</div>`
+  ).join("")}</div>`;
+  return html;
 }
 function beginRedactDrag(e, pageEl) {
   // Pointer events cover mouse and touch (mobile Chrome / Samsung-class viewports).
@@ -6967,13 +7101,17 @@ async function pdfSafeView() {
   if (!isPdfFacsimile()) return null;
   const edited = DOC.nodes.filter(n => isPdfTextNode(n) && pdfIsEdited(n));
   const marks = PDF_REDACTIONS.filter(m => m.w > 0 && m.h > 0);
-  if (!edited.length && !marks.length) return null;
+  const signs = PDF_SIGNATURES.filter(m => m.text && m.w > 0 && m.h > 0);
+  const forms = DOC.nodes.filter(isPdfFormNode);
+  if (!edited.length && !marks.length && !signs.length && !forms.length) return null;
   const assetBytes = { ...ASSET_BYTES };
   const imgByPage = new Map(DOC.nodes.filter(isFullBleedPageImage).map(n => [pdfPageOf(n), n]));
   const byPage = new Map();
-  const pageEntry = pg => byPage.get(pg) || byPage.set(pg, { edited: [], marks: [] }).get(pg);
+  const pageEntry = pg => byPage.get(pg) || byPage.set(pg, { edited: [], marks: [], signs: [], forms: [] }).get(pg);
   for (const n of edited) pageEntry(pdfPageOf(n)).edited.push(n);
   for (const m of marks) pageEntry(m.page).marks.push(m);
+  for (const m of signs) pageEntry(m.page).signs.push(m);
+  for (const n of forms) pageEntry(pdfPageOf(n)).forms.push(n);
   const newSrc = new Map(); // page -> baked asset path
   const bgById = new Map();
   const pages = [];
@@ -6986,21 +7124,24 @@ async function pdfSafeView() {
     const rects = await pdfPatchRects(entry.edited, k);
     entry.edited.forEach((n, i) => bgById.set(n.id, rects[i].fill));
     for (const m of entry.marks) rects.push(pdfRedactRect(m, k));
-    const baked = await PDF_RASTER.patch(toU8(orig), assetMime(img.src), rects);
+    const baked = await PDF_RASTER.patch(toU8(orig), assetMime(img.src), rects, async (ctx) => {
+      pdfPaintFormValues(ctx, entry.forms, k);
+      pdfPaintSignatures(ctx, entry.signs, k);
+    });
     const ext = /\.jpe?g$/i.test(img.src) ? "jpg" : "png";
     const path = `assets/${(await sha256hex(baked.bytes)).slice(0, 16)}.${ext}`;
     assetBytes[path] = baked.bytes;
     newSrc.set(pg, path);
-    pages.push({ page: pg, paragraphs: entry.edited.length, redactions: entry.marks.length });
+    pages.push({ page: pg, paragraphs: entry.edited.length, redactions: entry.marks.length, signatures: entry.signs.length, forms: entry.forms.length });
   }
   const nodes = [];
   for (const n of DOC.nodes) {
     if (isFullBleedPageImage(n) && newSrc.has(pdfPageOf(n))) nodes.push({ ...n, src: newSrc.get(pdfPageOf(n)) });
-    else if (!isFullBleedPageImage(n) && pdfTouchesRedaction(n, marks)) continue;
+    else if (!isFullBleedPageImage(n) && !isPdfFormNode(n) && pdfTouchesRedaction(n, marks)) continue;
     else if (isPdfTextNode(n) && pdfIsEdited(n)) nodes.push(pdfScrubNode(n, bgById.get(n.id)));
     else nodes.push(n);
   }
-  return { nodes, assetBytes, pages, paragraphs: edited.length, redactions: marks.length };
+  return { nodes, assetBytes, pages, paragraphs: edited.length, redactions: marks.length, signatures: signs.length, forms: forms.length };
 }
 /**
  * Redaction marks for the open PDF-sourced document: rectangles in page points that are burned
@@ -7009,6 +7150,52 @@ async function pdfSafeView() {
  * back), so text next to a redacted word stops being selectable but stays visible in the image.
  * Draw marks with the Redact tool (Edit mode); they are previewed as black boxes until Save.
  */
+
+function pdfPaintSignatures(ctx, signs, pxPerPt) {
+  for (const m of signs) {
+    const size = (m.size || 18) * pxPerPt;
+    ctx.save();
+    ctx.font = `italic 700 ${size}px "Segoe Script", "Brush Script MT", cursive, serif`;
+    ctx.fillStyle = "#1a1a6a";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText(m.text, m.x * pxPerPt, (m.y + (m.size || 18) * 0.85) * pxPerPt);
+    ctx.restore();
+  }
+}
+function pdfPaintFormValues(ctx, fields, pxPerPt) {
+  for (const n of fields) {
+    const f = n.pdf.form, p = n.placement;
+    const x = p.x * pxPerPt, y = p.y * pxPerPt, w = p.w * pxPerPt, h = p.h * pxPerPt;
+    ctx.save();
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = "#888";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    if (f.kind === "checkbox") {
+      if (f.value) {
+        ctx.strokeStyle = "#111";
+        ctx.lineWidth = Math.max(1.5, h * 0.12);
+        ctx.beginPath();
+        ctx.moveTo(x + w * 0.2, y + h * 0.55);
+        ctx.lineTo(x + w * 0.42, y + h * 0.78);
+        ctx.lineTo(x + w * 0.82, y + h * 0.22);
+        ctx.stroke();
+      }
+    } else {
+      const text = String(f.value ?? "");
+      if (text) {
+        const size = Math.max(8, Math.min(h * 0.7, 14 * pxPerPt));
+        ctx.font = `400 ${size}px Helvetica, Arial, sans-serif`;
+        ctx.fillStyle = "#111";
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, x + 3 * pxPerPt, y + h / 2, Math.max(4, w - 6 * pxPerPt));
+      }
+    }
+    ctx.restore();
+  }
+}
+
 function pdfRedactRect(m, pxPerPt) {
   const x0 = Math.floor(m.x * pxPerPt), y0 = Math.floor(m.y * pxPerPt);
   return { x: x0, y: y0, w: Math.ceil((m.x + m.w) * pxPerPt) - x0, h: Math.ceil((m.y + m.h) * pxPerPt) - y0, fill: "#000000" };
@@ -7202,20 +7389,24 @@ async function exportPdfFile() {
   for (const img of pageImgs) {
     const pg = pdfPageOf(img), pw = img.placement.w, ph = img.placement.h;
     const marks = PDF_REDACTIONS.filter(m => m.page === pg && m.w > 0 && m.h > 0);
+    const signs = PDF_SIGNATURES.filter(m => m.page === pg && m.text);
     const onPage = DOC.nodes.filter(n => pdfPageOf(n) === pg && n !== img && !pdfTouchesRedaction(n, marks));
     const edited = onPage.filter(n => isPdfTextNode(n) && pdfIsEdited(n));
-    const extras = onPage.filter(n => !isPdfTextNode(n) && isPlacedNode(n));
+    const forms = onPage.filter(isPdfFormNode);
+    const extras = onPage.filter(n => !isPdfTextNode(n) && !isPdfFormNode(n) && isPlacedNode(n));
     const orig = ASSET_BYTES[img.src];
     if (!orig) throw new Error(`page ${pg + 1} has no page image`);
     let bytes = toU8(orig), mime = assetMime(img.src);
     const textLines = []; // invisible text layer for edited paragraphs
-    if (edited.length || extras.length || marks.length) {
+    if (edited.length || extras.length || marks.length || signs.length || forms.length) {
       const k = (await PDF_RASTER.width(orig, img.src)) / pw;
       const rects = await pdfPatchRects(edited, k);
       const baked = await PDF_RASTER.patch(bytes, mime, rects, async (ctx) => {
         for (const n of extras) { if (!(await pdfPaintAdded(ctx, n, k, g))) skipped.push(n.type); }
         for (const n of edited) { const ls = pdfPaintEdited(ctx, n, k); if (ls) textLines.push({ n, ls }); }
         for (const m of marks) { const r = pdfRedactRect(m, k); ctx.fillStyle = r.fill; ctx.fillRect(r.x, r.y, r.w, r.h); }
+        pdfPaintFormValues(ctx, forms, k);
+        pdfPaintSignatures(ctx, signs, k);
       });
       bytes = baked.bytes;
     }
@@ -7438,8 +7629,10 @@ async function packFxd(view = null) {
 
   const meta = { ...DOC.meta, modified: new Date().toISOString() };
   delete meta.pendingRedactions;
+  delete meta.pendingSignatures;
   // Auto-saved drafts keep pending marks so recovery can redraw them; a baked save drops them.
   if (!view && PDF_REDACTIONS.length) meta.pendingRedactions = PDF_REDACTIONS;
+  if (!view && PDF_SIGNATURES.length) meta.pendingSignatures = PDF_SIGNATURES;
   const body = {
     version: DOC.version, profile: DOC.profile, engine: DOC.engine,
     meta, styles: DOC.styles, page: DOC.page, nodes,
@@ -7495,7 +7688,7 @@ $("#saveBtn").addEventListener("click", async () => {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   markClean(); deleteDraft(docKey()).catch(() => {});
-  toastText(view ? `Saved · ${[view.paragraphs && `${view.paragraphs} PDF edit${view.paragraphs === 1 ? "" : "s"}`, view.redactions && `${view.redactions} redaction${view.redactions === 1 ? "" : "s"}`].filter(Boolean).join(" and ")} applied to the page image` : "Saved", view ? 2600 : 1400);
+  toastText(view ? `Saved · ${[view.paragraphs && `${view.paragraphs} PDF edit${view.paragraphs === 1 ? "" : "s"}`, view.redactions && `${view.redactions} redaction${view.redactions === 1 ? "" : "s"}`, view.signatures && `${view.signatures} signature${view.signatures === 1 ? "" : "s"}`, view.forms && `${view.forms} form field${view.forms === 1 ? "" : "s"}`].filter(Boolean).join(", ")} applied to the page image` : "Saved", view ? 2800 : 1400);
 });
 
 // ---- export to standalone HTML ----
