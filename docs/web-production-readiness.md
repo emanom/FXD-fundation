@@ -372,6 +372,11 @@ Redaction foundation UI landed on top of the bake path: Edit mode shows **Redact
 - **Form authoring:** On PDF pages, the click-to-add menu can create text, checkbox and dropdown fields; selected fields move/resize/delete while staying `placement.mode: "fixed"`. Double-click edits the field name (and choice options).
 - **Certificate / PAdES digital signatures:** deferred. Needs PKCS#7/CMS embedding, certificate UX, revocation/trust, and a different save path than image bake — not feasible in this slice without a large crypto/product scope. Track as next must-ship after ink + form authoring.
 
+## Status update (form authoring discoverability)
+
+- Toolbar **Form** button (next to Sign/Redact on PDF docs) opens Text field / Checkbox / Dropdown.
+- Same options also in **+ Add element** and the empty-page click menu; edit hint mentions Form for PDFs.
+
 ## Status update (DocLang Phase A)
 
 - **Export:** `conversion/doclang/fxd-to-doclang.mjs` → `.dclg` / `.dclx` (OPC), pin DocLang **v0.11**, vendored XSD.

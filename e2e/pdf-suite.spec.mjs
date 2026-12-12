@@ -133,14 +133,31 @@ test.describe("PDF suite baselines (forms + signing)", () => {
   test("Edit mode can create text, checkbox and choice form fields", async ({ page }) => {
     await openPdf(page, await makePdf());
     await page.click("#editBtn");
+    await expect(page.locator("#formBtn")).toBeVisible();
 
-    // Drive authoring through the same helpers the click-to-add menu uses (avoids
-    // landing the open-menu click on a pdf-text overlay in CI viewports).
+    // Toolbar Form menu is the discoverable path; create one field via UI, then the rest via helper.
+    page.once("dialog", d => d.accept("Applicant"));
+    await page.click("#formBtn");
+    await page.locator("#formPop").locator("[data-form-add='text']").click();
+    await expect(page.locator(".pdf-form-item")).toHaveCount(1);
+
+    // Right-click context menu places a checkbox at the pointer.
+    page.once("dialog", d => d.accept("Agree"));
     await page.evaluate(() => {
-      const answers = ["Applicant", "Agree", "Status: Draft, Review, Done"];
-      window.prompt = () => answers.shift();
-      gridAddFormAt("text", 0, { x: 72, y: 420 });
-      gridAddFormAt("checkbox", 0, { x: 72, y: 460 });
+      const pageEl = document.querySelector(".page");
+      pageEl.scrollIntoView({ block: "center" });
+      const r = pageEl.getBoundingClientRect();
+      const x = r.left + r.width * 0.3, y = r.top + r.height * 0.55;
+      pageEl.dispatchEvent(new MouseEvent("contextmenu", {
+        bubbles: true, cancelable: true, clientX: x, clientY: y, button: 2,
+      }));
+    });
+    await expect(page.locator("#pageCtxMenu")).toBeVisible();
+    await page.locator("#pageCtxMenu").locator("[data-ctx='form-checkbox']").click();
+    await expect(page.locator(".pdf-form-item")).toHaveCount(2);
+
+    await page.evaluate(() => {
+      window.prompt = () => "Status: Draft, Review, Done";
       gridAddFormAt("choice", 0, { x: 72, y: 500 });
     });
 
