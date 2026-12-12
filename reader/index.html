@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-Pi9bEpfvyxWMGBPr6twyFDi4OCZ6YHXq8swm964kqJc='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-mLXqOY7KLc35zDpNeBvfMeqoWV7zYGGs8SezXue3sEk='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -1956,6 +1956,7 @@ function hideIntegrityBlock() {
 
 function finishDocumentLoad() {
   DOC_READY = true;
+  PDF_REDACTIONS = [];
   updateIntegrityPill(integrityOk());
   resetPageMeasureCache();
   tableState = {};
@@ -2070,6 +2071,7 @@ async function getRecentBuffer(id) {
 const DRAFT_DELAY_MS = 2500;
 const DRAFT_MAX_BYTES = 100 * 1024 * 1024;
 const DRAFT_MAX_AGE_MS = 30 * 24 * 3600 * 1000;
+let PDF_REDACTIONS = []; // see pdfSafeView
 let CLEAN_SNAP = null, DIRTY = false, DRAFT_TIMER = 0, DRAFT_BUSY = false, DRAFT_AGAIN = false, DRAFT_WARNED = false;
 let DOC_KEY = null; // file name the open document came from; keys its draft
 let draftDbPromise = null;
@@ -2568,7 +2570,7 @@ function newDocument() {
   reindex();
   renderSidebar();
   VIEW = "reflow"; syncToggle();
-  DOC_KEY = null; markClean();
+  PDF_REDACTIONS = []; DOC_KEY = null; markClean();
   setEditing(true);
   // focus the title heading for immediate editing
   const focusTitle = () => {
@@ -2626,7 +2628,7 @@ function newBlankPage() {
   renderSidebar();
   VIEW = "page";
   syncToggle();
-  DOC_KEY = null; markClean();
+  PDF_REDACTIONS = []; DOC_KEY = null; markClean();
   setEditing(true);
 }
 
@@ -6818,35 +6820,56 @@ function pdfScrubNode(n, bg) {
 async function pdfSafeView() {
   if (!isPdfFacsimile()) return null;
   const edited = DOC.nodes.filter(n => isPdfTextNode(n) && pdfIsEdited(n));
-  if (!edited.length) return null;
+  const marks = PDF_REDACTIONS.filter(m => m.w > 0 && m.h > 0);
+  if (!edited.length && !marks.length) return null;
   const assetBytes = { ...ASSET_BYTES };
   const imgByPage = new Map(DOC.nodes.filter(isFullBleedPageImage).map(n => [pdfPageOf(n), n]));
   const byPage = new Map();
-  for (const n of edited) { const pg = pdfPageOf(n); (byPage.get(pg) || byPage.set(pg, []).get(pg)).push(n); }
+  const pageEntry = pg => byPage.get(pg) || byPage.set(pg, { edited: [], marks: [] }).get(pg);
+  for (const n of edited) pageEntry(pdfPageOf(n)).edited.push(n);
+  for (const m of marks) pageEntry(m.page).marks.push(m);
   const newSrc = new Map(); // page -> baked asset path
   const bgById = new Map();
   const pages = [];
-  for (const [pg, nodes] of byPage) {
+  for (const [pg, entry] of byPage) {
     const img = imgByPage.get(pg);
     const orig = img && ASSET_BYTES[img.src];
     if (!img || !orig) throw new Error(`page ${pg + 1} has no page image to bake the edit into`);
     const bmpW = await PDF_RASTER.width(orig, img.src);
-    const rects = await pdfPatchRects(nodes, bmpW / (DOC.page?.width || 612));
-    nodes.forEach((n, i) => bgById.set(n.id, rects[i].fill));
+    const k = bmpW / (DOC.page?.width || 612);
+    const rects = await pdfPatchRects(entry.edited, k);
+    entry.edited.forEach((n, i) => bgById.set(n.id, rects[i].fill));
+    for (const m of entry.marks) rects.push(pdfRedactRect(m, k));
     const baked = await PDF_RASTER.patch(toU8(orig), assetMime(img.src), rects);
     const ext = /\.jpe?g$/i.test(img.src) ? "jpg" : "png";
     const path = `assets/${(await sha256hex(baked.bytes)).slice(0, 16)}.${ext}`;
     assetBytes[path] = baked.bytes;
     newSrc.set(pg, path);
-    pages.push({ page: pg, paragraphs: nodes.length });
+    pages.push({ page: pg, paragraphs: entry.edited.length, redactions: entry.marks.length });
   }
   const nodes = [];
   for (const n of DOC.nodes) {
     if (isFullBleedPageImage(n) && newSrc.has(pdfPageOf(n))) nodes.push({ ...n, src: newSrc.get(pdfPageOf(n)) });
+    else if (!isFullBleedPageImage(n) && pdfTouchesRedaction(n, marks)) continue;
     else if (isPdfTextNode(n) && pdfIsEdited(n)) nodes.push(pdfScrubNode(n, bgById.get(n.id)));
     else nodes.push(n);
   }
-  return { nodes, assetBytes, pages, paragraphs: edited.length };
+  return { nodes, assetBytes, pages, paragraphs: edited.length, redactions: marks.length };
+}
+/**
+ * Redaction marks for the open PDF-sourced document: rectangles in page points that are burned
+ * into the page image as solid black when the file is saved, exported or printed. A paragraph
+ * that overlaps a mark is dropped whole (its text layer would otherwise give the covered words
+ * back), so text next to a redacted word stops being selectable but stays visible in the image.
+ * There is no on-screen way to add a mark yet; the engine is exercised by tests.
+ */
+function pdfRedactRect(m, pxPerPt) {
+  const x0 = Math.floor(m.x * pxPerPt), y0 = Math.floor(m.y * pxPerPt);
+  return { x: x0, y: y0, w: Math.ceil((m.x + m.w) * pxPerPt) - x0, h: Math.ceil((m.y + m.h) * pxPerPt) - y0, fill: "#000000" };
+}
+function pdfTouchesRedaction(n, marks) {
+  const p = n.placement; if (!p || !marks.length) return false;
+  return marks.some(m => m.page === pdfPageOf(n) && m.x < p.x + p.w && m.x + m.w > p.x && m.y < p.y + p.h && m.y + m.h > p.y);
 }
 /** Ask before writing a file that might still contain replaced text. */
 function pdfSafeViewFailed(err, what) {
@@ -7032,19 +7055,21 @@ async function exportPdfFile() {
   const skipped = [];
   for (const img of pageImgs) {
     const pg = pdfPageOf(img), pw = img.placement.w, ph = img.placement.h;
-    const onPage = DOC.nodes.filter(n => pdfPageOf(n) === pg && n !== img);
+    const marks = PDF_REDACTIONS.filter(m => m.page === pg && m.w > 0 && m.h > 0);
+    const onPage = DOC.nodes.filter(n => pdfPageOf(n) === pg && n !== img && !pdfTouchesRedaction(n, marks));
     const edited = onPage.filter(n => isPdfTextNode(n) && pdfIsEdited(n));
     const extras = onPage.filter(n => !isPdfTextNode(n) && isPlacedNode(n));
     const orig = ASSET_BYTES[img.src];
     if (!orig) throw new Error(`page ${pg + 1} has no page image`);
     let bytes = toU8(orig), mime = assetMime(img.src);
     const textLines = []; // invisible text layer for edited paragraphs
-    if (edited.length || extras.length) {
+    if (edited.length || extras.length || marks.length) {
       const k = (await PDF_RASTER.width(orig, img.src)) / pw;
       const rects = await pdfPatchRects(edited, k);
       const baked = await PDF_RASTER.patch(bytes, mime, rects, async (ctx) => {
         for (const n of extras) { if (!(await pdfPaintAdded(ctx, n, k, g))) skipped.push(n.type); }
         for (const n of edited) { const ls = pdfPaintEdited(ctx, n, k); if (ls) textLines.push({ n, ls }); }
+        for (const m of marks) { const r = pdfRedactRect(m, k); ctx.fillStyle = r.fill; ctx.fillRect(r.x, r.y, r.w, r.h); }
       });
       bytes = baked.bytes;
     }
@@ -7321,7 +7346,7 @@ $("#saveBtn").addEventListener("click", async () => {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   markClean(); deleteDraft(docKey()).catch(() => {});
-  toastText(view ? `Saved · ${view.paragraphs} PDF edit${view.paragraphs === 1 ? "" : "s"} applied to the page image` : "Saved", view ? 2600 : 1400);
+  toastText(view ? `Saved · ${[view.paragraphs && `${view.paragraphs} PDF edit${view.paragraphs === 1 ? "" : "s"}`, view.redactions && `${view.redactions} redaction${view.redactions === 1 ? "" : "s"}`].filter(Boolean).join(" and ")} applied to the page image` : "Saved", view ? 2600 : 1400);
 });
 
 // ---- export to standalone HTML ----

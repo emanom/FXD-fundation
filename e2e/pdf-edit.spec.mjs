@@ -113,4 +113,53 @@ test.describe("PDF edit safety", () => {
     expect(res.text).not.toContain(SECRET);
     expect(res.minRight, "old ink still visible in the exported page").toBeGreaterThan(200);
   });
+
+  test("a redaction mark is burned into the saved .fxd and the exported PDF", async ({ page }) => {
+    await openPdf(page, await makePdf());
+    const info = await page.evaluate((needle) => {
+      const n = DOC.nodes.find(x => x.pdf && (x.content || []).some(r => (r.text || "").includes(needle)));
+      PDF_REDACTIONS = [{ page: n.placement.page ?? 0, ...{ x: n.placement.x, y: n.placement.y, w: n.placement.w, h: n.placement.h } }];
+      return { rect: { ...n.placement }, pageWidth: DOC.page.width };
+    }, "CONFIDENTIAL");
+
+    const saved = await download(page, () => page.click("#saveBtn"));
+    const entries = await fxdEntries(saved.bytes);
+    for (const [path, data] of Object.entries(entries)) {
+      expect(contains(data, SECRET), `${path} still contains the redacted text`).toBe(false);
+    }
+    const doc = JSON.parse(Buffer.from(entries["model/document.json"]).toString());
+    expect(JSON.stringify(doc.nodes)).toContain(KEEP);
+    const raster = entries[doc.nodes.find(n => n.type === "image").src];
+    expect(await regionDeviation(page, raster, info.rect, info.pageWidth), "the box should be uniform").toBeLessThan(12);
+    const brightest = await page.evaluate(async ({ b64, rect, pw }) => {
+      const bin = atob(b64); const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const bmp = await createImageBitmap(new Blob([u8]));
+      const k = bmp.width / pw;
+      const c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(bmp, 0, 0);
+      const d = ctx.getImageData(Math.round(rect.x * k), Math.round(rect.y * k), Math.round(rect.w * k), Math.round(rect.h * k)).data;
+      let max = 0;
+      for (let i = 0; i < d.length; i += 4) max = Math.max(max, d[i], d[i + 1], d[i + 2]);
+      return max;
+    }, { b64: Buffer.from(raster).toString("base64"), rect: info.rect, pw: info.pageWidth });
+    expect(brightest, "the redacted box should be solid black").toBeLessThan(20);
+
+    await page.click("#exportToggleBtn");
+    const pdf = await download(page, () => page.click("#exportPdfBtn"));
+    expect(Buffer.from(pdf.bytes).includes(Buffer.from(SECRET))).toBe(false);
+    const text = await page.evaluate(async (b64) => {
+      if (!window.pdfjsLib) {
+        await new Promise((ok, no) => { const s = document.createElement("script"); s.src = "vendor/pdf.min.js"; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+      }
+      pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("vendor/pdf.worker.min.js", location.href).href;
+      const bin = atob(b64); const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const d = await pdfjsLib.getDocument({ data: u8 }).promise;
+      return (await (await d.getPage(1)).getTextContent()).items.map(i => i.str).join("\n");
+    }, Buffer.from(pdf.bytes).toString("base64"));
+    expect(text).toContain(KEEP);
+    expect(text).not.toContain("CONFIDENTIAL");
+  });
 });

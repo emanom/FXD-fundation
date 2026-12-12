@@ -339,3 +339,16 @@ A single checklist to call it a launch:
 - Whether newer pdf.js lines still ship a classic (non-ES-module) build usable from `file://`.
 - The download size and speed of `pandoc.wasm`.
 - Competitor behaviour was not tested hands-on; claims are from vendor documentation and third-party reviews.
+
+
+## Status update (Phase 0 slice 2)
+
+| Item | Status |
+|---|---|
+| Autosave and recover | Done: drafts in IndexedDB after 2.5 s idle, recover banner on reopen, leave/open guards. Drafts are unbaked and unencrypted (cleared from the privacy controls). |
+| Security pass | Done: open limits, meta CSP with hash maintained by `npm run build:csp`, link/colour/image allow-lists, untrusted-`.fxd` shape checks, `SECURITY.md`. No HTTP headers on Pages, so `frame-ancestors` is not enforceable. |
+| Accessibility baseline | Done: axe (WCAG 2.1 AA) clean in CI, skip link, keyboard pass. No manual screen-reader pass yet. |
+| Privacy page and Clear saved copies | Done: `reader/privacy.html`. |
+| Flow-document PDF export | Done, basic (standard fonts, no inline styling; non-Western text falls back to print). |
+| GitHub Pages | Workflow `.github/workflows/pages.yml` publishes `reader/` (without tests). |
+| Redaction | Engine only: marks burn black into the page image and drop any covered text; no on-screen way to add a mark yet. |

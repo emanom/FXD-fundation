@@ -51,7 +51,7 @@ async function bootWith(buffer) {
   const scriptBody = html.match(/<script>([\s\S]*?)<\/script>/)[1]
     .replace(/\/\/ ---- try to auto-load[\s\S]*$/, "")
     + "\nwindow.__loadFxd=loadFxd;window.__setEditing=setEditing;window.__packFxd=packFxd;window.__DOC=()=>DOC;window.__setView=v=>{VIEW=v;render();};window.__undo=()=>$('#fmtUndo').click();window.__addBlock=addBlock;window.__lift=liftPdfParagraph;"
-      + "window.__t={deleteBlock,pdfSafeView,PDF_RASTER,toHTML,pdfFontFamily,pdfLetterSpacingPt,shapeBBox,hitTestShapes,applyAffine,findFreeSpot,newOccupancy,occupyRect,gridGeometry,placedBoundsPt,shapeGroupIdx,sel:()=>DRAW_SEL,pop:()=>DRAW_POP,setTool:t=>{DRAW_TOOL=t;},drawActive:()=>DRAW_ACTIVE};";
+      + "window.__t={setRedactions:r=>{PDF_REDACTIONS=r;},deleteBlock,pdfSafeView,PDF_RASTER,toHTML,pdfFontFamily,pdfLetterSpacingPt,shapeBBox,hitTestShapes,applyAffine,findFreeSpot,newOccupancy,occupyRect,gridGeometry,placedBoundsPt,shapeGroupIdx,sel:()=>DRAW_SEL,pop:()=>DRAW_POP,setTool:t=>{DRAW_TOOL=t;},drawActive:()=>DRAW_ACTIVE};";
   const domHtml = html.replace(/<script>[\s\S]*?<\/script>/, "");
   const vc = new VirtualConsole();
   const dom = new JSDOM(domHtml, {
@@ -512,4 +512,44 @@ test("deleting an imported paragraph blanks it instead of dropping its patch", {
   assert.ok(kept, "node is kept");
   assert.equal(kept.content.map((r) => r.text).join(""), "");
   assert.equal(kept.pdf.edited, true);
+});
+
+test("a redaction burns a black box into the page image and removes the covered text", { skip }, async () => {
+  const { window } = await openPdf();
+  const R = window.__t.PDF_RASTER, calls = [];
+  R.width = async () => 1224;
+  R.patch = async (bytes, mime, rects) => { calls.push(rects); return { bytes: Uint8Array.from([137, 80, 78, 71, 9, 9]), width: 1224, height: 1584 }; };
+  const target = window.__DOC().nodes.find((n) => n.pdf && n.pdf.lines?.length);
+  const other = window.__DOC().nodes.find((n) => n.pdf && n.id !== target.id && n.placement.y > target.placement.y + target.placement.h + 20);
+  const p = target.placement;
+  window.__t.setRedactions([{ page: p.page ?? 0, x: p.x + 2, y: p.y + 2, w: 10, h: 6 }]);
+  const view = await window.__t.pdfSafeView();
+  assert.ok(view, "a redaction alone needs a safe view");
+  assert.equal(view.redactions, 1);
+  const black = calls[0].find((r) => r.fill === "#000000");
+  assert.ok(black && black.x <= (p.x + 2) * 2 && black.w >= 20, "black rect covers the mark at page-image scale");
+  assert.ok(!view.nodes.some((n) => n.id === target.id), "the paragraph under the mark is dropped");
+  if (other) assert.ok(view.nodes.some((n) => n.id === other.id), "other paragraphs stay");
+  const page = view.nodes.find((n) => n.type === "image");
+  assert.notEqual(page.src, window.__DOC().nodes.find((n) => n.type === "image").src);
+  assert.ok(window.__DOC().nodes.some((n) => n.id === target.id), "the live document keeps it, so undo still works");
+});
+
+test("redacted text is in no entry of the saved .fxd", { skip }, async () => {
+  const { window } = await openPdf();
+  const R = window.__t.PDF_RASTER;
+  R.width = async () => 1224;
+  R.patch = async () => ({ bytes: Uint8Array.from([137, 80, 78, 71, 7, 7]), width: 1224, height: 1584 });
+  const target = window.__DOC().nodes.find((n) => n.pdf && n.pdf.lines?.some((l) => l.runs.map((r) => r.text).join("").trim().length > 3));
+  const text = target.pdf.lines.map((l) => l.runs.map((r) => r.text).join("")).find((t) => t.trim().length > 3).trim();
+  const p = target.placement;
+  window.__t.setRedactions([{ page: p.page ?? 0, x: p.x, y: p.y, w: p.w, h: p.h }]);
+  const blob = await window.__packFxd(await window.__t.pdfSafeView());
+  const zip = await JSZipNode.loadAsync(Buffer.from(await blob.arrayBuffer()));
+  const still = [];
+  for (const [path, f] of Object.entries(zip.files)) {
+    if (f.dir) continue;
+    if ((await f.async("nodebuffer")).includes(Buffer.from(text))) still.push(path);
+  }
+  assert.deepEqual(still, [], "the redacted text is gone from every entry");
 });
