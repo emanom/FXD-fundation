@@ -5,7 +5,7 @@
 > **Status (reconciled).** This was originally a forward-looking plan. Much of it is now
 > **built and tested** — a working `FXD-Core` schema, a formula engine, a writer, a
 > deterministic layout engine, and a full browser-based reader/editor with HTML and PDF
-> export, all in **151 passing JS tests** (plus 12 Haskell round-trip tests). This document has been updated to mark what
+> export, all in **197 passing JS tests** (plus 12 Haskell round-trip tests). This document has been updated to mark what
 > exists versus what remains, and to record where the implementation deliberately
 > diverged from the original plan. Legend: **✅ built** · **◑ partial** · **🔲 not yet**.
 
@@ -187,7 +187,9 @@ A web-based reader, **shipped as a single self-contained HTML file** (no install
 - A **writer library** that creates FXD programmatically and packs a downloadable `.fxd` with a derived index, resolved formulas (FXD-Tables), and an integrity manifest. ✅
 - **Pandoc Lua writer** (`pandoc/fxd-writer.lua`) — primary acquisition path: any Pandoc input format → `.fxd`. ✅
 - **Exporters**: FXD→HTML ✅, FXD→PDF (via browser print) ✅. FXD→docx 🔲.
-- **Standalone PDF→FXD converter** — **deprioritized.** PDF ingestion routes through Pandoc + `pdftotext` in a hosted conversion API, not a bespoke heuristic converter in-repo.
+- **PDF import** ◑ — built as a **visual facsimile**, not a structural reconstruction: each page is a full-bleed raster with the text laid over it as positioned, editable paragraphs (Poppler `pdftoppm` + `pdftotext` on the local API; pdf.js in the browser). A semantic PDF→FXD rebuild (headings, tables, reading order) remains **deprioritized**. Known gaps: text colour, font matching, rotated text and OCR (see README "Known gaps").
+- **Conversion without a server** ✅ — Markdown, HTML, DOCX and PDF convert entirely in the browser (`conversion/browser/`, bundled to `reader/fxd-convert.js`); other Pandoc formats still use the local API.
+- **Desktop app** ◑ — Electron wrapper (`app/`) around the reader + local API; built and run on macOS arm64 only. Open items: `.fxd` open-file handler, signing/notarisation, `dist` installers and other OSes, and Pandoc formats need system Pandoc + `node`.
 - **Pandoc core integration** (Haskell reader/writer) — library builds on GHC 9.14; upstream PR pending. ◑
 
 ### Phase 3 — Authoring integrations 🔲
@@ -208,7 +210,7 @@ A web-based reader, **shipped as a single self-contained HTML file** (no install
 The technical core is now largely built; the analysis here stands and remains the gating concern.
 
 1. **Be a superset of PDF's guarantee.** "Looks identical everywhere" is delivered by the deterministic layout engine ✅; **signable** is 🔲 and is the most important remaining trust feature for enterprise.
-2. **Read the old world flawlessly.** The PDF→FXD converter (🔲) is still the single most important adoption lever — more than any feature.
+2. **Read the old world flawlessly.** Importing PDF, Word, HTML and Markdown is the single most important adoption lever — more than any feature. Word/HTML/Markdown and PDF-as-facsimile now work (◑ — no structural PDF reconstruction, no OCR).
 3. **Lead with a wedge: documents with live data.** Now demonstrable — the flagship sample is a financial report with sortable tables and live formula totals that its PDF twin cannot replicate. ✅
 4. **Web-first, zero-install reader.** Delivered, and then some: one HTML file, no plugin. ✅
 5. **Open spec + permissive license + reference implementation.** Reference implementation exists ✅; open spec publication and licensing 🔲.
@@ -237,7 +239,7 @@ Three of four milestone items are complete; Pandoc core integration (bidirection
 In priority order, reconciled against the strategic redirection:
 
 1. **Pandoc core integration** — Haskell reader/writer for `pandoc -f fxd -t html` (Phase 2).
-2. **Conversion API** — hosted REST endpoint; PDF via Pandoc + `pdftotext` (Phase 3 commercial layer).
+2. **Hosted conversion API** — deploy the existing local REST API (`api/server.mjs`) with auth, quotas, SLA (Phase 3 commercial layer). The local API and in-browser converters already exist.
 3. **Paint Page view from cached layout boxes** — skip DOM measurement for pixel-exact pagination.
 4. **Digital signatures** — enterprise-trust feature (§5).
 5. **CBOR wire encoding** for size, and **video/audio** for the `FXD-Media` profile.
@@ -246,10 +248,12 @@ In priority order, reconciled against the strategic redirection:
 
 ## Appendix: implementation snapshot
 
-- **Modules**: `schema/`, `engine/` (FXD-Tables), `writer/`, `reader/`, `editor/`, `layout/`, `pandoc/`, `corpus/`.
-- **Tests**: 151 passing across JS modules + 12 Haskell `pandoc-fxd` round-trip tests.
+- **Modules**: `schema/`, `engine/` (FXD-Tables), `writer/`, `reader/`, `editor/`, `layout/`, `pandoc/`, `conversion/` (Pandoc/Poppler + `browser/`), `api/`, `cli/`, `app/` (Electron), `corpus/`.
+- **Tests**: 197 passing across JS modules + 12 Haskell `pandoc-fxd` round-trip tests.
 - **Node types**: heading (optional `children`), paragraph, codeblock, list, table, figure, image, vector, footnote.
 - **Inline runs**: text, link, ref, footnoteMarker, math, break.
-- **Exports**: standalone HTML, print-to-PDF (both from the semantic model).
+- **Exports**: standalone HTML, print-to-PDF (both from the semantic model). FXD→docx is not built.
+- **Imports**: native `.fxd`; Markdown / HTML / DOCX / PDF in the browser; Pandoc formats via the local API; PDF opens as an editable facsimile.
+- **Editing**: text, lists, tables, images, plus drawings (pen, shapes, arrows, text, shape labels) in the flow of normal documents and in free space on PDF pages.
 
 *This document reconciles the original plan with the implementation as built. The vision held; the roadmap has simply moved.*

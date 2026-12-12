@@ -10,7 +10,7 @@ readers to produce `.fxd`; FXD adds typed tables, enforced IDs, content-addresse
 and SHA-256 integrity on top.
 
 ```bash
-npm test                  # 193 tests across all JS modules
+npm test                  # 197 tests across all JS modules
 npm run build:reader-libs # rebuild reader/fxd-convert.js + reader/vendor/ (in-browser converters)
 npm run app               # desktop app (Electron; see app/README.md)
 npm run validate          # validate sample against schema
@@ -68,7 +68,8 @@ fxd-foundation/
 ## Conversion CLI & API
 
 Convert documents to `.fxd` via Pandoc. PDF opens as a visual facsimile
-(`pdftoppm` page images + `pdftotext` text layer; requires Poppler).
+(`pdftoppm` page images + `pdftotext` text layer; requires Poppler). Markdown, HTML, Word and
+PDF can also be converted entirely in the browser (see "In-browser conversion").
 
 **CLI:**
 ```bash
@@ -260,7 +261,7 @@ Four views of the same document, toggled in the top bar:
   references), and **Apply** to update the live document. Leans directly on the format's
   premise that the file *is* clean, inspectable JSON.
 
-Live behaviours, all test-covered (58 jsdom tests):
+Live behaviours, all test-covered (79 jsdom tests, including PDF/drawing editing):
 - **Tables recompute through the bundled engine** on every render — formula cells
   are evaluated live, not read from a cache. This is the thesis made interactive.
 - **Click a header to sort** (asc → desc → clear); sorting is by *resolved* value,
@@ -285,7 +286,7 @@ assets show a labelled placeholder.
 Run / use:
 ```bash
 npm run api                     # reader + conversion at http://localhost:3920
-cd reader && node --test        # 58 jsdom tests
+cd reader && node --test test    # 79 jsdom tests
 ```
 
 ## (5) Editing layer
@@ -337,8 +338,9 @@ Click `Edit` (or use "start a blank document" from the empty state) to enter edi
 - Headings, paragraphs, and footnotes are `contenteditable`; cells are editable
   (type `=q1+q2` into a cell to make it a formula). Inline runs — cross-references,
   footnote markers, links, bold/italic/code — are preserved on edit, never flattened.
-- **+ Add** inserts a new heading, paragraph, list, or footnote after the selected
-  block (any block is selectable, including tables/figures) or at the end. Every block
+- **+ Add** inserts a new heading, paragraph, list, footnote or drawing after the selected
+  block (any block is selectable, including tables/figures), after the block nearest the
+  visible area, or at the end. Inserting pushes the following blocks down. Every block
   has a drag handle to reorder and a + button to insert directly below it.
 - Tables recompute live; the outline re-derives when a heading changes.
 - Undo/redo (⌘/Ctrl+Z, ⌘/Ctrl+Shift+Z) and **Save FXD** (⌘/Ctrl+S) re-pack entirely
@@ -357,6 +359,22 @@ Click `Edit` (or use "start a blank document" from the empty state) to enter edi
   pagination. Going through the browser's print engine gives better fidelity than
   reimplementing layout, and because the PDF is generated from the semantic model the
   structure (headings, tables, reading order) is intact rather than reconstructed.
+
+### PDF editing and drawings
+
+Opening a PDF produces a *facsimile* document (`meta.import.kind = "pdf-facsimile"`): each
+page is a full-bleed raster image with the text laid over it as positioned, editable
+paragraphs, so the page keeps its original look and you edit text where it sits. Page view
+does not re-paginate these documents.
+
+- **Drawings** are `vector` nodes (`canvas.kind = "drawing"`). The draw toolbar offers
+  Select/move, Pen, Rectangle, Ellipse, Arrow and Text, plus line colour, fill colour and
+  line width. Arrows and shape labels are stored as grouped shapes (`group` on each shape).
+- On a **PDF page** a drawing is placed in free space at the click point. On a **normal
+  document** it is inserted into the flow at that point (or after the selected / visible
+  block), shifting the content below it.
+- **Double-click a rectangle or ellipse** to add, edit or remove a centred label.
+- **Double-click blank page space** to turn editing on or off.
 
 ## (6) Layout engine
 
@@ -416,13 +434,53 @@ single-file reader).
 7. ~~**Conformance corpus**~~ — **DONE** (`corpus/`, 10 files).
 8. ~~**Conversion CLI + local API**~~ — **DONE** (`cli/convert-to-fxd.mjs`, `api/server.mjs`).
 9. **Pandoc core integration** — Haskell library in [`pandoc-fxd/`](pandoc-fxd/) with upstream module paths (`Text.Pandoc.Readers.FXD` / `Writers.FXD`), corpus round-trip tests, and Lua `fxd-reader.lua` for Pandoc 3. Upstream PR pending.
-10. **Hosted conversion API** — deploy `api/server.mjs` with auth, quotas, SLA (Phase 3 commercial).
+10. ~~**In-browser conversion**~~ — **DONE** (Markdown, HTML, DOCX, PDF with no server; `conversion/browser/`).
+11. ~~**PDF facsimile import + editing, drawings**~~ — **DONE** (Poppler path and pdf.js path).
+12. ~~**Desktop app**~~ — **BUILT, partly verified** (`app/`; see [Known gaps](#known-gaps--remaining-work)).
+13. **Hosted conversion API** — deploy `api/server.mjs` with auth, quotas, SLA (Phase 3 commercial).
 
 ### Deprioritized
 
-- **PDF open** — visual facsimile via Poppler (`pdftoppm` page rasters + `pdftotext`
-  text layer), not a structural PDF→FXD reconstruction.
-- **Visual editor expansion** — deferred per strategic plan.
+- **Structural PDF→FXD reconstruction** — PDF import is a visual facsimile (page raster plus
+  positioned editable text; Poppler on the server, pdf.js in the browser), not a semantic
+  rebuild of headings, tables and reading order.
+- **FXD → Word (.docx) export** — not built.
+
+## Known gaps / remaining work
+
+**Desktop app (`app/`)**
+- Only a macOS arm64 `dist:dir` build has been run and checked. `npm run dist` (dmg / nsis /
+  AppImage) and Windows/Linux are untested.
+- `.fxd` is registered as a file association, but `app/main.mjs` has no open-file / argv
+  handler, so double-clicking an `.fxd` does not open it. Use **Open** inside the app.
+- LaTeX, RST, Org, ODT and EPUB need **system Pandoc and system `node`** (the Lua writer shells
+  out to `node pandoc/pack-json.mjs`). Neither is bundled. Markdown, HTML, DOCX and PDF need
+  nothing.
+- No code signing / notarisation, default icon.
+- Packaging notes: electron-builder drops nested `node_modules`, so `ajv`, `ajv-formats` and
+  `jszip` are declared in `app/package.json` and unpacked with `asarUnpack`
+  (`build/fxd/**`, `node_modules/**`) so the external Pandoc/Node processes can read the
+  Lua filters and `pack-json.mjs`. `conversion/convert.mjs` rewrites `app.asar` paths to
+  `app.asar.unpacked` for the same reason.
+
+**In-browser conversion**
+- LaTeX/RST/Org/ODT/EPUB still need the API; with no server the reader shows a bare
+  "Conversion failed (404)" without the "start `npm run api`" hint.
+- A corrupt `.docx` shows the raw JSZip error text.
+- The DOCX cover-page heuristic (port of `promote-headings.lua`) can promote short body
+  paragraphs or code lines to headings even when the document has real headings.
+
+**PDF fidelity**
+- The page image is faithful; the editable text on top is approximate: font families are
+  approximated, so edited lines can look different from the original.
+- Text colour is not extracted in the browser path (black). Rotated or vertical text is not
+  editable. There is no OCR, so scanned PDFs have no editable text.
+
+**Other**
+- Reader's inlined engine/layout code is not parity-tested against `engine/` and `layout/`.
+- Page view does not yet paint from cached layout boxes.
+- Not started: hosted conversion API, digital signatures, CBOR encoding, audio/video
+  (`FXD-Media`), CJK/bidi layout, formal spec publication, Phase 3/4 integrations.
 
 ### Known limitations / TODO in the engine
 - Column-id refs (`q1`) only resolve inside `loadDataset` context; standalone
@@ -443,10 +501,10 @@ single-file reader).
 | `layout/` | 16 |
 | `writer/` | 19 (includes `index-derive`) |
 | `editor/` | 17 |
-| `reader/` (incl. `pdf-edit`) | 75 |
+| `reader/` (incl. `pdf-edit`) | 79 |
 | `pandoc/` (JS) | 12 |
 | `conversion/` (Pandoc/Poppler API) | 11 |
 | `conversion/browser` (in-browser converters, reader wiring, bundle) | 22 |
-| **Total (JS)** | **193** |
+| **Total (JS)** | **197** |
 
 Haskell `pandoc-fxd`: `cd pandoc-fxd && cabal test` (12 round-trip tests; requires corpus).
