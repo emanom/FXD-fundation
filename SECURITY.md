@@ -5,7 +5,8 @@ Last reviewed 2026-12-12. This covers `reader/index.html` and what it loads. The
 ## Threat model
 
 The reader runs entirely in the browser. It makes no network requests except to load itself
-(and, when served over http(s), `sample.fxd`). The main risk is **opening a file you did not
+(and, when served over http(s), `sample.fxd`), plus an optional **user-initiated** fetch when
+you paste an `http(s)` address into **Address**. The main risk is **opening a file you did not
 create**: a `.fxd` (or a converted PDF, Word or HTML file) is untrusted input that the page parses,
 decompresses and renders.
 
@@ -15,7 +16,7 @@ decompresses and renders.
 | ---- | ------- | ----- |
 | Script in a document (links, SVG assets, markup) | Links allow only `http(s)`, `mailto`, `tel`, relative and `#`; whitespace/control characters inside a scheme are ignored when checking. SVG assets render through `<img>` (never inlined), so their scripts do not run. All text is HTML-escaped; colours must look like colours. | `safeHref`, `safeColor`, `resolveImageSrc` |
 | Tracking or data leaks through remote content | Images may only come from the file's own `assets/` or an embedded `data:image/...;base64` URL. Remote images show a placeholder. | `resolveImageSrc` |
-| Anything that slips past the above | A Content-Security-Policy `<meta>`: `default-src 'none'`, scripts only from this site plus the hash of the one inline script, no `eval`, no inline handlers, no remote images, fonts, frames or connections, `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`. | `scripts/reader-csp.mjs` (hash kept current by `npm run build:csp`, checked by `npm test`) |
+| Anything that slips past the above | A Content-Security-Policy `<meta>`: `default-src 'none'`, scripts only from this site plus the hash of the one inline script (`script-src` is not loosened), no `eval`, no inline handlers, no remote images/fonts/frames, `object-src 'none'`, `base-uri 'none'`, `form-action 'none'`. `connect-src` allows `'self'`, the optional localhost converter, and `http:`/`https:` only so **Address** can fetch a page the user pasted. | `scripts/reader-csp.mjs` (hash kept current by `npm run build:csp`, checked by `npm test`) |
 | Decompression bombs and huge files | `.fxd` over 300 MB, over 20,000 entries, a JSON part over 64 MB, an asset over 100 MB, more than 1 GB in total, an entry expanding more than 200x, or over 100,000 nodes is refused before parsing. Other imports are capped at 200 MB. | `LIMITS`, `checkZipLimits`, `checkModel` |
 | Malformed models | Shape checked before use; reserved dataset names (`__proto__` etc.) rejected; asset lookups use own-property checks. | `checkModel`, `resolveImageSrc` |
 | A crafted link sending your files elsewhere | `?api=` is only honoured for this origin or localhost; `?import=` only for this origin. | `CONVERT_API_BASE`, start-up loader |
@@ -25,8 +26,9 @@ decompresses and renders.
 
 Tested in real browsers by `e2e/security.spec.mjs` (a hostile file with script-bearing SVG, a
 `java<TAB>script:` link, CSS injection through a colour, remote images and a prototype key; zip
-bombs; crafted `?api=`) and by `e2e/fixtures.mjs`, which fails any test that triggers a CSP
-violation or a request to another origin.
+bombs; crafted `?api=`), `e2e/open-url.spec.mjs` (Address fetch + CORS messaging), and by
+`e2e/fixtures.mjs`, which fails CSP violations and unexpected foreign loads (user-initiated
+`http(s)` document fetches from Address are allowed).
 
 ## Known limits
 

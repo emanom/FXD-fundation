@@ -9,11 +9,13 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: npm
+      # DocLang XSD checks in npm test shell out to xmllint (libxml2).
+      - run: sudo apt-get update && sudo apt-get install -y libxml2-utils
       - run: npm ci
       - run: npm run validate
       - run: npm test
@@ -35,7 +37,7 @@ jobs:
           - { project: webkit, install: webkit }
           - { project: mobile-chrome, install: chromium }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
@@ -43,7 +45,7 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps ${{ matrix.install }}
       - run: npx playwright test -c e2e/playwright.config.mjs --project=${{ matrix.project }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playwright-${{ matrix.project }}
@@ -55,7 +57,7 @@ jobs:
   pandoc-fxd:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

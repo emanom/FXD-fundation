@@ -11,11 +11,14 @@
     "./layout": "./layout/fxd-layout.mjs",
     "./engine": "./engine/fxd-formula-engine.mjs",
     "./schema": "./schema/fxd-core.schema.json",
-    "./convert": "./conversion/convert.mjs"
+    "./convert": "./conversion/convert.mjs",
+    "./doclang": "./conversion/doclang/fxd-to-doclang.mjs"
   },
   "bin": {
     "fxd-convert": "./cli/convert-to-fxd.mjs",
-    "fxd-to-okf": "./cli/fxd-to-okf.mjs"
+    "fxd-to-okf": "./cli/fxd-to-okf.mjs",
+    "fxd-to-doclang": "./cli/fxd-to-doclang.mjs",
+    "doclang-to-fxd": "./cli/doclang-to-fxd.mjs"
   },
   "files": [
     "schema/",
@@ -28,6 +31,7 @@
     "reader/jszip.min.js",
     "reader/builtin-sample.js",
     "reader/fxd-convert.js",
+    "reader/fxd-doclang.js",
     "reader/vendor/",
     "reader/sample.fxd",
     "pandoc/",
@@ -42,7 +46,9 @@
     "scripts/"
   ],
   "scripts": {
-    "test": "node --test engine/test/engine.test.mjs layout/test/layout.test.mjs writer/test/writer.test.mjs writer/test/index-derive.test.mjs editor/test/editor.test.mjs reader/test/reader.test.mjs reader/test/pdf-edit.test.mjs reader/test/parity.test.mjs reader/test/csp.test.mjs pandoc/test/pack-json.test.mjs pandoc/test/pandoc-integration.test.mjs conversion/test/convert.test.mjs conversion/test/browser-convert.test.mjs app/test/open-files.test.mjs",
+    "test": "node --test engine/test/engine.test.mjs layout/test/layout.test.mjs writer/test/writer.test.mjs writer/test/index-derive.test.mjs editor/test/editor.test.mjs reader/test/reader.test.mjs reader/test/pdf-edit.test.mjs reader/test/parity.test.mjs reader/test/csp.test.mjs pandoc/test/pack-json.test.mjs pandoc/test/pandoc-integration.test.mjs conversion/test/convert.test.mjs conversion/test/browser-convert.test.mjs conversion/doclang/test/fxd-to-doclang.test.mjs conversion/doclang/test/doclang-to-fxd.test.mjs app/test/open-files.test.mjs",
+    "doclang": "node cli/fxd-to-doclang.mjs",
+    "doclang:import": "node cli/doclang-to-fxd.mjs",
     "fixtures:rebuild": "node writer/make-fixture.mjs",
     "convert": "node cli/convert-to-fxd.mjs",
     "okf": "node cli/fxd-to-okf.mjs",
@@ -73,13 +79,13 @@
   "dependencies": {
     "ajv": "^8.20.0",
     "ajv-formats": "^3.0.1",
-    "jszip": "^3.10.1"
+    "jszip": "^3.10.2"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.66.0",
     "esbuild": "^0.28.2",
-    "jsdom": "^26.1.0",
+    "jsdom": "^31.0.1",
     "mammoth": "^1.13.1",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^3.11.174"

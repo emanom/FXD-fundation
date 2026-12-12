@@ -268,11 +268,11 @@ A single checklist to call it a launch:
 - [x] Passes the end-to-end suite on Chromium, Firefox and WebKit in CI (done as Playwright projects for the top-5 browser engines; first CI run pending push).
 - [x] Editing a PDF can no longer leak the original text (save, HTML export and print bake the edits into new page images; tested in real browsers).
 - [x] "Export PDF" produces a PDF file for PDF-sourced and flow documents (basic: standard fonts, no inline styling; documents with non-Western text fall back to the print dialog).
-- [ ] Autosave/recover works; closing a tab with unsaved edits is guarded.
-- [ ] `.fxd` open is bounded (size/entries) and has a CSP-compatible build.
-- [ ] axe scan clean at A/AA for the main flows; keyboard-only path documented and tested.
-- [ ] Public URL with a privacy statement and a supported-browser list.
-- [ ] README/landing states the positioning (5.1) and the honest limits (section 1.3).
+- [x] Autosave/recover works; closing a tab with unsaved edits is guarded.
+- [x] `.fxd` open is bounded (size/entries) and has a CSP-compatible build.
+- [x] axe scan clean at A/AA for the main flows; keyboard-only path documented and tested (CI). No manual screen-reader pass yet.
+- [x] Public URL with a privacy statement and a supported-browser list (GitHub Pages workflow + `reader/privacy.html` + `docs/browser-support.md`). Pages must still be enabled on the repo.
+- [x] README/landing states the positioning (5.1); honest limits remain in this doc (section 1.3) and in the PDF/export notes in the README.
 - [ ] A versioned file-compatibility promise ("files saved by 1.x open in all 1.y") backed by the corpus in CI.
 
 ---
@@ -339,3 +339,53 @@ A single checklist to call it a launch:
 - Whether newer pdf.js lines still ship a classic (non-ES-module) build usable from `file://`.
 - The download size and speed of `pandoc.wasm`.
 - Competitor behaviour was not tested hands-on; claims are from vendor documentation and third-party reviews.
+
+
+## Status update (Phase 0 slice 2)
+
+| Item | Status |
+|---|---|
+| Autosave and recover | Done: drafts in IndexedDB after 2.5 s idle, recover banner on reopen, leave/open guards. Drafts are unbaked and unencrypted (cleared from the privacy controls). |
+| Security pass | Done: open limits, meta CSP with hash maintained by `npm run build:csp`, link/colour/image allow-lists, untrusted-`.fxd` shape checks, `SECURITY.md`. No HTTP headers on Pages, so `frame-ancestors` is not enforceable. |
+| Accessibility baseline | Done: axe (WCAG 2.1 AA) clean in CI, skip link, keyboard pass. No manual screen-reader pass yet. |
+| Privacy page and Clear saved copies | Done: `reader/privacy.html`. |
+| Flow-document PDF export | Done, basic (standard fonts, no inline styling; non-Western text falls back to print). |
+| GitHub Pages | Workflow `.github/workflows/pages.yml` publishes `reader/` (without tests). |
+| Redaction | Foundation UI: Edit → Redact, drag a box; save/export burns black into the page image and drops covered text (same bake path as PDF edits). Not a full redaction product. |
+
+
+## Status update (Phase 0 slice 3)
+
+Redaction foundation UI landed on top of the bake path: Edit mode shows **Redact** for PDF-sourced documents; drag a rectangle; Save / Export HTML / Export PDF / print burn it. Pending marks are kept in undo and in auto-saved drafts (`meta.pendingRedactions`) until a baked save. Signing and forms followed in slice 4; DocLang Phase A is done (see below). Safari/Samsung hand-test and browser-matrix expansion remain later.
+
+
+## Status update (Phase 0 slice 4)
+
+- Mobile-chrome Redact e2e fixed (pointer events).
+- **Forms baseline:** AcroForm text/checkbox/choice widgets import as fillable overlays; values persist in the `.fxd` and bake into the page image on save/export.
+- **Signing baseline:** Edit → Sign, type a name, click to place; burns into the page image on save/export (not a cryptographic / certificate signature).
+- Not full Acrobat parity: no ink drawing, no cert-based digital signatures, no radio groups / XFA, no form creation UI.
+
+## Status update (ink signatures + form authoring)
+
+- **Ink signatures:** Edit → Sign → Draw signature… opens a pad; strokes place as an overlay and bake into the page image on save/export (same path as typed Sign / redaction).
+- **Form authoring:** On PDF pages, the click-to-add menu can create text, checkbox and dropdown fields; selected fields move/resize/delete while staying `placement.mode: "fixed"`. Double-click edits the field name (and choice options).
+- **Certificate / PAdES digital signatures:** deferred. Needs PKCS#7/CMS embedding, certificate UX, revocation/trust, and a different save path than image bake — not feasible in this slice without a large crypto/product scope. Track as next must-ship after ink + form authoring.
+
+## Status update (form authoring discoverability)
+
+- Toolbar **Form** (PDF) is the clear entry for text / checkbox / dropdown; **Insert** is content-only; click / right-click still place at the pointer.
+- View modes include **DocLang** next to Tree (read-only XML of the open document).
+
+## Status update (DocLang Phase A)
+
+- **Export:** `conversion/doclang/fxd-to-doclang.mjs` → `.dclg` / `.dclx` (OPC), pin DocLang **v0.11**, vendored XSD.
+- **Typed tables:** OTSL display text + `fxd:dataset` / `fxd:cell` custom (`https://fxd.format/ns/doclang/1`).
+- **Surfaces:** `npx fxd-to-doclang`, reader Export ▾ → Export DocLang (`.dclx`).
+
+## Status update (DocLang Phase B)
+
+- **Import:** `conversion/doclang/doclang-to-fxd.mjs` → FXD model; CLI `doclang-to-fxd`; reader Open accepts `.dclg`/`.dclx`.
+- Restores `fxd:dataset` formulas; maps `location` + `pages/N.*` into facsimile placement; preserves unknown custom on `meta`/`node.doclang`.
+- Read-tolerates DocLang **0.10** and **0.11** (vendored XSDs); write remains strict 0.11.
+- Round-trip tests with Phase A fixtures; Safari/Samsung hand-tests still deferred.

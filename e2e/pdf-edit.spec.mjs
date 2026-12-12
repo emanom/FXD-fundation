@@ -80,7 +80,7 @@ test.describe("PDF edit safety", () => {
     await replaceParagraph(page, "CONFIDENTIAL", REPLACEMENT);
     const info = await editedParagraph(page);
     await page.click("#exportToggleBtn");
-    await expect(page.locator("#exportPdfLabel")).toHaveText("Export PDF");
+    await expect(page.locator("#exportPdfLabel")).toHaveText("PDF");
     const { bytes, name } = await download(page, () => page.click("#exportPdfBtn"));
     expect(name).toMatch(/\.pdf$/);
     expect(Buffer.from(bytes).subarray(0, 5).toString()).toBe("%PDF-");
@@ -112,5 +112,101 @@ test.describe("PDF edit safety", () => {
     expect(res.text).toContain(KEEP);
     expect(res.text).not.toContain(SECRET);
     expect(res.minRight, "old ink still visible in the exported page").toBeGreaterThan(200);
+  });
+
+  test("the Redact tool draws a mark that save burns into the page image", async ({ page }) => {
+    await openPdf(page, await makePdf());
+    await page.click("#editBtn");
+    await expect(page.locator("#redactBtn")).toBeVisible();
+    await page.click("#redactBtn");
+    await expect(page.locator("#redactBtn")).toHaveAttribute("aria-pressed", "true");
+    // PointerEvent drag (not page.mouse): Pixel 7 / touch projects do not deliver mouse
+    // presses to the page the way desktop Chromium does.
+    const box = await page.evaluate((needle) => {
+      const n = DOC.nodes.find(x => x.pdf && (x.content || []).some(r => (r.text || "").includes(needle)));
+      const pageEl = document.querySelector(".page");
+      pageEl.scrollIntoView({ block: "center", inline: "nearest" });
+      const r = pageEl.getBoundingClientRect();
+      const pw = DOC.page.width, ph = DOC.page.height;
+      const p = n.placement;
+      const from = { x: r.left + (p.x / pw) * r.width, y: r.top + (p.y / ph) * r.height };
+      const to = { x: r.left + ((p.x + p.w) / pw) * r.width, y: r.top + ((p.y + p.h) / ph) * r.height };
+      const target = pageEl.querySelector(".grid-layer") || pageEl;
+      const fire = (type, x, y, extras = {}) => target.dispatchEvent(new PointerEvent(type, {
+        bubbles: true, cancelable: true, composed: true,
+        clientX: x, clientY: y, pointerId: 1, pointerType: "touch",
+        isPrimary: true, buttons: type === "pointerup" ? 0 : 1, ...extras,
+      }));
+      fire("pointerdown", from.x, from.y);
+      fire("pointermove", to.x, to.y);
+      fire("pointerup", to.x, to.y);
+      return { rect: { ...p }, pageWidth: pw, marks: PDF_REDACTIONS.length };
+    }, "CONFIDENTIAL");
+    expect(box.marks, "pointer drag should create a redaction mark").toBe(1);
+    await expect(page.locator(".pdf-redact-mark")).toHaveCount(1);
+    const mark = await page.evaluate(() => PDF_REDACTIONS[0]);
+    expect(mark.w).toBeGreaterThan(10);
+    expect(mark.h).toBeGreaterThan(4);
+
+    const saved = await download(page, () => page.click("#saveBtn"));
+    const entries = await fxdEntries(saved.bytes);
+    for (const [path, data] of Object.entries(entries)) {
+      expect(contains(data, SECRET), `${path} still contains the redacted text`).toBe(false);
+    }
+    const doc = JSON.parse(Buffer.from(entries["model/document.json"]).toString());
+    expect(JSON.stringify(doc.nodes)).toContain(KEEP);
+    // Use the drawn mark (not the original paragraph) for the pixel check — drag edges can be a few points off.
+    const raster = entries[doc.nodes.find(n => n.type === "image").src];
+    const cover = { x: mark.x + 1, y: mark.y + 1, w: Math.max(2, mark.w - 2), h: Math.max(2, mark.h - 2) };
+    expect(await regionDeviation(page, raster, cover, box.pageWidth), "the drawn box should be uniform black").toBeLessThan(12);
+  });
+
+  test("a redaction mark is burned into the saved .fxd and the exported PDF", async ({ page }) => {
+    await openPdf(page, await makePdf());
+    const info = await page.evaluate((needle) => {
+      const n = DOC.nodes.find(x => x.pdf && (x.content || []).some(r => (r.text || "").includes(needle)));
+      PDF_REDACTIONS = [{ page: n.placement.page ?? 0, ...{ x: n.placement.x, y: n.placement.y, w: n.placement.w, h: n.placement.h } }];
+      return { rect: { ...n.placement }, pageWidth: DOC.page.width };
+    }, "CONFIDENTIAL");
+
+    const saved = await download(page, () => page.click("#saveBtn"));
+    const entries = await fxdEntries(saved.bytes);
+    for (const [path, data] of Object.entries(entries)) {
+      expect(contains(data, SECRET), `${path} still contains the redacted text`).toBe(false);
+    }
+    const doc = JSON.parse(Buffer.from(entries["model/document.json"]).toString());
+    expect(JSON.stringify(doc.nodes)).toContain(KEEP);
+    const raster = entries[doc.nodes.find(n => n.type === "image").src];
+    expect(await regionDeviation(page, raster, info.rect, info.pageWidth), "the box should be uniform").toBeLessThan(12);
+    const brightest = await page.evaluate(async ({ b64, rect, pw }) => {
+      const bin = atob(b64); const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const bmp = await createImageBitmap(new Blob([u8]));
+      const k = bmp.width / pw;
+      const c = document.createElement("canvas"); c.width = bmp.width; c.height = bmp.height;
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(bmp, 0, 0);
+      const d = ctx.getImageData(Math.round(rect.x * k), Math.round(rect.y * k), Math.round(rect.w * k), Math.round(rect.h * k)).data;
+      let max = 0;
+      for (let i = 0; i < d.length; i += 4) max = Math.max(max, d[i], d[i + 1], d[i + 2]);
+      return max;
+    }, { b64: Buffer.from(raster).toString("base64"), rect: info.rect, pw: info.pageWidth });
+    expect(brightest, "the redacted box should be solid black").toBeLessThan(20);
+
+    await page.click("#exportToggleBtn");
+    const pdf = await download(page, () => page.click("#exportPdfBtn"));
+    expect(Buffer.from(pdf.bytes).includes(Buffer.from(SECRET))).toBe(false);
+    const text = await page.evaluate(async (b64) => {
+      if (!window.pdfjsLib) {
+        await new Promise((ok, no) => { const s = document.createElement("script"); s.src = "vendor/pdf.min.js"; s.onload = ok; s.onerror = no; document.head.appendChild(s); });
+      }
+      pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("vendor/pdf.worker.min.js", location.href).href;
+      const bin = atob(b64); const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      const d = await pdfjsLib.getDocument({ data: u8 }).promise;
+      return (await (await d.getPage(1)).getTextContent()).items.map(i => i.str).join("\n");
+    }, Buffer.from(pdf.bytes).toString("base64"));
+    expect(text).toContain(KEEP);
+    expect(text).not.toContain("CONFIDENTIAL");
   });
 });

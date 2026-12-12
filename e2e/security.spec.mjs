@@ -53,7 +53,7 @@ test.describe("untrusted .fxd files", () => {
 
     const hrefs = await page.$$eval("a", as => as.filter(a => /click me|data link/.test(a.textContent)).map(a => a.getAttribute("href")));
     expect(hrefs).toEqual(["#", "#"]);
-    await page.getByText("click me").first().click();
+    await page.getByText("click me").first().evaluate(el => el.click());
     expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
     expect(evil, "requests to the attacker's server").toEqual([]);
     expect(await page.locator("img[src^='http']").count()).toBe(0);

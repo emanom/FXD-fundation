@@ -176,18 +176,22 @@ All estimates are for one engineer.
 
 ### 6.1 Phase A: FXD to DocLang export (about 1 week)
 
+**Status: done (2026-12-12).** Implementation: `conversion/doclang/`, CLI `fxd-to-doclang`, reader **Export ▾ → Export DocLang**, vendored XSD at `conversion/doclang/schemas/0.11/doclang.xsd`. Extension namespace: `https://fxd.format/ns/doclang/1`.
+
 - Serialize an FXD document to `.dclg` v0.11 (text, headings, lists, code, tables as OTSL, formulas, pictures, links, footnotes as references, page breaks and locations for facsimile pages).
-- `.dclx` output (OPC): `document.xml`, `pages/N.png` for facsimile pages, `assets/`, **the original source PDF as the `source` part when available** (FXD already holds page images, so this is cheap).
+- `.dclx` output (OPC): `document.xml`, `pages/N.png` for facsimile pages, `assets/`, **the original source PDF as the `source` part when available** (pass `--source` on the CLI; not auto-detected yet).
 - Put typed cell values and formulas in a namespaced `custom` extension so they survive.
-- Validate against the vendored DocLang XSD in tests (the viewer already vendors per-version XSDs and validates in-browser with libxml2 compiled to WebAssembly; the same approach works in a page).
+- Validate against the vendored DocLang XSD in tests (Node `xmllint`; the DocLang viewer approach with WASM libxml2 remains available for a future in-page validator).
 - Surface as **Export > DocLang** in the reader.
 
 ### 6.2 Phase B: DocLang to FXD import (about 1-1.5 weeks)
 
-- Open `.dclg` / `.xml` / `.dclx`: map semantics to FXD nodes; map `location` boxes and `pages/N.png` to facsimile pages with editable text, using the existing PDF-facsimile model; keep the original source as an asset.
-- Preserve unknown elements and `custom` blocks in a namespaced extension so a re-export loses nothing.
-- Support the current spec version and the previous one (the spec is 0.x and Docling is tracking it release by release); read tolerant, write strict.
-- Test with real Docling output (a handful of public PDFs converted with `docling --to doclang` and `--to dclx`).
+**Status: done (2026-12-12).** Implementation: `conversion/doclang/doclang-to-fxd.mjs`, CLI `doclang-to-fxd`, reader Open accepts `.dclg`/`.dclx`, vendored XSDs for **0.10** and **0.11**. Round-trip tests cover Phase A fixtures.
+
+- Open `.dclg` / `.xml` / `.dclx`: map semantics to FXD nodes; map `location` boxes and `pages/N.png` to facsimile pages with editable text, using the existing PDF-facsimile model; keep the original source as an asset when present in the archive.
+- Preserve unknown elements and `custom` blocks in a namespaced extension so a re-export loses nothing (`node.doclang` / `meta.doclang`).
+- Support the current spec version and the previous one (read-tolerate 0.10 + 0.11; write remains strict 0.11).
+- Test with Phase A round-trips; optional follow-up: real Docling `--to doclang` / `--to dclx` fixtures.
 
 ### 6.3 Phase C: upstream engagement (ongoing, small)
 

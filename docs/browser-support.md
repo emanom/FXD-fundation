@@ -62,4 +62,4 @@ the Playwright report and traces on failure, and retries a failing test once.
 - One WebKit run of the "Export PDF" spec failed on first use after installing the browser and
   passed on every one of the 7 later runs; if it recurs in CI, capture the extracted text lines in the assertion.
 - Real-device coverage (Safari on macOS/iOS, Samsung Internet on Android) is manual.
-- No accessibility or performance checks yet (Phase 1).
+- Accessibility baseline (axe WCAG 2.1 AA + keyboard pass) is in `e2e/a11y.spec.mjs`. No manual screen-reader pass yet. No performance checks yet.

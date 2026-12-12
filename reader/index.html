@@ -3,11 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-Pi9bEpfvyxWMGBPr6twyFDi4OCZ6YHXq8swm964kqJc='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-RCU0ZQcZfX40PEmeLS3rwuVj1DEikUSmi7pZMrOR/+E='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
 <script src="fxd-convert.js"></script>
+<script src="fxd-doclang.js"></script>
 <script src="builtin-sample.js"></script>
 <style>
   /* ---- design tokens ----------------------------------------------------
@@ -42,7 +43,8 @@
     background: var(--chrome);
     color: var(--ink);
     -webkit-font-smoothing: antialiased;
-    display: flex; flex-direction: column; height: 100vh; overflow: hidden;
+    display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden;
+    overscroll-behavior: none;
   }
 
   /* ---- top bar ---- */
@@ -59,6 +61,7 @@
     color: #e8ebee;
     overflow: visible;
     z-index: 100;
+    position: relative; /* stacking context above stage pan */
   }
   .header-zone {
     display: flex;
@@ -309,8 +312,48 @@
   }
   .dropdown-item:hover { background: var(--field); color: #fff; }
   .dropdown-item:focus-visible { outline: 2px solid var(--signal); outline-offset: -2px; }
+  .dropdown-sep { height: 1px; background: var(--chrome-line); margin: 4px 6px; }
   .chevron { flex-shrink: 0; transition: transform .15s; }
   .dropdown.open > .dropdown-toggle .chevron { transform: rotate(180deg); }
+
+  /* Shared dark popover for Insert / place-here / Sign */
+  .app-menu {
+    position: fixed; z-index: 320; background: var(--chrome-2); border: 1px solid var(--chrome-line);
+    border-radius: var(--radius); padding: 5px; min-width: 168px;
+    box-shadow: 0 8px 24px -6px #000a; display: flex; flex-direction: column; gap: 1px;
+  }
+  .app-menu[hidden] { display: none !important; }
+  .app-menu [hidden] { display: none !important; }
+  .open-url-pop {
+    width: min(360px, calc(100vw - 24px));
+    padding: 10px 12px 12px;
+  }
+  .open-url-label {
+    display: block; font-size: 11px; color: #9aa2ab; margin: 2px 0 6px;
+  }
+  .open-url-input {
+    width: 100%; box-sizing: border-box; font: inherit; font-size: 13px;
+    color: #e8ebee; background: var(--field); border: 1px solid var(--chrome-line);
+    border-radius: 5px; padding: 8px 10px;
+  }
+  .open-url-input:focus { outline: none; border-color: var(--signal); }
+  .open-url-hint {
+    margin: 8px 0 10px; font-size: 11.5px; line-height: 1.4; color: #8a929b;
+  }
+  .open-url-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .open-url-go { background: var(--signal) !important; color: var(--chrome) !important; border-color: var(--signal) !important; font-weight: 600; }
+  .app-menu button {
+    appearance: none; display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+    font: inherit; font-size: 13px; color: #cdd2d8; background: none; border: 0;
+    padding: 8px 12px; border-radius: 5px; cursor: pointer;
+  }
+  .app-menu button:hover { background: var(--field); color: #fff; }
+  .app-menu button:focus-visible { outline: 2px solid var(--signal); outline-offset: -2px; }
+  .app-menu .menu-label {
+    font-size: 10.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+    color: #6b737c; padding: 8px 12px 3px; pointer-events: none; font-family: var(--mono);
+  }
+  .app-menu .sep { height: 1px; background: var(--chrome-line); margin: 4px 8px; }
 
   /* view toggle — the signature control */
   .viewtoggle { display: flex; background: var(--field); border-radius: var(--radius); padding: 3px; gap: 2px; }
@@ -371,12 +414,7 @@
     padding: 9px 18px; border-radius: var(--radius); z-index: 60; opacity: 0;
     transition: opacity .2s, transform .2s; pointer-events: none; }
   .saved-toast.show { opacity: 1; transform: translateX(-50%) translateY(-4px); }
-  .addmenu { position: absolute; top: 52px; right: 130px; z-index: 70; background: var(--chrome-2);
-    border: 1px solid var(--chrome-line); border-radius: var(--radius); padding: 5px; min-width: 150px;
-    box-shadow: 0 8px 24px -6px #000a; }
-  .addmenu button { display: block; width: 100%; text-align: left; font: inherit; font-size: 13px;
-    color: #cdd2d8; background: none; border: 0; padding: 8px 12px; border-radius: 5px; cursor: pointer; }
-  .addmenu button:hover { background: var(--field); color: #fff; }
+  .addmenu.app-menu { position: absolute; z-index: 70; }
   .tablemenu {
     position: fixed; z-index: 220; background: var(--chrome-2); border: 1px solid var(--chrome-line);
     border-radius: var(--radius); padding: 5px; min-width: 180px; box-shadow: 0 8px 24px -6px #000a;
@@ -893,16 +931,6 @@
     position: absolute; z-index: 30; pointer-events: auto;
   }
   /* click-to-add chooser */
-  .grid-add-menu {
-    position: fixed; z-index: 320; background: var(--chrome-2); border: 1px solid var(--chrome-line);
-    border-radius: var(--radius); padding: 5px; min-width: 132px; box-shadow: 0 8px 24px -6px #000a;
-  }
-  .grid-add-menu[hidden] { display: none !important; }
-  .grid-add-menu button {
-    display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; font: inherit; font-size: 13px;
-    color: #cdd2d8; background: none; border: 0; padding: 8px 12px; border-radius: 5px; cursor: pointer;
-  }
-  .grid-add-menu button:hover { background: var(--field); color: #fff; }
   .grid-add-menu .hint-row {
     font-size: 10.5px; color: #6b737c; padding: 4px 12px 5px; font-family: var(--mono);
   }
@@ -988,7 +1016,7 @@
   .tree .t-meta { color: #6b737c; }
   .tree .branch { color: #404750; }
 
-  /* Source (raw JSON) editor */
+  /* Source (raw JSON) + DocLang panes */
   .source { width: 100%; max-width: 900px; margin: 0 auto; padding: 18px 24px 60px; display: flex; flex-direction: column; gap: 10px; }
   .source-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   .source-hint { font-size: 12px; color: #6b737c; }
@@ -1003,6 +1031,7 @@
     border-radius: 8px; padding: 14px 16px; white-space: pre; overflow-wrap: normal; overflow-x: auto;
   }
   .source-text:focus { outline: none; border-color: var(--signal); }
+  .source-text[readonly] { opacity: .95; cursor: default; }
 
   /* ---- drop zone / empty ---- */
   .empty { margin: auto; text-align: center; color: #8a929b; max-width: 440px; }
@@ -1050,7 +1079,8 @@
 
   /* formatting toolbar */
   .fmtbar { flex: 0 0 auto; display: flex; align-items: center;
-    padding: 6px 14px; background: var(--chrome-2); border-bottom: 1px solid var(--chrome-line); }
+    padding: 6px 14px; background: var(--chrome-2); border-bottom: 1px solid var(--chrome-line);
+    position: relative; z-index: 90; }
   body:not(.editing) .fmtbar,
   body:not(.has-doc) .fmtbar { display: none !important; }
   .fmtbar-inner {
@@ -1082,6 +1112,74 @@
   .fmt-sep { width: 1px; height: 18px; background: var(--chrome-line); margin: 0 5px; }
   .fmtbar button.fmt-wide { min-width: 0; padding: 0 11px; }
   .fmtbar .fmt-add { grid-column: 3; justify-self: end; margin-left: 8px; font-weight: 600; }
+  .fmtbar .fmt-redact[hidden] { display: none !important; }
+  body.redacting .grid-layer { cursor: crosshair; pointer-events: auto; touch-action: none; }
+  body.redacting .grid-layer .grid-item.pdf-text-item { pointer-events: none; }
+  body.redacting .grid-layer .grid-item.is-facsimile { pointer-events: none; }
+  .grid-item.pdf-form-item {
+    z-index: 4; background: #fff8d6; border: 1.5px solid #b8860b; border-radius: 3px;
+    padding: 0; overflow: visible; box-shadow: 0 1px 3px #00000022;
+  }
+  .grid-item.pdf-form-item input, .grid-item.pdf-form-item select {
+    width: 100%; height: 100%; border: 0; background: transparent; padding: 1px 4px;
+    font: 12px/1.2 "Helvetica Neue", Helvetica, Arial, sans-serif; box-sizing: border-box;
+  }
+  .grid-item.pdf-form-item input::placeholder { color: #8a7040; opacity: .85; }
+  .grid-item.pdf-form-item input[type="checkbox"] {
+    width: auto; height: auto; margin: 2px; accent-color: #0b6a61;
+  }
+  body:not(.editing) .grid-item.pdf-form-item input,
+  body:not(.editing) .grid-item.pdf-form-item select { pointer-events: none; }
+  .pdf-sign-layer { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
+  .pdf-sign-mark {
+    position: absolute; color: #1a1a6a; font: italic 700 18px "Segoe Script", "Brush Script MT", "Apple Chancery", cursive, serif;
+    white-space: nowrap; line-height: 1; text-shadow: 0 0 1px #fff;
+  }
+  .pdf-sign-mark.pdf-sign-ink { color: transparent; text-shadow: none; }
+  .pdf-sign-mark.pdf-sign-ink svg { display: block; width: 100%; height: 100%; overflow: visible; }
+  body.signing .grid-layer { cursor: crosshair; pointer-events: auto; touch-action: none; }
+  body.signing .grid-layer .grid-item.pdf-text-item,
+  body.signing .grid-layer .grid-item.pdf-form-item,
+  body.signing .grid-layer .grid-item.is-facsimile { pointer-events: none; }
+  body.redacting .grid-layer .grid-item.pdf-form-item { pointer-events: none; }
+  .sign-pop.app-menu { z-index: 80; }
+  .ink-pad-modal {
+    position: fixed; inset: 0; z-index: 120; background: #00000055; display: flex; align-items: center; justify-content: center;
+  }
+  .ink-pad-modal[hidden] { display: none !important; }
+  .ink-pad-dialog {
+    background: #fff; border-radius: 12px; padding: 18px 20px 16px; width: min(440px, calc(100vw - 32px));
+    box-shadow: 0 16px 48px #00000033;
+  }
+  .ink-pad-dialog h3 { margin: 0 0 6px; font-size: 16px; }
+  .ink-pad-dialog p { margin: 0 0 12px; font-size: 12.5px; color: var(--ink-soft); }
+  .ink-pad-dialog canvas {
+    display: block; width: 100%; height: auto; border: 1px solid #d5d9de; border-radius: 8px;
+    background: #fafbfc; touch-action: none; cursor: crosshair;
+  }
+  .ink-pad-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+  .ink-pad-actions button {
+    appearance: none; border: 1px solid #d5d9de; background: #fff; border-radius: 6px;
+    padding: 7px 12px; font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .ink-pad-actions button.primary { background: var(--signal); color: #fff; border-color: var(--signal); font-weight: 600; }
+  .grid-item.pdf-form-item.is-selected { outline: 1.5px solid var(--signal); outline-offset: 2px; }
+  .grid-item.pdf-form-item .grid-item-grip,
+  .grid-item.pdf-form-item .grid-item-delete,
+  .grid-item.pdf-form-item .grid-handle { display: none; }
+  .grid-item.pdf-form-item.is-selected .grid-item-grip,
+  .grid-item.pdf-form-item.is-selected .grid-item-delete,
+  .grid-item.pdf-form-item.is-selected .grid-handle { display: flex; }
+
+  .pdf-redact-layer { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
+  .pdf-redact-mark {
+    position: absolute; background: #000; opacity: .92;
+    box-shadow: inset 0 0 0 1px #111;
+  }
+  .pdf-redact-live {
+    position: absolute; background: #000; opacity: .55;
+    outline: 1px dashed #fff; outline-offset: -1px; z-index: 7; pointer-events: none;
+  }
 
   @media (max-width: 1100px) {
     header {
@@ -1121,8 +1219,16 @@
       align-items: stretch;
       height: auto;
       min-height: 52px;
+      max-height: none;
       padding: 8px 10px;
       gap: 8px;
+      flex-shrink: 0;
+      /* Follow visualViewport pan (soft keyboard) so File/Done stay visible. */
+      transform: translateY(var(--vv-top, 0px));
+    }
+    .fmtbar {
+      flex-shrink: 0;
+      transform: translateY(var(--vv-top, 0px));
     }
     .header-zone--left,
     .header-mid,
@@ -1137,6 +1243,10 @@
     }
     .header-zone--right {
       justify-content: flex-start;
+    }
+    /* While editing, drop zoom/page-size chrome so New/Open/Done stay on-screen. */
+    body.editing .header-zone--right > .header-group:not(.header-group--collapsible) {
+      display: none;
     }
     .header-group { padding: 3px 8px; gap: 4px; }
     .header-group-body { gap: 4px; }
@@ -1165,17 +1275,14 @@
 
   <div class="header-zone header-zone--center">
     <div class="header-group" role="group" aria-label="File">
-      <span class="header-group-icon" title="File" aria-hidden="true">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M4 2.5h4.5L12 6v7.5H4V2.5z"/><path d="M8.5 2.5V6H12"/>
-        </svg>
-      </span>
       <div class="header-group-body">
         <button class="iconbtn" id="newBtn" title="Create a blank document">New</button>
         <div class="open-wrap" id="openWrap">
           <button class="iconbtn" id="openBtn" title="Open a document (hover for recent files)" aria-haspopup="menu" aria-controls="recentMenu">Open</button>
           <div class="recent-menu" id="recentMenu" hidden role="menu" aria-label="Recent documents"><div class="recent-menu-panel" id="recentMenuPanel"></div></div>
         </div>
+        <button class="iconbtn" id="openUrlBtn" type="button" aria-haspopup="dialog" aria-expanded="false"
+          aria-controls="openUrlPop" title="Open a web page by pasting its address">Address</button>
         <button class="iconbtn" id="editBtn" aria-pressed="false" disabled title="Edit document content">Edit</button>
         <button class="iconbtn" id="saveBtn" disabled title="Save as .fxd file">Save</button>
         <div class="dropdown" id="exportDropdown" hidden>
@@ -1183,14 +1290,19 @@
             Export <svg class="chevron" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4l3 3 3-3"/></svg>
           </button>
           <div class="dropdown-menu" id="exportMenu" hidden role="menu">
-            <button class="dropdown-item" id="exportHtmlBtn" role="menuitem">
+            <button class="dropdown-item" id="exportHtmlBtn" role="menuitem" title="Download as a self-contained HTML page">
               <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2" width="11" height="10" rx="1.5"/><path d="M4.5 5.5L3 7l1.5 1.5M9.5 5.5L11 7l-1.5 1.5M6.5 9l1-4"/></svg>
-              Export HTML
+              HTML
             </button>
-            <button class="dropdown-item" id="exportPdfBtn" role="menuitem" title="Download a PDF file">
+            <button class="dropdown-item" id="exportPdfBtn" role="menuitem" title="Download a PDF with edits burned in">
               <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="11" height="11" rx="1.5"/><path d="M4 5h3.5a1.5 1.5 0 0 1 0 3H4V5zM4 8h2M9.5 5v6"/></svg>
-              <span id="exportPdfLabel">Export PDF</span>
+              <span id="exportPdfLabel">PDF</span>
             </button>
+            <button class="dropdown-item" id="exportDoclangBtn" role="menuitem" title="Download a DocLang .dclx archive">
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5h5l3 3V12a.5.5 0 0 1-.5.5h-7A.5.5 0 0 1 3 12V2.5z"/><path d="M8 2.5V5.5h3M5 8h4M5 10h3"/></svg>
+              DocLang
+            </button>
+            <div class="dropdown-sep" role="separator"></div>
             <button class="dropdown-item" id="exportPrintBtn" role="menuitem" title="Open the browser print dialog">
               <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5V1.5h6V5M4 10H2V5h10v5h-2M4 8.5h6v4H4z"/></svg>
               Print…
@@ -1203,11 +1315,6 @@
 
   <div class="header-zone header-zone--right">
     <div class="header-group" role="group" aria-label="Zoom and page size">
-      <span class="header-group-icon" title="Size" aria-hidden="true">
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="6.5" cy="6.5" r="4"/><path d="M10 10l3.5 3.5"/><path d="M4.5 6.5h4M6.5 4.5v4"/>
-        </svg>
-      </span>
       <div class="header-group-body">
         <div class="zoomtoggle" id="zoomToggle" role="group" aria-label="Zoom">
           <button id="zoomOutBtn" type="button" title="Zoom out (Ctrl+-)" disabled aria-label="Zoom out">−</button>
@@ -1238,14 +1345,26 @@
           <button data-view="page" aria-pressed="true" title="Paginated page view"><span class="dot"></span>Page</button>
           <button data-view="reflow" aria-pressed="false" title="Responsive reading column"><span class="dot"></span>Reflow</button>
           <button data-view="structure" aria-pressed="false" title="Document structure tree"><span class="dot"></span>Tree</button>
+          <button data-view="doclang" aria-pressed="false" title="DocLang XML for this document"><span class="dot"></span>DocLang</button>
           <button data-view="source" aria-pressed="false" title="Raw JSON source"><span class="dot"></span>JSON</button>
         </div>
       </div>
     </div>
   </div>
 
-  <input type="file" id="file" accept=".fxd,.zip,.md,.markdown,.html,.htm,.docx,.tex,.latex,.rst,.org,.odt,.epub,.txt,.pdf" hidden>
+  <input type="file" id="file" accept=".fxd,.zip,.md,.markdown,.html,.htm,.docx,.tex,.latex,.rst,.org,.odt,.epub,.txt,.pdf,.dclg,.dclx,.xml" hidden>
 </header>
+<div class="app-menu open-url-pop" id="openUrlPop" hidden role="dialog" aria-label="Open from address">
+  <div class="menu-label">Open from address</div>
+  <label class="open-url-label" for="openUrlInput">Page address</label>
+  <input class="open-url-input" id="openUrlInput" type="url" inputmode="url" autocomplete="url"
+    placeholder="https://example.com/page.html" spellcheck="false">
+  <p class="open-url-hint">Fetches the page and converts it like a local HTML file. Sites that block browser access (CORS) cannot be opened.</p>
+  <div class="open-url-actions">
+    <button type="button" class="iconbtn" id="openUrlCancel">Cancel</button>
+    <button type="button" class="iconbtn open-url-go" id="openUrlGo">Open</button>
+  </div>
+</div>
 <div class="recover-bar" id="recoverBar" role="region" aria-label="Recover unsaved changes" hidden></div>
 
 <div class="fmtbar" id="fmtbar" hidden>
@@ -1284,8 +1403,55 @@
     <span class="fmt-sep"></span>
     <button data-cmd="link" title="Add link"><svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.2 7.8a3 3 0 0 0 4.2 0l1.4-1.4a3 3 0 0 0-4.2-4.2L5.6 3.2"/><path d="M7.8 5.2a3 3 0 0 0-4.2 0L2.2 6.6a3 3 0 0 0 4.2 4.2l1-.9"/></svg></button>
     <button data-cmd="footnote" title="Insert footnote reference">fn</button>
+    <span class="fmt-sep fmt-redact-sep" hidden></span>
+    <button type="button" class="fmt-redact" id="redactBtn" hidden aria-pressed="false"
+      title="Draw a black box over text to remove. Saving burns it into the page image.">Redact</button>
+    <button type="button" class="fmt-redact" id="signBtn" hidden aria-pressed="false" aria-haspopup="menu" aria-expanded="false"
+      title="Place a typed or drawn signature. Saving burns it into the page image.">Sign</button>
+    <button type="button" class="fmt-redact" id="formBtn" hidden aria-haspopup="menu" aria-expanded="false"
+      title="Add a fillable text field, checkbox, or dropdown on this PDF page.">Form</button>
     </div>
-    <button class="fmt-add" id="addBtn" title="Add a new block">+ Add element</button>
+    <button class="fmt-add" id="addBtn" type="button" aria-haspopup="menu" aria-expanded="false"
+      title="Insert content on this page">Insert</button>
+  </div>
+</div>
+<div class="app-menu sign-pop" id="signPop" hidden role="menu" aria-label="Signature">
+  <div class="menu-label">Signature</div>
+  <button type="button" data-sign-kind="typed" role="menuitem">Type name</button>
+  <button type="button" data-sign-kind="ink" role="menuitem">Draw</button>
+</div>
+<div class="app-menu sign-pop" id="formPop" hidden role="menu" aria-label="Add form field">
+  <div class="menu-label">Form field</div>
+  <button type="button" data-form-add="text" role="menuitem">Text field</button>
+  <button type="button" data-form-add="checkbox" role="menuitem">Checkbox</button>
+  <button type="button" data-form-add="choice" role="menuitem">Dropdown</button>
+</div>
+<div class="app-menu sign-pop" id="pageCtxMenu" hidden role="menu" aria-label="Place on page">
+  <div class="menu-label ctx-pdf-only" id="pageCtxFormLabel">Form</div>
+  <button type="button" data-ctx="form-text" class="ctx-pdf-only" role="menuitem">Text field</button>
+  <button type="button" data-ctx="form-checkbox" class="ctx-pdf-only" role="menuitem">Checkbox</button>
+  <button type="button" data-ctx="form-choice" class="ctx-pdf-only" role="menuitem">Dropdown</button>
+  <div class="sep ctx-pdf-only" id="pageCtxFormSep"></div>
+  <div class="menu-label ctx-place-only" id="pageCtxContentLabel">Content</div>
+  <button type="button" data-ctx="paragraph" class="ctx-place-only" role="menuitem">Text</button>
+  <button type="button" data-ctx="heading" class="ctx-place-only" role="menuitem">Heading</button>
+  <button type="button" data-ctx="list" class="ctx-place-only" role="menuitem">List</button>
+  <button type="button" data-ctx="drawing" class="ctx-place-only" role="menuitem">Drawing</button>
+  <div class="sep ctx-form-only" hidden></div>
+  <div class="menu-label ctx-form-only" hidden>Field</div>
+  <button type="button" data-ctx="edit-form" class="ctx-form-only" hidden role="menuitem">Rename</button>
+  <button type="button" data-ctx="delete-form" class="ctx-form-only" hidden role="menuitem">Delete</button>
+</div>
+<div class="ink-pad-modal" id="inkPadModal" hidden>
+  <div class="ink-pad-dialog" role="dialog" aria-modal="true" aria-labelledby="inkPadTitle">
+    <h3 id="inkPadTitle">Draw your signature</h3>
+    <p>Draw with the mouse or finger, then place it on the page.</p>
+    <canvas id="inkPadCanvas" width="400" height="160" aria-label="Signature drawing pad"></canvas>
+    <div class="ink-pad-actions">
+      <button type="button" id="inkPadClear">Clear</button>
+      <button type="button" id="inkPadCancel">Cancel</button>
+      <button type="button" class="primary" id="inkPadUse">Use signature</button>
+    </div>
   </div>
 </div>
 
@@ -1365,22 +1531,31 @@
 </div>
 <div class="edit-hint" id="editHint" role="status">Editing — click any text to change it, or click empty page space to place text or a drawing anywhere on the grid. Click a drawing to edit it. Double-click blank page space to start or stop editing. Save when done.</div>
 <div class="saved-toast" id="savedToast" role="status" aria-live="polite">Saved</div>
-<div class="addmenu" id="addMenu" hidden>
-  <button data-add="heading">Heading</button>
-  <button data-add="paragraph">Paragraph</button>
-  <button data-add="list">List</button>
-  <button data-add="tabs">Tabs</button>
-  <button data-add="accordion">Accordion</button>
-  <button data-add="table">Table</button>
-  <button data-add="image">Image</button>
-  <button data-add="drawing">Drawing</button>
-  <button data-add="footnote">Footnote</button>
+<div class="app-menu addmenu" id="addMenu" hidden role="menu" aria-label="Insert">
+  <div class="menu-label">Content</div>
+  <button type="button" data-add="paragraph" role="menuitem">Text</button>
+  <button type="button" data-add="heading" role="menuitem">Heading</button>
+  <button type="button" data-add="list" role="menuitem">List</button>
+  <button type="button" data-add="drawing" role="menuitem">Drawing</button>
+  <button type="button" data-add="image" role="menuitem">Image</button>
+  <div class="sep add-flow-only"></div>
+  <div class="menu-label add-flow-only">Blocks</div>
+  <button type="button" data-add="tabs" class="add-flow-only" role="menuitem">Tabs</button>
+  <button type="button" data-add="accordion" class="add-flow-only" role="menuitem">Accordion</button>
+  <button type="button" data-add="table" class="add-flow-only" role="menuitem">Table</button>
+  <button type="button" data-add="footnote" class="add-flow-only" role="menuitem">Footnote</button>
 </div>
-<div class="grid-add-menu" id="gridAddMenu" hidden>
-  <button data-grid-add="paragraph">Text</button>
-  <button data-grid-add="heading">Heading</button>
-  <button data-grid-add="list">List</button>
-  <button data-grid-add="drawing">Drawing</button>
+<div class="app-menu grid-add-menu" id="gridAddMenu" hidden role="menu" aria-label="Place on page">
+  <div class="menu-label grid-add-pdf-only" hidden>Form</div>
+  <button type="button" data-grid-add="form-text" class="grid-add-pdf-only" hidden role="menuitem">Text field</button>
+  <button type="button" data-grid-add="form-checkbox" class="grid-add-pdf-only" hidden role="menuitem">Checkbox</button>
+  <button type="button" data-grid-add="form-choice" class="grid-add-pdf-only" hidden role="menuitem">Dropdown</button>
+  <div class="sep grid-add-pdf-only" hidden></div>
+  <div class="menu-label">Content</div>
+  <button type="button" data-grid-add="paragraph" role="menuitem">Text</button>
+  <button type="button" data-grid-add="heading" role="menuitem">Heading</button>
+  <button type="button" data-grid-add="list" role="menuitem">List</button>
+  <button type="button" data-grid-add="drawing" role="menuitem">Drawing</button>
 </div>
 <div class="tablemenu" id="tableMenu" hidden>
   <button data-act="add-row-above">Add row above</button>
@@ -1627,6 +1802,41 @@ function resolveLayout() {
 // ============================================================================
 const $ = s => document.querySelector(s);
 const stage = $("#stage"), empty = $("#empty");
+
+// Keep the top menu on-screen: soft keyboards / focus can pan the layout viewport and
+// slide the non-fixed header away. Scroll document chrome back to 0; scroll content only in #stage.
+// When the visual viewport pans (iOS/Android keyboard), translate chrome by offsetTop so it
+// stays in the visible area.
+function keepChromePinned() {
+  if (window.scrollY) window.scrollTo(0, 0);
+  if (document.documentElement.scrollTop) document.documentElement.scrollTop = 0;
+  if (document.body.scrollTop) document.body.scrollTop = 0;
+  const vv = window.visualViewport;
+  const y = vv && Number.isFinite(vv.offsetTop) ? Math.max(0, vv.offsetTop) : 0;
+  document.documentElement.style.setProperty("--vv-top", y ? `${y}px` : "0px");
+}
+function scrollStageChildIntoView(el, { block = "nearest", behavior = "auto" } = {}) {
+  if (!el || !stage) return;
+  keepChromePinned();
+  const er = el.getBoundingClientRect();
+  const sr = stage.getBoundingClientRect();
+  if (!sr.height) return;
+  let delta = 0;
+  if (block === "center") {
+    delta = (er.top + er.height / 2) - (sr.top + sr.height / 2);
+  } else if (er.top < sr.top) {
+    delta = er.top - sr.top - 8;
+  } else if (er.bottom > sr.bottom) {
+    delta = er.bottom - sr.bottom + 8;
+  }
+  if (!delta) return;
+  if (behavior === "smooth" && typeof stage.scrollBy === "function") {
+    stage.scrollBy({ top: delta, behavior: "smooth" });
+  } else {
+    stage.scrollTop += delta;
+  }
+}
+
 let DOC = null, DATASETS = {}, INDEX = { outline: [], entries: [] }, MANIFEST = null, INTEGRITY = [];
 let CACHED_LAYOUT = null, LAST_FXD_BUFFER = null, INTEGRITY_OVERRIDE = false;
 let ASSETS = {}; // in-zip asset path -> blob URL
@@ -1750,12 +1960,20 @@ function normalizeTableStateForDataset(dsKey) {
   }
 }
 
-// snapshot the editable model slice for undo/redo
-function snapshot() { return JSON.stringify({ nodes: DOC.nodes, datasets: DATASETS, meta: DOC.meta, page: DOC.page }); }
+// snapshot the editable model slice for undo/redo (includes pending PDF redaction marks)
+function snapshot() {
+  return JSON.stringify({
+    nodes: DOC.nodes, datasets: DATASETS, meta: DOC.meta, page: DOC.page,
+    redactions: PDF_REDACTIONS,
+    signatures: PDF_SIGNATURES,
+  });
+}
 function restore(snap) {
   const s = JSON.parse(snap);
   DOC.nodes = s.nodes; DATASETS = s.datasets; DOC.meta = s.meta;
   if (s.page !== undefined) DOC.page = s.page;
+  PDF_REDACTIONS = Array.isArray(s.redactions) ? s.redactions.map(normalizeRedaction).filter(Boolean) : [];
+  PDF_SIGNATURES = Array.isArray(s.signatures) ? s.signatures.map(normalizeSignature).filter(Boolean) : [];
 }
 function pushUndo() { scheduleDraft(); CACHED_LAYOUT = null; undoStack.push(snapshot()); if (undoStack.length > 200) undoStack.shift(); redoStack.length = 0; updateHistoryButtons(); }
 function updateHistoryButtons() {
@@ -1843,6 +2061,7 @@ function finishTitleEdit(commit) {
 const IMPORT_EXTENSIONS = new Set([
   "fxd", "zip", "md", "markdown", "html", "htm", "docx", "tex", "latex",
   "rst", "org", "odt", "epub", "txt", "pdf",
+  "dclg", "dclx", "xml",
 ]);
 
 function fileExtension(name) {
@@ -1956,6 +2175,14 @@ function hideIntegrityBlock() {
 
 function finishDocumentLoad() {
   DOC_READY = true;
+  // drafts may carry pending redaction marks in meta until Save bakes them
+  const pending = DOC?.meta?.pendingRedactions;
+  if (DOC?.meta && "pendingRedactions" in DOC.meta) delete DOC.meta.pendingRedactions;
+  PDF_REDACTIONS = Array.isArray(pending) ? pending.map(normalizeRedaction).filter(Boolean) : [];
+  const pendingSigns = DOC?.meta?.pendingSignatures;
+  if (DOC?.meta && "pendingSignatures" in DOC.meta) delete DOC.meta.pendingSignatures;
+  PDF_SIGNATURES = Array.isArray(pendingSigns) ? pendingSigns.map(normalizeSignature).filter(Boolean) : [];
+  setRedactMode(false); setSignMode(false);
   updateIntegrityPill(integrityOk());
   resetPageMeasureCache();
   tableState = {};
@@ -1974,6 +2201,8 @@ function finishDocumentLoad() {
   syncDocumentTitle();
   if (EDITING) setEditing(false);
   updateHistoryButtons();
+  syncRedactChrome();
+  syncToggle();
   reindex();
   renderSidebar();
   render();
@@ -2070,6 +2299,15 @@ async function getRecentBuffer(id) {
 const DRAFT_DELAY_MS = 2500;
 const DRAFT_MAX_BYTES = 100 * 1024 * 1024;
 const DRAFT_MAX_AGE_MS = 30 * 24 * 3600 * 1000;
+let PDF_REDACTIONS = []; // pending marks; burned on save/export (see pdfSafeView)
+let PDF_SIGNATURES = []; // pending typed/ink signatures; burned on save/export
+let REDACT_MODE = false;
+let SIGN_MODE = false;
+let SIGN_NAME = "";
+let SIGN_KIND = "typed"; // "typed" | "ink"
+let SIGN_INK = null; // { strokes: [{ points:[{x,y}], width }], aspect }
+let INK_PAD = null; // live drawing state for the pad modal
+let REDACT_DRAG = null; // { page, x0, y0, el }
 let CLEAN_SNAP = null, DIRTY = false, DRAFT_TIMER = 0, DRAFT_BUSY = false, DRAFT_AGAIN = false, DRAFT_WARNED = false;
 let DOC_KEY = null; // file name the open document came from; keys its draft
 let draftDbPromise = null;
@@ -2291,15 +2529,35 @@ async function packConvertedModel(model) {
 }
 
 // Markdown, HTML, DOCX and PDF convert fully in the browser (fxd-convert.js, no server).
+// DocLang (.dclg/.dclx) imports via fxd-doclang.js (Phase B).
 // Other formats (LaTeX, RST, Org, ODT, EPUB) need the optional local Pandoc API.
+function isDoclangFile(name) {
+  const ext = fileExtension(name);
+  return ext === "dclg" || ext === "dclx" || ext === "xml";
+}
 function canConvertInBrowser(name) {
+  if (isDoclangFile(name)) return !!(window.FxdDoclang && window.FxdDoclang.import);
   return !!(window.FxdConvert && window.FxdConvert.canConvert(name));
 }
 
 // Things the user should know about the last conversion (e.g. "scanned PDF: no text layer").
 let CONVERT_NOTES = [];
 
+async function convertDoclangInBrowser(file) {
+  if (!window.FxdDoclang?.import) throw new Error("DocLang import is unavailable in this build");
+  const buf = new Uint8Array(await file.arrayBuffer());
+  const model = await window.FxdDoclang.import(buf, { filename: file.name });
+  CONVERT_NOTES = Array.isArray(model.warnings) ? model.warnings.filter(Boolean) : [];
+  if (model.index) INDEX = model.index;
+  return packConvertedModel({
+    document: model.document,
+    datasets: model.datasets,
+    assets: model.assets,
+  });
+}
+
 async function convertInBrowser(file) {
+  if (isDoclangFile(file.name)) return convertDoclangInBrowser(file);
   const model = await window.FxdConvert.convertToModel(file, {
     onProgress: (done, total) => { if (total > 1) showToast(`Converting PDF… page ${done}/${total}`, 60000); },
   });
@@ -2317,6 +2575,7 @@ async function convertToFxd(file) {
       browserError = e; // fall through to the API when one is reachable
     }
   }
+  if (isDoclangFile(file.name)) throw browserError || new Error("DocLang import failed");
   try {
     return await convertViaApi(file);
   } catch (e) {
@@ -2357,6 +2616,90 @@ async function convertViaApi(file) {
     throw new Error(msg || `Conversion failed (${res.status})`);
   }
   return res.arrayBuffer();
+}
+
+// ---- Open from address (user-initiated http(s) → same HTML→FXD path as a local .html) ----
+function hideOpenUrlPop() {
+  const pop = $("#openUrlPop");
+  if (pop) pop.hidden = true;
+  const btn = $("#openUrlBtn");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+function showOpenUrlPop() {
+  const btn = $("#openUrlBtn"), pop = $("#openUrlPop"), input = $("#openUrlInput");
+  if (!btn || !pop) return;
+  hideRecentMenu();
+  closeAllDropdowns();
+  const r = btn.getBoundingClientRect();
+  pop.hidden = false;
+  btn.setAttribute("aria-expanded", "true");
+  pop.style.left = Math.max(8, Math.min(window.innerWidth - 380, r.left)) + "px";
+  pop.style.top = (r.bottom + 6) + "px";
+  if (input) {
+    input.value = input.value || "";
+    requestAnimationFrame(() => { try { input.focus(); input.select(); } catch {} });
+  }
+}
+function filenameFromUrl(u) {
+  try {
+    const path = (u.pathname || "/").replace(/\/+$/, "");
+    const base = path.split("/").pop() || "";
+    if (base && /\.[a-z0-9]{1,8}$/i.test(base)) return base.replace(/[^\w.-]+/g, "_").slice(0, 120);
+    const host = (u.hostname || "page").replace(/[^\w.-]+/g, "_");
+    return `${host || "page"}.html`;
+  } catch {
+    return "page.html";
+  }
+}
+function parseOpenAddress(raw) {
+  const text = String(raw || "").trim();
+  if (!text) throw new Error("Paste an http(s) address first.");
+  let u;
+  try { u = new URL(text); } catch {
+    try { u = new URL(`https://${text}`); } catch { throw new Error("That does not look like a valid address."); }
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") {
+    throw new Error("Only http and https addresses can be opened.");
+  }
+  return u;
+}
+async function openFromAddress(raw) {
+  let u;
+  try { u = parseOpenAddress(raw); }
+  catch (e) { showToast(e.message || "Invalid address", 3200); return; }
+  if (OPENING_FILE && Date.now() - OPENING_FILE < OPEN_WATCHDOG_MS) {
+    showToast("Still opening the previous file — try again in a moment.", 3000);
+    return;
+  }
+  hideOpenUrlPop();
+  showToast(`Fetching ${u.hostname}…`, 60000);
+  let res;
+  try {
+    res = await fetch(u.href, { method: "GET", mode: "cors", credentials: "omit", redirect: "follow" });
+  } catch (e) {
+    // Browsers collapse CORS failures and network errors into TypeError / Failed to fetch.
+    console.warn("Open from address failed", e);
+    showToast("This site blocked the request (CORS) or is unreachable.", 5000);
+    return;
+  }
+  if (!res.ok) {
+    showToast(`Could not load that page (${res.status}).`, 4000);
+    return;
+  }
+  const ctype = (res.headers.get("content-type") || "").toLowerCase();
+  if (ctype && !/text\/html|application\/xhtml\+xml|text\/plain|application\/octet-stream/i.test(ctype)) {
+    showToast("That address did not return an HTML page.", 4000);
+    return;
+  }
+  const buf = await res.arrayBuffer();
+  if (buf.byteLength > LIMITS.importBytes) {
+    showToast(`That page is ${Math.round(buf.byteLength / MB)} MB; the limit is ${LIMITS.importBytes / MB} MB.`, 6000);
+    return;
+  }
+  let name = filenameFromUrl(u);
+  if (!/\.(html|htm)$/i.test(name)) name = name.replace(/\.[^.]+$/, "") + ".html";
+  const file = new File([buf], name, { type: "text/html" });
+  await openFile(file);
 }
 
 let OPENING_FILE = 0; // start time (ms) of the open in progress, 0 when idle
@@ -2568,7 +2911,7 @@ function newDocument() {
   reindex();
   renderSidebar();
   VIEW = "reflow"; syncToggle();
-  DOC_KEY = null; markClean();
+  PDF_REDACTIONS = []; PDF_SIGNATURES = []; DOC_KEY = null; markClean();
   setEditing(true);
   // focus the title heading for immediate editing
   const focusTitle = () => {
@@ -2626,7 +2969,7 @@ function newBlankPage() {
   renderSidebar();
   VIEW = "page";
   syncToggle();
-  DOC_KEY = null; markClean();
+  PDF_REDACTIONS = []; PDF_SIGNATURES = []; DOC_KEY = null; markClean();
   setEditing(true);
 }
 
@@ -2808,7 +3151,10 @@ function editableLabel(n) {
   const textPreview = (Array.isArray(n.content) ? n.content.map(r => r.text || "").join("") : "").slice(0, 40);
   return textPreview ? `${typeLabel}: ${textPreview}` : typeLabel;
 }
-function editable(n) { return EDITING && VIEW !== "structure" ? ` contenteditable="true" data-edit="${n.id}" aria-label="${esc(editableLabel(n))}"` : ""; }
+function editable(n) {
+  return EDITING && VIEW !== "structure" && VIEW !== "doclang" && VIEW !== "source"
+    ? ` contenteditable="true" data-edit="${n.id}" aria-label="${esc(editableLabel(n))}"` : "";
+}
 function alignStyle(n) { const a = safeAlign(n.align); return a ? ` style="text-align:${a}"` : ""; }
 function renderNode(n) {
   switch (n.type) {
@@ -3160,7 +3506,7 @@ function isPdfFacsimile() {
 }
 /** One positioned line of text from an imported PDF (editable in place). */
 function isPdfTextNode(n) {
-  return n?.type === "paragraph" && !!n.pdf && n.placement?.mode === "fixed";
+  return n?.type === "paragraph" && !!n.pdf && !n.pdf.form && n.placement?.mode === "fixed";
 }
 // Font substitutes for the PDF fonts people actually meet, in the order a browser should try them.
 const PDF_FONT_STACKS = [
@@ -3557,8 +3903,24 @@ function placedBoundsPt(n, g) {
   return { x: p.x || 0, y: p.y || 0, w: p.w || 100, h: p.h != null ? p.h : 100, col: null, span: null };
 }
 // Snap a node into the column grid. Legacy fixed nodes migrate to grid placement
-// the first time they are moved or resized.
+// the first time they are moved or resized — except AcroForm fields, which stay fixed.
+function commitFixedPlacement(node, page, x, y, w, h) {
+  node.placement = {
+    mode: "fixed",
+    page,
+    x: Math.round(x * 100) / 100,
+    y: Math.round(y * 100) / 100,
+    w: Math.round(Math.max(8, w) * 100) / 100,
+    h: Math.round(Math.max(10, h) * 100) / 100,
+  };
+}
 function commitGridPlacement(node, g, page, col, span, y, h) {
+  if (isPdfFormNode(node)) {
+    const x = gridColX(g, col);
+    const w = gridSpanW(g, span);
+    commitFixedPlacement(node, page, x, y, w, h != null ? h : (node.placement?.h || 22));
+    return;
+  }
   col = Math.max(0, Math.min(col, g.cols - 1));
   span = Math.max(1, Math.min(span, g.cols - col));
   const placement = { mode: "grid", page, col, colSpan: span, y: Math.round(y * 100) / 100 };
@@ -4205,6 +4567,25 @@ function renderGridItem(n, g, pxPerPt, displayScale, opts = {}) {
   const selected = EDITING && GRID_SELECTED === n.id ? " is-selected" : "";
   const drawing = EDITING && DRAW_ACTIVE === n.id ? " is-drawing" : "";
   const facsimile = isFullBleedPageImage(n);
+  if (isPdfFormNode(n)) {
+    const f = n.pdf.form, p = n.placement;
+    const left = p.x * pxPerPt, top = p.y * pxPerPt, w = p.w * pxPerPt, h = p.h * pxPerPt;
+    let control = "";
+    if (f.kind === "checkbox") {
+      control = `<label style="display:flex;align-items:center;gap:4px;height:100%;padding:0 4px;font:12px sans-serif">`
+        + `<input type="checkbox" data-form-id="${esc(n.id)}" ${f.value ? "checked" : ""} ${EDITING ? "" : "disabled"}>`
+        + `<span>${esc(f.name || "Check")}</span></label>`;
+    } else if (f.kind === "choice" && Array.isArray(f.options) && f.options.length) {
+      control = `<select data-form-id="${esc(n.id)}" ${EDITING ? "" : "disabled"}>`
+        + `<option value="">${esc(f.name || "Choose…")}</option>`
+        + f.options.map(o => `<option value="${esc(o)}" ${String(f.value) === String(o) ? "selected" : ""}>${esc(o)}</option>`).join("")
+        + `</select>`;
+    } else {
+      control = `<input type="text" data-form-id="${esc(n.id)}" value="${esc(f.value ?? "")}" placeholder="${esc(f.name || "")}" ${EDITING ? "" : "readonly"}>`;
+    }
+    const chrome = EDITING ? gridItemChrome({ ...n, type: "vector" }) : "";
+    return `<div class="grid-item pdf-form-item${selected}" data-grid-id="${esc(n.id)}" style="left:${left}px;top:${top}px;width:${w}px;height:${h}px">${control}${chrome}</div>`;
+  }
   if (isPdfTextNode(n)) {
     const t = renderPdfTextItem(n, pxPerPt, !!opts.lifted);
     const cls = `grid-item pdf-text-item${t.edited ? " is-edited" : ""}${selected}`;
@@ -4233,13 +4614,17 @@ function renderGridLayer(pageIdx, drawPageW, drawPageH, pxPerPt, displayScale, p
   const items = placedNodes(pageIdx).map(n => renderGridItem(n, g, pxPerPt, displayScale)).join("");
   const guides = EDITING ? gridGuidesSvg(g) : "";
   const hint = EDITING && pageIsEmpty && !items
-    ? `<div class="grid-empty-hint">Click anywhere to add text or a drawing</div>` : "";
-  return `<div class="grid-layer${EDITING ? " editing" : ""}" data-grid-page="${pageIdx}" style="width:${drawPageW}px;height:${drawPageH}px">${guides}${hint}${items}<div class="grid-ghost" hidden></div></div>`;
+    ? `<div class="grid-empty-hint">${isPdfFacsimile()
+      ? "Click here or use Form / Insert to add a field, text, or drawing"
+      : "Click anywhere to add text or a drawing"}</div>` : "";
+  const redacts = renderRedactionOverlays(pageIdx, pxPerPt);
+  return `<div class="grid-layer${EDITING ? " editing" : ""}" data-grid-page="${pageIdx}" style="width:${drawPageW}px;height:${drawPageH}px">${guides}${hint}${items}${redacts}<div class="grid-ghost" hidden></div></div>`;
 }
 
 // ---- grid layer interactions --------------------------------------------------
 let GRID_PENDING_FOCUS = null; // node id to focus after the next page render
 let GRID_PENDING_SCROLL = null; // node id to scroll into view after the next page render
+let GRID_PENDING_FORM_FOCUS = null; // form control to focus after create
 
 function pageIndexOf(pageEl) {
   return [...stage.querySelectorAll(".page")].indexOf(pageEl);
@@ -4299,7 +4684,7 @@ function hideGridAddMenu(clearPending = true) {
 }
 // New elements on an imported PDF page start wider (the page has no margins to fill).
 function gridDefaultSpan(g, col) { return Math.min(isPdfFacsimile() ? 3 : 2, g.cols - col); }
-// A spot on the page the user is currently looking at (for the toolbar "+ Add element").
+// A spot on the page the user is currently looking at (for toolbar Insert).
 function visiblePagePoint() {
   const g = gridGeometry();
   const pages = [...stage.querySelectorAll(".page")];
@@ -4329,9 +4714,32 @@ function openGridAddMenuAt(e, pageEl) {
     showGridGhost(layer, g, gridColX(g, col), Math.min(pt.y, g.pageH - 60), gridSpanW(g, span), 48);
   }
   const m = $("#gridAddMenu");
+  const pdfOnly = isPdfFacsimile();
+  m.querySelectorAll(".grid-add-pdf-only").forEach(el => { el.hidden = !pdfOnly; });
+  hideInsertMenu();
+  hideSignPop();
+  hideFormPop();
+  hidePageCtxMenu();
   m.hidden = false;
-  m.style.left = Math.min(e.clientX + 2, window.innerWidth - 150) + "px";
-  m.style.top = Math.min(e.clientY + 2, window.innerHeight - 190) + "px";
+  positionAppMenu(m, e.clientX + 2, e.clientY + 2);
+}
+// Keep popovers fully on-screen (flip above the pointer when near the bottom).
+function positionAppMenu(m, clientX, clientY) {
+  if (!m) return;
+  m.style.left = "0px";
+  m.style.top = "0px";
+  const mw = Math.max(m.offsetWidth || 168, 168);
+  const mh = Math.max(m.offsetHeight || 200, 40);
+  const pad = 8;
+  let left = clientX;
+  let top = clientY;
+  if (left + mw > window.innerWidth - pad) left = window.innerWidth - mw - pad;
+  if (left < pad) left = pad;
+  if (top + mh > window.innerHeight - pad) top = clientY - mh;
+  if (top < pad) top = pad;
+  if (top + mh > window.innerHeight - pad) top = Math.max(pad, window.innerHeight - mh - pad);
+  m.style.left = left + "px";
+  m.style.top = top + "px";
 }
 // ---- free-space placement ------------------------------------------------------
 // New elements must not land on top of existing content. We build a coarse occupancy
@@ -4492,12 +4900,91 @@ function commitGridNode(kind, node) {
 }
 // Add an element exactly where the user pointed (text elements; the click chose the spot).
 function gridAddElementAt(kind, page, pt) {
+  if (String(kind).startsWith("form-")) {
+    gridAddFormAt(kind.slice(5), page, pt);
+    return;
+  }
   const g = gridGeometry();
   const col = gridColFromX(g, pt.x);
   const span = gridDefaultSpan(g, col);
   const y = Math.max(0, Math.min(pt.y, g.pageH - 48));
   pushUndo();
   commitGridNode(kind, makeGridNode(kind, g, { page, col, span, y, h: kind === "drawing" ? 180 : null }));
+}
+function makeFormNode(kind, page, box, name, options) {
+  const formKind = kind === "checkbox" ? "checkbox" : kind === "choice" ? "choice" : "text";
+  const form = { kind: formKind, name: name || (formKind === "checkbox" ? "Check" : formKind === "choice" ? "Choice" : "Field"), value: formKind === "checkbox" ? false : "" };
+  if (formKind === "choice") form.options = (options && options.length ? options : ["Yes", "No", "Maybe"]);
+  const label = formKind === "checkbox" ? "No" : "";
+  return {
+    id: newId("form"),
+    type: "paragraph",
+    content: [{ type: "text", text: label }],
+    placement: { mode: "fixed", page, x: box.x, y: box.y, w: box.w, h: box.h },
+    pdf: { form },
+  };
+}
+// Unique default labels so adding Field / Check / Choice never needs a blocking prompt.
+function nextFormName(formKind) {
+  const base = formKind === "checkbox" ? "Check" : formKind === "choice" ? "Choice" : "Field";
+  const used = new Set((DOC?.nodes || []).filter(isPdfFormNode).map(n => String(n.pdf?.form?.name || "")));
+  if (!used.has(base)) return base;
+  for (let i = 2; i < 1000; i++) {
+    const cand = `${base} ${i}`;
+    if (!used.has(cand)) return cand;
+  }
+  return `${base} ${Date.now()}`;
+}
+// Instant create — no window.prompt. Rename later via right-click or double-click.
+function gridAddFormAt(kind, page, pt, opts = {}) {
+  const g = gridGeometry();
+  const formKind = kind === "checkbox" ? "checkbox" : kind === "choice" ? "choice" : "text";
+  const name = (opts.name && String(opts.name).trim().slice(0, 80)) || nextFormName(formKind);
+  const options = formKind === "choice"
+    ? (opts.options && opts.options.length ? opts.options : ["Yes", "No", "Maybe"])
+    : null;
+  const w = formKind === "checkbox" ? 88 : 160;
+  const h = formKind === "checkbox" ? 18 : 22;
+  // Keep toolbar-created fields below the sticky chrome; context-menu uses the pointer.
+  const yFloor = opts.fromToolbar ? Math.max(FREE_EDGE, 56) : FREE_EDGE;
+  const x = Math.max(0, Math.min(pt.x, g.pageW - w));
+  const y = Math.max(yFloor, Math.min(pt.y, g.pageH - h));
+  pushUndo();
+  const node = makeFormNode(formKind, page, { x, y, w, h }, name, options);
+  DOC.nodes.push(node);
+  GRID_SELECTED = node.id;
+  GRID_PENDING_SCROLL = node.id;
+  GRID_PENDING_FORM_FOCUS = node.id;
+  GRID_ADD_PENDING = null;
+  hideGridAddMenu();
+  hidePageCtxMenu();
+  hideInsertMenu();
+  scheduleDraft();
+  reindex(); renderSidebar(); render();
+  toastText(`Added “${name}” — type to fill; right-click or double-click to rename`, 2400);
+}
+function editPdfFormMeta(id) {
+  const n = DOC.nodes.find(x => x.id === id && isPdfFormNode(x));
+  if (!n) return;
+  const f = n.pdf.form;
+  if (f.kind === "choice") {
+    const cur = `${f.name || "Choice"}: ${(f.options || []).join(", ")}`;
+    const asked = prompt("Field name and options (name: opt1, opt2, …):", cur);
+    if (asked == null) return;
+    const parts = String(asked).split(":");
+    pushUndo();
+    f.name = (parts[0] || f.name || "Choice").trim().slice(0, 80) || "Choice";
+    const opts = (parts.slice(1).join(":") || (f.options || []).join(", ")).split(",").map(s => s.trim()).filter(Boolean);
+    if (opts.length) f.options = opts;
+    if (f.value && !f.options.includes(f.value)) f.value = "";
+  } else {
+    const asked = prompt("Field name:", f.name || (f.kind === "checkbox" ? "Check" : "Field"));
+    if (asked == null) return;
+    pushUndo();
+    f.name = String(asked).trim().slice(0, 80) || f.name;
+  }
+  scheduleDraft();
+  render();
 }
 // Add an element in the nearest free gap near `pt` so it never covers existing content.
 function gridAddElementFree(kind, page, pt) {
@@ -4557,7 +5044,7 @@ function wireGridLayers() {
     GRID_PENDING_SCROLL = null;
     requestAnimationFrame(() => {
       const el = stage.querySelector(`.grid-item[data-grid-id="${CSS.escape(sid)}"]`);
-      if (el && el.scrollIntoView) el.scrollIntoView({ block: "center", behavior: "smooth" });
+      if (el) scrollStageChildIntoView(el, { block: "center", behavior: "smooth" });
     });
   }
   if (GRID_PENDING_FOCUS) {
@@ -4566,6 +5053,16 @@ function wireGridLayers() {
     requestAnimationFrame(() => {
       const el = stage.querySelector(`.grid-item [data-edit="${CSS.escape(id)}"], .grid-item li[data-list="${CSS.escape(id)}"]`);
       if (el) { el.focus(); placeCaretEnd(el); }
+    });
+  }
+  if (GRID_PENDING_FORM_FOCUS) {
+    const id = GRID_PENDING_FORM_FOCUS;
+    GRID_PENDING_FORM_FOCUS = null;
+    requestAnimationFrame(() => {
+      const el = stage.querySelector(`[data-form-id="${CSS.escape(id)}"]`);
+      if (!el) return;
+      el.focus();
+      if (typeof el.select === "function" && el.type === "text") el.select();
     });
   }
 }
@@ -4636,22 +5133,33 @@ function onGridDragMove(e) {
   if (d.kind === "move") {
     const newX = d.orig.x + dx;
     d.y = Math.max(0, Math.min(d.g.pageH - 24, d.orig.y + dy));
+    d.x = Math.max(0, Math.min(d.g.pageW - 24, newX));
     d.col = Math.max(0, Math.min(d.g.cols - d.span, gridNearestCol(d.g, newX)));
     d.item.style.left = `${newX * k}px`;
     d.item.style.top = `${d.y * k}px`;
-    showGridGhost(d.layer, d.g, gridColX(d.g, d.col), d.y, gridSpanW(d.g, d.span), d.hPt, k);
+    if (isPdfFormNode(d.node)) {
+      showGridGhost(d.layer, d.g, d.x, d.y, d.orig.w, d.hPt, k);
+    } else {
+      showGridGhost(d.layer, d.g, gridColX(d.g, d.col), d.y, gridSpanW(d.g, d.span), d.hPt, k);
+    }
   } else {
     if (d.handle === "e" || d.handle === "se") {
-      const wRaw = Math.max(d.g.colW * 0.6, d.orig.w + dx);
+      const minW = isPdfFormNode(d.node) ? 16 : d.g.colW * 0.6;
+      const wRaw = Math.max(minW, d.orig.w + dx);
+      d.w = wRaw;
       d.span = Math.max(1, Math.min(d.g.cols - d.col, gridSpanFromW(d.g, wRaw)));
       d.item.style.width = `${wRaw * k}px`;
     }
     if (d.handle === "s" || d.handle === "se") {
-      d.h = Math.max(24, (d.orig.h != null ? d.orig.h : 100) + dy);
+      d.h = Math.max(isPdfFormNode(d.node) ? 12 : 24, (d.orig.h != null ? d.orig.h : 100) + dy);
       d.item.style.height = `${d.h * k}px`;
     }
     const hGhost = d.h != null ? d.h : d.item.getBoundingClientRect().height / k;
-    showGridGhost(d.layer, d.g, gridColX(d.g, d.col), d.orig.y, gridSpanW(d.g, d.span), hGhost, k);
+    if (isPdfFormNode(d.node)) {
+      showGridGhost(d.layer, d.g, d.orig.x, d.orig.y, d.w != null ? d.w : d.orig.w, hGhost, k);
+    } else {
+      showGridGhost(d.layer, d.g, gridColX(d.g, d.col), d.orig.y, gridSpanW(d.g, d.span), hGhost, k);
+    }
   }
 }
 function endGridDrag() {
@@ -4664,9 +5172,17 @@ function endGridDrag() {
   hideGridGhost();
   if (!d.moved) return; // click without drag: nothing changed, no re-render
   pushUndo();
-  const keepH = d.kind === "resize" ? d.h : (d.node.placement?.h != null ? d.node.placement.h : (d.node.type === "vector" ? d.hPt : null));
-  const y = d.kind === "move" ? d.y : d.orig.y;
-  commitGridPlacement(d.node, d.g, d.page, d.col, d.span, y, keepH);
+  if (isPdfFormNode(d.node)) {
+    const x = d.kind === "move" ? (d.x != null ? d.x : d.orig.x) : d.orig.x;
+    const y = d.kind === "move" ? d.y : d.orig.y;
+    const w = d.kind === "resize" && d.w != null ? d.w : d.orig.w;
+    const h = d.kind === "resize" && d.h != null ? d.h : (d.node.placement?.h ?? d.orig.h ?? 22);
+    commitFixedPlacement(d.node, d.page, x, y, w, h);
+  } else {
+    const keepH = d.kind === "resize" ? d.h : (d.node.placement?.h != null ? d.node.placement.h : (d.node.type === "vector" ? d.hPt : null));
+    const y = d.kind === "move" ? d.y : d.orig.y;
+    commitGridPlacement(d.node, d.g, d.page, d.col, d.span, y, keepH);
+  }
   render();
 }
 
@@ -4726,8 +5242,43 @@ function endDrawDrag() {
 }
 
 // delegated pointer handling for the page grid (registered once)
+
+function changeFormValue(id, value) {
+  const n = DOC.nodes.find(x => x.id === id && isPdfFormNode(x));
+  if (!n) return;
+  pushUndo();
+  n.pdf.form.value = n.pdf.form.kind === "checkbox" ? !!value : value;
+  n.content = [{ type: "text", text: n.pdf.form.kind === "checkbox" ? (value ? "Yes" : "No") : String(value || "") }];
+  scheduleDraft();
+}
+stage.addEventListener("change", e => {
+  const el = e.target.closest("[data-form-id]");
+  if (!el || !EDITING) return;
+  const id = el.dataset.formId;
+  if (el.type === "checkbox") changeFormValue(id, el.checked);
+  else changeFormValue(id, el.value);
+});
+stage.addEventListener("input", e => {
+  const el = e.target.closest("input[type='text'][data-form-id]");
+  if (!el || !EDITING) return;
+  // live-update without a push per keystroke: mark dirty via schedule only after blur/change
+  const n = DOC.nodes.find(x => x.id === el.dataset.formId && isPdfFormNode(x));
+  if (!n) return;
+  n.pdf.form.value = el.value;
+  n.content = [{ type: "text", text: el.value }];
+  scheduleDraft();
+});
+stage.addEventListener("pointerdown", e => {
+  if (!EDITING || VIEW !== "page" || !DOC || !isPdfFacsimile()) return;
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  const page = e.target.closest(".page");
+  if (!page || e.target.closest("button, a, .fmtbar, #gridAddMenu, input, textarea, select, .pdf-form-item")) return;
+  if (SIGN_MODE) { e.preventDefault(); placeSignatureAt(page, e.clientX, e.clientY); return; }
+  if (REDACT_MODE) beginRedactDrag(e, page);
+}, { passive: false });
 stage.addEventListener("mousedown", e => {
   if (!EDITING || VIEW !== "page" || !DOC || e.button !== 0) return;
+  if (REDACT_MODE && isPdfFacsimile()) return; // pointerdown owns redact drags
   if (e.target.closest(".draw-toolbar-float")) return;
   if (e.target.closest("[data-draw-text]")) return;
   // pressing anywhere else first saves a text / label that is still being typed
@@ -4763,8 +5314,13 @@ stage.addEventListener("mousedown", e => {
     // click only deselect instead of opening the add chooser
     if (item.classList.contains("pdf-text-item")) { if (GRID_SELECTED) setGridSelection(null); return; }
     if (GRID_SELECTED !== id) setGridSelection(id);
-    // vector elements have no text caret: grab anywhere to move them
     const node = findPlacedNode(id);
+    // form fields: click chrome to select/move; inputs keep their own focus
+    if (isPdfFormNode(node)) {
+      if (!e.target.closest("input, select, textarea, label")) startGridMove(e, item);
+      return;
+    }
+    // vector elements have no text caret: grab anywhere to move them
     if (node?.type === "vector" && DRAW_ACTIVE !== id) { startGridMove(e, item); return; }
     return; // text elements: let the caret land in the contenteditable
   }
@@ -4781,6 +5337,75 @@ stage.addEventListener("mousedown", e => {
   }
   openGridAddMenuAt(e, page);
 });
+
+// Right-click context menu: add form fields (and text/drawing) at the pointer.
+let PAGE_CTX = null; // { page, x, y, formId? }
+function hidePageCtxMenu() {
+  const m = $("#pageCtxMenu");
+  if (m) m.hidden = true;
+  PAGE_CTX = null;
+}
+function showPageCtxMenu(clientX, clientY, opts = {}) {
+  const m = $("#pageCtxMenu");
+  if (!m) return;
+  const pdf = isPdfFacsimile();
+  const onForm = !!opts.formId;
+  m.querySelectorAll(".ctx-pdf-only").forEach(el => { el.hidden = !pdf || onForm; });
+  m.querySelectorAll(".ctx-place-only").forEach(el => { el.hidden = onForm; });
+  m.querySelectorAll(".ctx-form-only").forEach(el => { el.hidden = !onForm; });
+  hideGridAddMenu();
+  hideSignPop();
+  hideFormPop();
+  hideInsertMenu();
+  m.hidden = false;
+  positionAppMenu(m, clientX, clientY);
+}
+stage.addEventListener("contextmenu", e => {
+  if (!EDITING || VIEW !== "page" || !DOC) return;
+  const page = e.target.closest(".page");
+  if (!page) return;
+  if (e.target.closest(".fmtbar, #gridAddMenu, #addMenu, #signPop, #formPop, #inkPadModal, .draw-toolbar-float")) return;
+  e.preventDefault();
+  const formItem = e.target.closest(".pdf-form-item");
+  if (formItem) {
+    PAGE_CTX = { formId: formItem.dataset.gridId };
+    showPageCtxMenu(e.clientX, e.clientY, { formId: formItem.dataset.gridId });
+    return;
+  }
+  const pt = pagePt(page, e.clientX, e.clientY);
+  PAGE_CTX = { page: pageIndexOf(page), x: pt.x, y: pt.y };
+  showPageCtxMenu(e.clientX, e.clientY);
+}, { capture: true });
+function placeCtxContent(kind, ctx) {
+  if (isPdfFacsimile()) {
+    if (kind === "drawing") gridAddElementFree(kind, ctx.page, { x: ctx.x, y: ctx.y });
+    else gridAddElementAt(kind, ctx.page, { x: ctx.x, y: ctx.y });
+  } else {
+    addBlock(kind, flowAnchorAtPagePoint(ctx.page, { x: ctx.x, y: ctx.y }));
+  }
+}
+$("#pageCtxMenu")?.addEventListener("click", e => {
+  const btn = e.target.closest("[data-ctx]");
+  if (!btn || !PAGE_CTX) return;
+  e.stopPropagation();
+  const act = btn.dataset.ctx;
+  const ctx = PAGE_CTX;
+  hidePageCtxMenu();
+  if (act === "edit-form" && ctx.formId) { editPdfFormMeta(ctx.formId); return; }
+  if (act === "delete-form" && ctx.formId) { deleteGridNode(ctx.formId); return; }
+  if (String(act).startsWith("form-")) {
+    gridAddFormAt(act.slice(5), ctx.page, { x: ctx.x, y: ctx.y });
+    return;
+  }
+  if (act === "paragraph" || act === "heading" || act === "list" || act === "drawing") {
+    placeCtxContent(act, ctx);
+  }
+});
+document.addEventListener("mousedown", e => {
+  if (e.target.closest("#pageCtxMenu")) return;
+  hidePageCtxMenu();
+});
+
 stage.addEventListener("dblclick", e => {
   if (!EDITING || VIEW !== "page" || !DOC) return;
   const activeDraw = e.target.closest(".flow-draw.is-drawing, .grid-item.is-drawing");
@@ -4792,6 +5417,11 @@ stage.addEventListener("dblclick", e => {
   const item = e.target.closest(".grid-item");
   if (item) {
     const node = findPlacedNode(item.dataset.gridId);
+    if (isPdfFormNode(node)) {
+      e.preventDefault();
+      editPdfFormMeta(node.id);
+      return;
+    }
     if (node?.type === "vector" && DRAW_ACTIVE !== node.id) {
       e.preventDefault();
       GRID_SELECTED = node.id;
@@ -4932,8 +5562,10 @@ function render() {
     return;
   }
   syncDocumentTitle();
+  syncToggle();
   stage.classList.toggle("reflow", VIEW === "reflow");
   if (VIEW === "structure") return renderStructure();
+  if (VIEW === "doclang") return renderDoclang();
   if (VIEW === "source") return renderSource();
 
   const bodyHtml = (isPdfFacsimile() ? renderPdfReflow() : "")
@@ -5177,6 +5809,62 @@ function renderStructure() {
     });
   }
   stage.innerHTML = `<div class="tree"${docZoomStyle()}>${lines.join("\n")}</div>`;
+}
+
+// ---- DocLang view: read-only XML of the live document (same converter as Export) ----
+let DOCLANG_VIEW_GEN = 0;
+async function renderDoclang() {
+  const gen = ++DOCLANG_VIEW_GEN;
+  stage.innerHTML = `
+    <div class="source"${docZoomStyle()}>
+      <div class="source-bar">
+        <span class="source-hint">DocLang XML for the open document (read-only). Refresh after edits; Export ▾ → DocLang downloads a .dclx package.</span>
+        <span class="source-actions">
+          <button class="iconbtn" type="button" id="doclangRefresh">Refresh</button>
+        </span>
+      </div>
+      <div class="source-status" id="doclangStatus" hidden></div>
+      <textarea class="source-text" id="doclangText" spellcheck="false" readonly aria-label="DocLang XML">Loading DocLang…</textarea>
+    </div>`;
+  const ta = $("#doclangText");
+  const status = $("#doclangStatus");
+  const refresh = $("#doclangRefresh");
+  if (refresh) refresh.addEventListener("click", () => { if (VIEW === "doclang") renderDoclang(); });
+  if (!globalThis.FxdDoclang?.export) {
+    if (ta) ta.value = "";
+    if (status) {
+      status.hidden = false;
+      status.className = "source-status err";
+      status.textContent = "✗ DocLang is unavailable in this build";
+    }
+    return;
+  }
+  try {
+    // Display-only: skip binary assets so facsimile page rasters don't stall the pane.
+    const result = await globalThis.FxdDoclang.export(
+      { document: DOC, datasets: DATASETS, assets: {}, index: INDEX },
+      { format: "dclg" },
+    );
+    if (gen !== DOCLANG_VIEW_GEN || VIEW !== "doclang") return;
+    if (ta) ta.value = result.xml || "";
+    const skipped = result.coverage?.skipped?.length || 0;
+    if (status) {
+      status.hidden = false;
+      status.className = "source-status ok";
+      status.textContent = skipped
+        ? `✓ DocLang · ${skipped} node${skipped === 1 ? "" : "s"} skipped in conversion`
+        : "✓ DocLang";
+    }
+  } catch (e) {
+    if (gen !== DOCLANG_VIEW_GEN || VIEW !== "doclang") return;
+    console.error("DocLang view failed", e);
+    if (ta) ta.value = "";
+    if (status) {
+      status.hidden = false;
+      status.className = "source-status err";
+      status.textContent = `✗ ${e && e.message || e}`;
+    }
+  }
 }
 
 // ---- Source view: edit the raw model as JSON, validate, and apply ----
@@ -5609,7 +6297,7 @@ function wireDocInteractions() {
     el.addEventListener("click", () => {
       if (EDITING) return; // don't navigate while editing
       const t = stage.querySelector("#n-" + CSS.escape(el.dataset.target));
-      if (t) { t.scrollIntoView({ behavior: "smooth", block: "center" }); flash(t); }
+      if (t) { scrollStageChildIntoView(t, { behavior: "smooth", block: "center" }); flash(t); }
     });
   });
 
@@ -5675,10 +6363,10 @@ function renderSidebar() {
 function jumpToSidebarNode(nodeId, { activate = false, closeMobile = false } = {}) {
   if (!nodeId) return;
   if (closeMobile) closeDrawer();
-  if (VIEW === "structure") { VIEW = "reflow"; syncToggle(); render(); }
+  if (VIEW === "structure" || VIEW === "doclang" || VIEW === "source") { VIEW = "reflow"; syncToggle(); render(); }
   if (activate) setActiveOutlineItem(nodeId);
   const t = stage.querySelector("#n-" + CSS.escape(nodeId));
-  if (t) { t.scrollIntoView({ behavior: "smooth", block: "start" }); flash(t); }
+  if (t) { scrollStageChildIntoView(t, { behavior: "smooth", block: "nearest" }); flash(t); }
 }
 
 // delegated sidebar navigation (avoids rebinding listeners on every sidebar render)
@@ -5784,7 +6472,7 @@ function scheduleSearchRender() {
   }, 140);
 }
 function applySearchHighlight() {
-  if (!searchTerm || VIEW === "structure" || VIEW === "source") return;
+  if (!searchTerm || VIEW === "structure" || VIEW === "source" || VIEW === "doclang") return;
   if (searchRegexTerm !== searchTerm) {
     searchRegexTerm = searchTerm;
     searchRegex = new RegExp("(" + searchTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + ")", "gi");
@@ -5815,10 +6503,17 @@ $("#searchInput").addEventListener("input", e => {
 function syncToggle() {
   $("#viewToggle").querySelectorAll("button").forEach(b => {
     b.setAttribute("aria-pressed", b.dataset.view === VIEW ? "true" : "false");
-    if (b.dataset.view === "source") {
+    if (b.dataset.view === "source" || b.dataset.view === "doclang") {
       b.disabled = !DOC;
-      if (!DOC) b.setAttribute("title", "Load a document to use JSON view");
-      else b.removeAttribute("title");
+      if (!DOC) {
+        b.setAttribute("title", b.dataset.view === "doclang"
+          ? "Load a document to use DocLang view"
+          : "Load a document to use JSON view");
+      } else if (b.dataset.view === "doclang") {
+        b.setAttribute("title", "DocLang XML for this document");
+      } else if (b.dataset.view === "source") {
+        b.setAttribute("title", "Raw JSON source");
+      }
     }
   });
 }
@@ -5862,7 +6557,7 @@ $("#viewGroupToggle").addEventListener("click", e => {
 });
 $("#viewToggle").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
-  if (b.dataset.view === "source" && !DOC) return;
+  if ((b.dataset.view === "source" || b.dataset.view === "doclang") && !DOC) return;
   VIEW = b.dataset.view; syncToggle(); render();
   closeViewGroup();
 });
@@ -5937,7 +6632,7 @@ function applyTableMenuAction(action) {
   render();
 }
 stage.addEventListener("contextmenu", e => {
-  if (!EDITING || !DOC || VIEW === "structure" || VIEW === "source") return;
+  if (!EDITING || !DOC || VIEW === "structure" || VIEW === "source" || VIEW === "doclang") return;
   const cell = e.target.closest("td[data-tbl][data-ds], th[data-tbl][data-col]");
   if (!cell) return;
   let tblId = cell.dataset.tbl;
@@ -6039,7 +6734,27 @@ if (recentMenu) {
 }
 $("#openBtn").addEventListener("click", () => {
   hideRecentMenu();
+  hideOpenUrlPop();
   $("#file").click();
+});
+$("#openUrlBtn")?.addEventListener("click", e => {
+  e.stopPropagation();
+  const pop = $("#openUrlPop");
+  if (pop && !pop.hidden) { hideOpenUrlPop(); return; }
+  showOpenUrlPop();
+});
+$("#openUrlGo")?.addEventListener("click", () => openFromAddress($("#openUrlInput")?.value));
+$("#openUrlCancel")?.addEventListener("click", () => hideOpenUrlPop());
+$("#openUrlInput")?.addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); openFromAddress(e.currentTarget.value); }
+  if (e.key === "Escape") { e.preventDefault(); hideOpenUrlPop(); }
+});
+document.addEventListener("mousedown", e => {
+  if (e.target.closest("#openUrlPop, #openUrlBtn")) return;
+  hideOpenUrlPop();
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") hideOpenUrlPop();
 });
 $("#pickBtn").addEventListener("click", () => $("#file").click());
 $("#integrityOverrideBtn").addEventListener("click", async () => {
@@ -6076,23 +6791,154 @@ function setEditing(on) {
   syncToggle();
   document.body.classList.toggle("editing", on);
   $("#editBtn").setAttribute("aria-pressed", on ? "true" : "false");
-  $("#editBtn").textContent = on ? "Done editing" : "Edit";
+  $("#editBtn").textContent = on ? "Done" : "Edit";
   $("#fmtbar").hidden = !(on && DOC);
   if (!on) {
-    $("#addMenu").hidden = true;
+    hideInsertMenu();
+    hideFormPop();
     hideGridAddMenu();
+    hidePageCtxMenu();
+    hideSignPop();
     GRID_SELECTED = null;
     DRAW_ACTIVE = null;
     DRAW_TEXT_EDIT = null;
+    setRedactMode(false);
+    setSignMode(false);
   }
-  if (!on && VIEW === "source") { VIEW = "reflow"; syncToggle(); }
-  if (on && VIEW === "structure") { VIEW = "reflow"; syncToggle(); }
+  if (!on && (VIEW === "source" || VIEW === "doclang")) { VIEW = "reflow"; syncToggle(); }
+  if (on && (VIEW === "structure" || VIEW === "doclang")) { VIEW = "reflow"; syncToggle(); }
   // PDF text is edited in place on the page (Page view); Reflow is a read-only text view
   if (on && VIEW === "reflow") { VIEW = "page"; syncToggle(); }
   updateHistoryButtons();
+  syncRedactChrome();
   render();
+  keepChromePinned();
 }
 $("#editBtn").addEventListener("click", () => setEditing(!EDITING));
+
+$("#redactBtn").addEventListener("click", () => {
+  if (!isPdfFacsimile()) return;
+  setRedactMode(!REDACT_MODE);
+});
+$("#signBtn").addEventListener("click", () => {
+  if (!isPdfFacsimile()) return;
+  if (SIGN_MODE) { setSignMode(false); return; }
+  const pop = $("#signPop");
+  if (pop && !pop.hidden) { hideSignPop(); return; }
+  hideInsertMenu();
+  hideFormPop();
+  showSignPop();
+});
+$("#signPop")?.addEventListener("click", e => {
+  const btn = e.target.closest("[data-sign-kind]");
+  if (!btn) return;
+  hideSignPop();
+  if (btn.dataset.signKind === "ink") openInkPad();
+  else setSignMode(true, { kind: "typed" });
+});
+$("#formBtn")?.addEventListener("click", () => {
+  if (!isPdfFacsimile()) return;
+  if (!EDITING) setEditing(true);
+  const pop = $("#formPop");
+  if (pop && !pop.hidden) { hideFormPop(); return; }
+  hideInsertMenu();
+  hideSignPop();
+  showFormPop();
+});
+$("#formPop")?.addEventListener("click", e => {
+  const btn = e.target.closest("[data-form-add]");
+  if (!btn) return;
+  hideFormPop();
+  addFormFieldFromToolbar(btn.dataset.formAdd);
+});
+document.addEventListener("mousedown", e => {
+  if (e.target.closest("#signPop, #signBtn, #inkPadModal")) return;
+  hideSignPop();
+  if (e.target.closest("#formPop, #formBtn")) return;
+  hideFormPop();
+});
+function openInkPad() {
+  const modal = $("#inkPadModal"), canvas = $("#inkPadCanvas");
+  if (!modal || !canvas) return;
+  modal.hidden = false;
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#1a1a6a"; ctx.lineWidth = 2.2;
+  INK_PAD = { strokes: [], current: null, ctx, canvas };
+  const pos = (ev) => {
+    const r = canvas.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)),
+      y: Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height)),
+    };
+  };
+  const drawSeg = (a, b) => {
+    ctx.beginPath();
+    ctx.moveTo(a.x * canvas.width, a.y * canvas.height);
+    ctx.lineTo(b.x * canvas.width, b.y * canvas.height);
+    ctx.stroke();
+  };
+  const onDown = (ev) => {
+    if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    ev.preventDefault();
+    try { canvas.setPointerCapture(ev.pointerId); } catch {}
+    const p = pos(ev);
+    INK_PAD.current = { points: [p], width: 2.2 };
+  };
+  const onMove = (ev) => {
+    if (!INK_PAD?.current) return;
+    const p = pos(ev);
+    const pts = INK_PAD.current.points;
+    const prev = pts[pts.length - 1];
+    pts.push(p);
+    drawSeg(prev, p);
+  };
+  const onUp = () => {
+    if (!INK_PAD?.current) return;
+    if (INK_PAD.current.points.length >= 2) INK_PAD.strokes.push(INK_PAD.current);
+    INK_PAD.current = null;
+  };
+  canvas.onpointerdown = onDown;
+  canvas.onpointermove = onMove;
+  canvas.onpointerup = onUp;
+  canvas.onpointercancel = onUp;
+}
+function closeInkPad() {
+  const modal = $("#inkPadModal"), canvas = $("#inkPadCanvas");
+  if (modal) modal.hidden = true;
+  if (canvas) { canvas.onpointerdown = canvas.onpointermove = canvas.onpointerup = canvas.onpointercancel = null; }
+  INK_PAD = null;
+}
+$("#inkPadClear")?.addEventListener("click", () => {
+  const canvas = $("#inkPadCanvas");
+  if (!canvas || !INK_PAD) return;
+  INK_PAD.ctx.clearRect(0, 0, canvas.width, canvas.height);
+  INK_PAD.strokes = [];
+  INK_PAD.current = null;
+});
+$("#inkPadCancel")?.addEventListener("click", () => closeInkPad());
+$("#inkPadUse")?.addEventListener("click", () => {
+  if (!INK_PAD?.strokes?.length) { showToast("Draw something first", 1800); return; }
+  const canvas = $("#inkPadCanvas");
+  SIGN_INK = {
+    strokes: INK_PAD.strokes.map(s => ({ points: s.points.slice(), width: s.width })),
+    aspect: canvas ? canvas.width / canvas.height : 2.5,
+  };
+  closeInkPad();
+  setSignMode(true, { kind: "ink" });
+});
+$("#inkPadModal")?.addEventListener("mousedown", e => {
+  if (e.target === $("#inkPadModal")) closeInkPad();
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") {
+    if ($("#inkPadModal") && !$("#inkPadModal").hidden) { closeInkPad(); e.preventDefault(); return; }
+    if (REDACT_MODE || SIGN_MODE) {
+      setRedactMode(false); setSignMode(false); e.preventDefault();
+    }
+  }
+});
+
 
 // ---- new / blank document ----
 $("#newBtn").addEventListener("click", () => { if (confirmDiscardChanges()) newDocument(); });
@@ -6415,43 +7261,62 @@ function selectBlock(id, scroll) {
   selectedBlock = id;
   stage.querySelectorAll(".eb.selected").forEach(el => el.classList.remove("selected"));
   const el = stage.querySelector(`.eb[data-block="${id}"]`);
-  if (el) { el.classList.add("selected"); if (scroll && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "center" }); }
+  if (el) { el.classList.add("selected"); if (scroll) scrollStageChildIntoView(el, { behavior: "smooth", block: "center" }); }
 }
 
-// open the Add menu positioned near a given element
+// Insert menu (toolbar) — one place for form fields + content (+ flow blocks off-PDF).
 let addMenuAnchor = null;
+function hideInsertMenu() {
+  const m = $("#addMenu");
+  if (m) m.hidden = true;
+  const btn = $("#addBtn");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+  addMenuAnchor = null;
+}
 function openAddMenuAt(anchorEl) {
   const m = $("#addMenu");
+  if (!m) return;
   addMenuAnchor = anchorEl;
-  // imported PDF pages only show freely placed elements, so hide flow-only blocks there
-  const flowOnly = new Set(["tabs", "accordion", "table", "footnote"]);
-  m.querySelectorAll("[data-add]").forEach(b => { b.hidden = isPdfFacsimile() && flowOnly.has(b.dataset.add); });
+  const pdf = isPdfFacsimile();
+  m.querySelectorAll(".add-pdf-only").forEach(el => { el.hidden = !pdf; });
+  m.querySelectorAll(".add-flow-only").forEach(el => { el.hidden = !!pdf; });
+  hideSignPop();
+  hideFormPop();
+  hidePageCtxMenu();
+  hideGridAddMenu(false);
   if (anchorEl) {
     const r = anchorEl.getBoundingClientRect();
     m.style.top = (r.bottom + 4) + "px";
-    m.style.left = Math.min(r.left, window.innerWidth - 170) + "px";
+    m.style.left = Math.min(r.left, window.innerWidth - 190) + "px";
     m.style.right = "auto";
   } else {
     m.style.top = "52px"; m.style.right = "130px"; m.style.left = "auto";
   }
   m.hidden = false;
+  const btn = $("#addBtn");
+  if (btn && anchorEl === btn) btn.setAttribute("aria-expanded", "true");
 }
 
 $("#addBtn").addEventListener("click", e => {
   e.stopPropagation();
   const m = $("#addMenu");
-  if (m.hidden) openAddMenuAt(e.currentTarget); else m.hidden = true;
+  if (!m.hidden) { hideInsertMenu(); return; }
+  openAddMenuAt(e.currentTarget);
 });
 document.addEventListener("click", e => {
   if (!e.target.closest("#addMenu") && !e.target.closest("#addBtn") && !e.target.closest("[data-insert]")) {
-    $("#addMenu").hidden = true;
-    addMenuAnchor = null;
+    hideInsertMenu();
   }
 });
 $("#addMenu").addEventListener("click", e => {
   const btn = e.target.closest("[data-add]"); if (!btn) return;
-  $("#addMenu").hidden = true;
-  addBlock(btn.dataset.add);
+  hideInsertMenu();
+  const kind = btn.dataset.add;
+  if (String(kind).startsWith("form-")) {
+    addFormFieldFromToolbar(kind.slice(5));
+    return;
+  }
+  addBlock(kind);
 });
 
 function newIds(prefix, count = 1) {
@@ -6632,7 +7497,7 @@ function addBlock(kind, opts = {}) {
         range.selectNodeContents(el);
         const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
       } catch {}
-      if (el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "center" });
+      scrollStageChildIntoView(el, { behavior: "smooth", block: "center" });
     } else {
       // non-text block (e.g. footnote in a list, or a future table): just select it
       selectBlock(lastNode.id, true);
@@ -6693,7 +7558,7 @@ $("#imgFile").addEventListener("change", async e => {
   _pendingImageInsert = false;
   reindex(); renderSidebar(); render();
   const el = stage.querySelector(`#n-${node.id}`);
-  if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "center" });
+  if (el) scrollStageChildIntoView(el, { behavior: "smooth", block: "center" });
 });
 
 // expose for reorder (called from wireDocInteractions)
@@ -6737,6 +7602,277 @@ async function sha256strOrBytes(data) {
   const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
   const d = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+
+/** Coerce a pending redaction mark to page-space numbers, or null if unusable. */
+function normalizeRedaction(m) {
+  if (!m || typeof m !== "object") return null;
+  const page = Number(m.page), x = Number(m.x), y = Number(m.y), w = Number(m.w), h = Number(m.h);
+  if (![page, x, y, w, h].every(Number.isFinite)) return null;
+  if (page < 0 || w <= 0 || h <= 0) return null;
+  return { page: Math.floor(page), x, y, w, h };
+}
+function normalizeSignature(m) {
+  if (!m || typeof m !== "object") return null;
+  const page = Number(m.page), x = Number(m.x), y = Number(m.y), w = Number(m.w), h = Number(m.h);
+  if (![page, x, y, w, h].every(Number.isFinite) || page < 0 || w <= 0 || h <= 0) return null;
+  const kind = m.kind === "ink" || (Array.isArray(m.strokes) && m.strokes.length) ? "ink" : "typed";
+  if (kind === "ink") {
+    const strokes = (Array.isArray(m.strokes) ? m.strokes : [])
+      .map(s => {
+        const pts = (Array.isArray(s?.points) ? s.points : [])
+          .map(p => ({ x: Number(p.x), y: Number(p.y) }))
+          .filter(p => Number.isFinite(p.x) && Number.isFinite(p.y));
+        if (pts.length < 2) return null;
+        return { points: pts, width: Number(s.width) > 0 ? Number(s.width) : 2 };
+      })
+      .filter(Boolean);
+    if (!strokes.length) return null;
+    return { page: Math.floor(page), x, y, w, h, kind: "ink", strokes };
+  }
+  const name = String(m.text || "").trim().slice(0, 80);
+  if (!name) return null;
+  return { page: Math.floor(page), x, y, w, h, kind: "typed", text: name, size: Number(m.size) > 0 ? Number(m.size) : 18 };
+}
+function signatureIsDrawable(m) {
+  return m && (m.kind === "ink" ? Array.isArray(m.strokes) && m.strokes.length : !!m.text);
+}
+function isPdfFormNode(n) {
+  return n?.type === "paragraph" && !!n.pdf?.form && n.placement?.mode === "fixed";
+}
+
+function setRedactions(list) {
+  PDF_REDACTIONS = (Array.isArray(list) ? list : []).map(normalizeRedaction).filter(Boolean);
+}
+function syncRedactChrome() {
+  const on = !!(DOC && isPdfFacsimile());
+  const btn = $("#redactBtn"), sign = $("#signBtn"), form = $("#formBtn");
+  const sep = document.querySelector(".fmt-redact-sep");
+  if (btn) { btn.hidden = !on; if (!on) btn.setAttribute("aria-pressed", "false"); }
+  if (sign) {
+    sign.hidden = !on;
+    if (!on) { sign.setAttribute("aria-pressed", "false"); sign.setAttribute("aria-expanded", "false"); hideSignPop(); }
+  }
+  if (form) {
+    form.hidden = !on;
+    if (!on) { form.setAttribute("aria-expanded", "false"); hideFormPop(); }
+  }
+  if (sep) sep.hidden = !on;
+  if (!on && REDACT_MODE) setRedactMode(false);
+  if (!on && SIGN_MODE) setSignMode(false);
+  syncEditHint();
+}
+function syncEditHint() {
+  const hint = $("#editHint");
+  if (!hint) return;
+  if (DOC && isPdfFacsimile()) {
+    hint.textContent = "Editing PDF — Form adds a field; Insert adds text or drawings. Click or right-click the page to place at the pointer. Sign / Redact as needed.";
+  } else {
+    hint.textContent = "Editing — click text to change it, or Insert / click empty space to place content. Double-click blank space to finish. Save when done.";
+  }
+}
+function hideFormPop() {
+  const pop = $("#formPop");
+  if (pop) pop.hidden = true;
+  const btn = $("#formBtn");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+function showFormPop() {
+  const btn = $("#formBtn"), pop = $("#formPop");
+  if (!btn || !pop || !EDITING || !isPdfFacsimile()) return;
+  hideSignPop();
+  const r = btn.getBoundingClientRect();
+  pop.hidden = false;
+  btn.setAttribute("aria-expanded", "true");
+  pop.style.left = Math.max(8, Math.min(window.innerWidth - 180, r.left)) + "px";
+  pop.style.top = (r.bottom + 6) + "px";
+}
+function addFormFieldFromToolbar(kind) {
+  if (!EDITING || !isPdfFacsimile()) {
+    showToast("Open a PDF and click Edit to add form fields", 2200);
+    return;
+  }
+  const pref = visiblePagePoint();
+  const g = gridGeometry();
+  const formKind = kind === "checkbox" ? "checkbox" : kind === "choice" ? "choice" : "text";
+  const w = formKind === "checkbox" ? 88 : 160;
+  const h = formKind === "checkbox" ? 18 : 22;
+  // Prefer a free gap near the visible viewport; never park under the sticky toolbar.
+  const prefer = { x: pref.x, y: Math.max(pref.y, 72) };
+  const free = findFreeSpot(pageOccupancy(pref.page), g, w, h, prefer, 1);
+  let pt;
+  if (free) {
+    pt = { x: free.x, y: Math.max(free.y, 56) };
+  } else {
+    pt = {
+      x: Math.max(FREE_EDGE, Math.min(prefer.x, g.pageW - w - FREE_EDGE)),
+      y: Math.max(56, Math.min(prefer.y + 40, g.pageH - h - FREE_EDGE)),
+    };
+  }
+  gridAddFormAt(kind, pref.page, pt, { fromToolbar: true });
+}
+function setRedactMode(on) {
+  const next = !!(on && EDITING && isPdfFacsimile());
+  if (next) setSignMode(false);
+  REDACT_MODE = next;
+  document.body.classList.toggle("redacting", next);
+  const btn = $("#redactBtn");
+  if (btn) {
+    btn.setAttribute("aria-pressed", next ? "true" : "false");
+    btn.classList.toggle("active", next);
+  }
+  if (!next && REDACT_DRAG) {
+    if (REDACT_DRAG.el) REDACT_DRAG.el.remove();
+    REDACT_DRAG = null;
+  }
+}
+function hideSignPop() {
+  const pop = $("#signPop");
+  if (pop) pop.hidden = true;
+  const btn = $("#signBtn");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+function showSignPop() {
+  const btn = $("#signBtn"), pop = $("#signPop");
+  if (!btn || !pop) return;
+  const r = btn.getBoundingClientRect();
+  pop.hidden = false;
+  btn.setAttribute("aria-expanded", "true");
+  pop.style.left = Math.max(8, Math.min(window.innerWidth - 180, r.left)) + "px";
+  pop.style.top = (r.bottom + 6) + "px";
+}
+function setSignMode(on, opts = {}) {
+  const next = !!(on && EDITING && isPdfFacsimile());
+  if (!next) {
+    SIGN_MODE = false;
+    document.body.classList.remove("signing");
+    hideSignPop();
+    const btn = $("#signBtn");
+    if (btn) { btn.setAttribute("aria-pressed", "false"); btn.classList.toggle("active", false); }
+    return;
+  }
+  setRedactMode(false);
+  if (opts.kind === "typed" || (!opts.kind && !SIGN_INK && !opts.skipPrompt)) {
+    const typed = prompt("Type the signature to place (name or initials):", SIGN_NAME || "");
+    if (typed == null) { setSignMode(false); return; }
+    SIGN_NAME = String(typed).trim().slice(0, 80);
+    if (!SIGN_NAME) { showToast("Enter a signature first", 2000); setSignMode(false); return; }
+    SIGN_KIND = "typed";
+    SIGN_INK = null;
+  } else if (opts.kind === "ink") {
+    if (!SIGN_INK?.strokes?.length) { showToast("Draw a signature first", 2000); setSignMode(false); return; }
+    SIGN_KIND = "ink";
+  } else if (SIGN_KIND === "ink" && !SIGN_INK?.strokes?.length) {
+    setSignMode(false); return;
+  } else if (SIGN_KIND === "typed" && !SIGN_NAME) {
+    setSignMode(false); return;
+  }
+  SIGN_MODE = true;
+  document.body.classList.add("signing");
+  hideSignPop();
+  const btn = $("#signBtn");
+  if (btn) { btn.setAttribute("aria-pressed", "true"); btn.classList.toggle("active", true); }
+  toastText(SIGN_KIND === "ink" ? "Click the page to place your drawn signature" : "Click the page to place the signature", 2200);
+}
+function placeSignatureAt(pageEl, clientX, clientY) {
+  const page = pageIndexOf(pageEl);
+  const pt = pagePt(pageEl, clientX, clientY);
+  let mark = null;
+  if (SIGN_KIND === "ink" && SIGN_INK?.strokes?.length) {
+    const aspect = SIGN_INK.aspect > 0 ? SIGN_INK.aspect : 2.5;
+    const w = 140, h = w / aspect;
+    mark = { page, x: pt.x - w * 0.1, y: pt.y - h * 0.7, w, h, kind: "ink", strokes: SIGN_INK.strokes };
+  } else if (SIGN_NAME) {
+    const size = 18;
+    const w = Math.max(40, SIGN_NAME.length * size * 0.55), h = size * 1.35;
+    mark = { page, x: pt.x, y: pt.y - h * 0.75, w, h, kind: "typed", text: SIGN_NAME, size };
+  }
+  if (!mark) return;
+  pushUndo();
+  PDF_SIGNATURES = PDF_SIGNATURES.concat([mark]);
+  scheduleDraft();
+  render();
+  toastText("Signature placed — Save to burn it into the page", 2200);
+}
+function inkStrokesToSvg(strokes, wPx, hPx) {
+  if (!strokes?.length) return "";
+  const paths = strokes.map(s => {
+    const d = s.points.map((p, i) => `${i ? "L" : "M"}${(p.x * wPx).toFixed(2)} ${(p.y * hPx).toFixed(2)}`).join(" ");
+    const sw = Math.max(1, (s.width || 2) * (wPx / 400));
+    return `<path d="${d}" fill="none" stroke="#1a1a6a" stroke-width="${sw.toFixed(2)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  }).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${wPx}" height="${hPx}" viewBox="0 0 ${wPx} ${hPx}">${paths}</svg>`;
+}
+function renderRedactionOverlays(pageIdx, pxPerPt) {
+  const marks = PDF_REDACTIONS.filter(m => m.page === pageIdx && m.w > 0 && m.h > 0);
+  const signs = PDF_SIGNATURES.filter(m => m.page === pageIdx && signatureIsDrawable(m));
+  let html = "";
+  if (marks.length) html += `<div class="pdf-redact-layer" aria-hidden="true">${marks.map(m =>
+    `<div class="pdf-redact-mark" style="left:${m.x * pxPerPt}px;top:${m.y * pxPerPt}px;width:${m.w * pxPerPt}px;height:${m.h * pxPerPt}px"></div>`
+  ).join("")}</div>`;
+  if (signs.length) html += `<div class="pdf-sign-layer" aria-hidden="true">${signs.map(m => {
+    if (m.kind === "ink") {
+      const w = m.w * pxPerPt, h = m.h * pxPerPt;
+      return `<div class="pdf-sign-mark pdf-sign-ink" style="left:${m.x * pxPerPt}px;top:${m.y * pxPerPt}px;width:${w}px;height:${h}px">${inkStrokesToSvg(m.strokes, w, h)}</div>`;
+    }
+    return `<div class="pdf-sign-mark" style="left:${m.x * pxPerPt}px;top:${m.y * pxPerPt}px;font-size:${(m.size || 18) * pxPerPt}px">${esc(m.text)}</div>`;
+  }).join("")}</div>`;
+  return html;
+}
+function beginRedactDrag(e, pageEl) {
+  // Pointer events cover mouse and touch (mobile Chrome / Samsung-class viewports).
+  if (e.pointerType === "mouse" && e.button !== 0) return;
+  if (REDACT_DRAG) return;
+  const page = pageIndexOf(pageEl);
+  const pt = pagePt(pageEl, e.clientX, e.clientY);
+  const live = document.createElement("div");
+  live.className = "pdf-redact-live";
+  const layer = pageEl.querySelector(".grid-layer") || pageEl;
+  const g = gridGeometry();
+  const scaleX = layer.clientWidth / g.pageW;
+  const scaleY = layer.clientHeight / g.pageH;
+  live.style.left = (pt.x * scaleX) + "px";
+  live.style.top = (pt.y * scaleY) + "px";
+  live.style.width = "0px";
+  live.style.height = "0px";
+  layer.appendChild(live);
+  REDACT_DRAG = { page, x0: pt.x, y0: pt.y, el: live, layer, scaleX, scaleY, pointerId: e.pointerId };
+  e.preventDefault();
+  try { stage.setPointerCapture?.(e.pointerId); } catch {}
+  window.addEventListener("pointermove", onRedactMove);
+  window.addEventListener("pointerup", endRedactDrag);
+  window.addEventListener("pointercancel", endRedactDrag);
+}
+function onRedactMove(e) {
+  const d = REDACT_DRAG; if (!d || (d.pointerId != null && e.pointerId !== d.pointerId)) return;
+  const pageEl = d.layer.closest(".page") || d.layer;
+  const pt = pagePt(pageEl, e.clientX, e.clientY);
+  const x = Math.min(d.x0, pt.x), y = Math.min(d.y0, pt.y);
+  const w = Math.abs(pt.x - d.x0), h = Math.abs(pt.y - d.y0);
+  d.el.style.left = (x * d.scaleX) + "px";
+  d.el.style.top = (y * d.scaleY) + "px";
+  d.el.style.width = (w * d.scaleX) + "px";
+  d.el.style.height = (h * d.scaleY) + "px";
+}
+function endRedactDrag(e) {
+  window.removeEventListener("pointermove", onRedactMove);
+  window.removeEventListener("pointerup", endRedactDrag);
+  window.removeEventListener("pointercancel", endRedactDrag);
+  const d = REDACT_DRAG; REDACT_DRAG = null;
+  if (!d) return;
+  if (d.pointerId != null && e && e.pointerId !== d.pointerId) return;
+  try { if (e) stage.releasePointerCapture?.(e.pointerId); } catch {}
+  const pageEl = d.layer.closest(".page") || d.layer;
+  const pt = pagePt(pageEl, e.clientX, e.clientY);
+  const x = Math.min(d.x0, pt.x), y = Math.min(d.y0, pt.y);
+  const w = Math.abs(pt.x - d.x0), h = Math.abs(pt.y - d.y0);
+  d.el.remove();
+  if (w < 2 || h < 2) return; // click / tiny drag: ignore
+  pushUndo();
+  PDF_REDACTIONS = PDF_REDACTIONS.concat([{ page: d.page, x, y, w, h }]);
+  scheduleDraft();
+  render();
 }
 
 // ---- PDF edit safety + real PDF export ---------------------------------------------
@@ -6818,35 +7954,125 @@ function pdfScrubNode(n, bg) {
 async function pdfSafeView() {
   if (!isPdfFacsimile()) return null;
   const edited = DOC.nodes.filter(n => isPdfTextNode(n) && pdfIsEdited(n));
-  if (!edited.length) return null;
+  const marks = PDF_REDACTIONS.filter(m => m.w > 0 && m.h > 0);
+  const signs = PDF_SIGNATURES.filter(m => signatureIsDrawable(m) && m.w > 0 && m.h > 0);
+  const forms = DOC.nodes.filter(isPdfFormNode);
+  if (!edited.length && !marks.length && !signs.length && !forms.length) return null;
   const assetBytes = { ...ASSET_BYTES };
   const imgByPage = new Map(DOC.nodes.filter(isFullBleedPageImage).map(n => [pdfPageOf(n), n]));
   const byPage = new Map();
-  for (const n of edited) { const pg = pdfPageOf(n); (byPage.get(pg) || byPage.set(pg, []).get(pg)).push(n); }
+  const pageEntry = pg => byPage.get(pg) || byPage.set(pg, { edited: [], marks: [], signs: [], forms: [] }).get(pg);
+  for (const n of edited) pageEntry(pdfPageOf(n)).edited.push(n);
+  for (const m of marks) pageEntry(m.page).marks.push(m);
+  for (const m of signs) pageEntry(m.page).signs.push(m);
+  for (const n of forms) pageEntry(pdfPageOf(n)).forms.push(n);
   const newSrc = new Map(); // page -> baked asset path
   const bgById = new Map();
   const pages = [];
-  for (const [pg, nodes] of byPage) {
+  for (const [pg, entry] of byPage) {
     const img = imgByPage.get(pg);
     const orig = img && ASSET_BYTES[img.src];
     if (!img || !orig) throw new Error(`page ${pg + 1} has no page image to bake the edit into`);
     const bmpW = await PDF_RASTER.width(orig, img.src);
-    const rects = await pdfPatchRects(nodes, bmpW / (DOC.page?.width || 612));
-    nodes.forEach((n, i) => bgById.set(n.id, rects[i].fill));
-    const baked = await PDF_RASTER.patch(toU8(orig), assetMime(img.src), rects);
+    const k = bmpW / (DOC.page?.width || 612);
+    const rects = await pdfPatchRects(entry.edited, k);
+    entry.edited.forEach((n, i) => bgById.set(n.id, rects[i].fill));
+    for (const m of entry.marks) rects.push(pdfRedactRect(m, k));
+    const baked = await PDF_RASTER.patch(toU8(orig), assetMime(img.src), rects, async (ctx) => {
+      pdfPaintFormValues(ctx, entry.forms, k);
+      pdfPaintSignatures(ctx, entry.signs, k);
+    });
     const ext = /\.jpe?g$/i.test(img.src) ? "jpg" : "png";
     const path = `assets/${(await sha256hex(baked.bytes)).slice(0, 16)}.${ext}`;
     assetBytes[path] = baked.bytes;
     newSrc.set(pg, path);
-    pages.push({ page: pg, paragraphs: nodes.length });
+    pages.push({ page: pg, paragraphs: entry.edited.length, redactions: entry.marks.length, signatures: entry.signs.length, forms: entry.forms.length });
   }
   const nodes = [];
   for (const n of DOC.nodes) {
     if (isFullBleedPageImage(n) && newSrc.has(pdfPageOf(n))) nodes.push({ ...n, src: newSrc.get(pdfPageOf(n)) });
+    else if (!isFullBleedPageImage(n) && !isPdfFormNode(n) && pdfTouchesRedaction(n, marks)) continue;
     else if (isPdfTextNode(n) && pdfIsEdited(n)) nodes.push(pdfScrubNode(n, bgById.get(n.id)));
     else nodes.push(n);
   }
-  return { nodes, assetBytes, pages, paragraphs: edited.length };
+  return { nodes, assetBytes, pages, paragraphs: edited.length, redactions: marks.length, signatures: signs.length, forms: forms.length };
+}
+/**
+ * Redaction marks for the open PDF-sourced document: rectangles in page points that are burned
+ * into the page image as solid black when the file is saved, exported or printed. A paragraph
+ * that overlaps a mark is dropped whole (its text layer would otherwise give the covered words
+ * back), so text next to a redacted word stops being selectable but stays visible in the image.
+ * Draw marks with the Redact tool (Edit mode); they are previewed as black boxes until Save.
+ */
+
+function pdfPaintSignatures(ctx, signs, pxPerPt) {
+  for (const m of signs) {
+    ctx.save();
+    if (m.kind === "ink" && Array.isArray(m.strokes)) {
+      const ox = m.x * pxPerPt, oy = m.y * pxPerPt, bw = m.w * pxPerPt, bh = m.h * pxPerPt;
+      ctx.strokeStyle = "#1a1a6a";
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (const s of m.strokes) {
+        const pts = s.points || [];
+        if (pts.length < 2) continue;
+        ctx.lineWidth = Math.max(1, (s.width || 2) * (bw / 400));
+        ctx.beginPath();
+        ctx.moveTo(ox + pts[0].x * bw, oy + pts[0].y * bh);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(ox + pts[i].x * bw, oy + pts[i].y * bh);
+        ctx.stroke();
+      }
+    } else if (m.text) {
+      const size = (m.size || 18) * pxPerPt;
+      ctx.font = `italic 700 ${size}px "Segoe Script", "Brush Script MT", cursive, serif`;
+      ctx.fillStyle = "#1a1a6a";
+      ctx.textBaseline = "alphabetic";
+      ctx.fillText(m.text, m.x * pxPerPt, (m.y + (m.size || 18) * 0.85) * pxPerPt);
+    }
+    ctx.restore();
+  }
+}
+function pdfPaintFormValues(ctx, fields, pxPerPt) {
+  for (const n of fields) {
+    const f = n.pdf.form, p = n.placement;
+    const x = p.x * pxPerPt, y = p.y * pxPerPt, w = p.w * pxPerPt, h = p.h * pxPerPt;
+    ctx.save();
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = "#888";
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    if (f.kind === "checkbox") {
+      if (f.value) {
+        ctx.strokeStyle = "#111";
+        ctx.lineWidth = Math.max(1.5, h * 0.12);
+        ctx.beginPath();
+        ctx.moveTo(x + w * 0.2, y + h * 0.55);
+        ctx.lineTo(x + w * 0.42, y + h * 0.78);
+        ctx.lineTo(x + w * 0.82, y + h * 0.22);
+        ctx.stroke();
+      }
+    } else {
+      const text = String(f.value ?? "");
+      if (text) {
+        const size = Math.max(8, Math.min(h * 0.7, 14 * pxPerPt));
+        ctx.font = `400 ${size}px Helvetica, Arial, sans-serif`;
+        ctx.fillStyle = "#111";
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, x + 3 * pxPerPt, y + h / 2, Math.max(4, w - 6 * pxPerPt));
+      }
+    }
+    ctx.restore();
+  }
+}
+
+function pdfRedactRect(m, pxPerPt) {
+  const x0 = Math.floor(m.x * pxPerPt), y0 = Math.floor(m.y * pxPerPt);
+  return { x: x0, y: y0, w: Math.ceil((m.x + m.w) * pxPerPt) - x0, h: Math.ceil((m.y + m.h) * pxPerPt) - y0, fill: "#000000" };
+}
+function pdfTouchesRedaction(n, marks) {
+  const p = n.placement; if (!p || !marks.length) return false;
+  return marks.some(m => m.page === pdfPageOf(n) && m.x < p.x + p.w && m.x + m.w > p.x && m.y < p.y + p.h && m.y + m.h > p.y);
 }
 /** Ask before writing a file that might still contain replaced text. */
 function pdfSafeViewFailed(err, what) {
@@ -7032,19 +8258,25 @@ async function exportPdfFile() {
   const skipped = [];
   for (const img of pageImgs) {
     const pg = pdfPageOf(img), pw = img.placement.w, ph = img.placement.h;
-    const onPage = DOC.nodes.filter(n => pdfPageOf(n) === pg && n !== img);
+    const marks = PDF_REDACTIONS.filter(m => m.page === pg && m.w > 0 && m.h > 0);
+    const signs = PDF_SIGNATURES.filter(m => m.page === pg && signatureIsDrawable(m));
+    const onPage = DOC.nodes.filter(n => pdfPageOf(n) === pg && n !== img && !pdfTouchesRedaction(n, marks));
     const edited = onPage.filter(n => isPdfTextNode(n) && pdfIsEdited(n));
-    const extras = onPage.filter(n => !isPdfTextNode(n) && isPlacedNode(n));
+    const forms = onPage.filter(isPdfFormNode);
+    const extras = onPage.filter(n => !isPdfTextNode(n) && !isPdfFormNode(n) && isPlacedNode(n));
     const orig = ASSET_BYTES[img.src];
     if (!orig) throw new Error(`page ${pg + 1} has no page image`);
     let bytes = toU8(orig), mime = assetMime(img.src);
     const textLines = []; // invisible text layer for edited paragraphs
-    if (edited.length || extras.length) {
+    if (edited.length || extras.length || marks.length || signs.length || forms.length) {
       const k = (await PDF_RASTER.width(orig, img.src)) / pw;
       const rects = await pdfPatchRects(edited, k);
       const baked = await PDF_RASTER.patch(bytes, mime, rects, async (ctx) => {
         for (const n of extras) { if (!(await pdfPaintAdded(ctx, n, k, g))) skipped.push(n.type); }
         for (const n of edited) { const ls = pdfPaintEdited(ctx, n, k); if (ls) textLines.push({ n, ls }); }
+        for (const m of marks) { const r = pdfRedactRect(m, k); ctx.fillStyle = r.fill; ctx.fillRect(r.x, r.y, r.w, r.h); }
+        pdfPaintFormValues(ctx, forms, k);
+        pdfPaintSignatures(ctx, signs, k);
       });
       bytes = baked.bytes;
     }
@@ -7265,10 +8497,15 @@ async function packFxd(view = null) {
     datasets[k] = { columns: ds.columns, rows: ds.rows, resolved: snap };
   }
 
+  const meta = { ...DOC.meta, modified: new Date().toISOString() };
+  delete meta.pendingRedactions;
+  delete meta.pendingSignatures;
+  // Auto-saved drafts keep pending marks so recovery can redraw them; a baked save drops them.
+  if (!view && PDF_REDACTIONS.length) meta.pendingRedactions = PDF_REDACTIONS;
+  if (!view && PDF_SIGNATURES.length) meta.pendingSignatures = PDF_SIGNATURES;
   const body = {
     version: DOC.version, profile: DOC.profile, engine: DOC.engine,
-    meta: { ...DOC.meta, modified: new Date().toISOString() },
-    styles: DOC.styles, page: DOC.page, nodes,
+    meta, styles: DOC.styles, page: DOC.page, nodes,
   };
 
   const zip = new JSZip();
@@ -7321,7 +8558,7 @@ $("#saveBtn").addEventListener("click", async () => {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   markClean(); deleteDraft(docKey()).catch(() => {});
-  toastText(view ? `Saved · ${view.paragraphs} PDF edit${view.paragraphs === 1 ? "" : "s"} applied to the page image` : "Saved", view ? 2600 : 1400);
+  toastText(view ? `Saved · ${[view.paragraphs && `${view.paragraphs} PDF edit${view.paragraphs === 1 ? "" : "s"}`, view.redactions && `${view.redactions} redaction${view.redactions === 1 ? "" : "s"}`, view.signatures && `${view.signatures} signature${view.signatures === 1 ? "" : "s"}`, view.forms && `${view.forms} form field${view.forms === 1 ? "" : "s"}`].filter(Boolean).join(", ")} applied to the page image` : "Saved", view ? 2800 : 1400);
 });
 
 // ---- export to standalone HTML ----
@@ -7618,6 +8855,36 @@ $("#exportHtmlBtn").addEventListener("click", async () => {
   setTimeout(() => { t.classList.remove("show"); t.textContent = "Saved"; }, 1400);
 });
 
+// ---- Export DocLang (.dclx OPC archive, Phase A) ----
+$("#exportDoclangBtn").addEventListener("click", async () => {
+  closeAllDropdowns();
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  if (!DOC) return;
+  if (!globalThis.FxdDoclang?.export) {
+    toastText("DocLang export is unavailable in this build", 2600);
+    return;
+  }
+  toastText("Exporting DocLang…", 60000);
+  try {
+    const result = await globalThis.FxdDoclang.export(
+      { document: DOC, datasets: DATASETS, assets: ASSET_BYTES, index: INDEX },
+      { format: "dclx" },
+    );
+    const blob = new Blob([result.bytes], { type: "application/vnd.doclang.package" });
+    const name = (DOC.meta?.title || "document").replace(/[^\w-]+/g, "_").toLowerCase() + ".dclx";
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    const skipped = result.coverage?.skipped?.length || 0;
+    toastText(skipped ? `Exported DocLang · ${skipped} node${skipped === 1 ? "" : "s"} skipped` : "Exported DocLang", 2600);
+  } catch (e) {
+    console.error("DocLang export failed", e);
+    toastText("DocLang export failed", 2600);
+    alert(`DocLang export failed: ${e && e.message || e}`);
+  }
+});
+
 // ---- export to PDF via the browser's print engine ----
 // Renders the print-optimised HTML into a hidden iframe and opens the print dialog,
 // where the user chooses "Save as PDF". This produces a faithful PDF with selectable
@@ -7840,8 +9107,9 @@ function wireIndexPaneToggle() {
 }
 
 function syncToolbarOffset() {
-  const mobile = window.matchMedia("(max-width: 760px)").matches;
-  const sidebarWidth = mobile ? 0 : (sidebarEl?.getBoundingClientRect().width || 0);
+  // Match CSS: header/fmt transforms clear at ≤1100px; only offset when the sidebar is beside the stage.
+  const narrow = window.matchMedia("(max-width: 1100px)").matches;
+  const sidebarWidth = narrow ? 0 : (sidebarEl?.getBoundingClientRect().width || 0);
   document.documentElement.style.setProperty("--fmt-sidebar-width", `${sidebarWidth}px`);
 }
 
@@ -7861,6 +9129,11 @@ collapseBtn.addEventListener("click", () => {
 wireIndexPaneToggle();
 applySidebarCollapse();
 window.addEventListener("resize", syncToolbarOffset, { passive: true });
+window.addEventListener("scroll", keepChromePinned, { passive: true });
+window.visualViewport?.addEventListener("scroll", keepChromePinned, { passive: true });
+window.visualViewport?.addEventListener("resize", keepChromePinned, { passive: true });
+document.addEventListener("focusin", () => { requestAnimationFrame(keepChromePinned); }, true);
+document.addEventListener("focusout", () => { requestAnimationFrame(keepChromePinned); }, true);
 
 // ---- mobile sidebar drawer ----
 const drawerEl = $("#sidebarDrawer");
