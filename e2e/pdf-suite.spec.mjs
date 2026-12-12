@@ -275,4 +275,36 @@ test.describe("PDF suite baselines (forms + signing)", () => {
     }, { timeout: 15000 }).not.toEqual("");
     await expect(page.locator("#doclangStatus")).toContainText("DocLang");
   });
+
+  test("mobile top menu stays visible after editing", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openPdf(page, await makePdf());
+    await page.click("#editBtn");
+    await expect(page.locator("#editBtn")).toHaveText("Done");
+    await expect(page.locator("#editBtn")).toBeInViewport();
+    // Zoom chrome collapses while editing so File/Done stay on-screen.
+    await expect(page.locator("#zoomToggle")).toBeHidden();
+
+    await page.click("#formBtn");
+    await page.locator("#formPop").locator("[data-form-add='text']").click();
+    await page.locator(".pdf-form-item input").first().click();
+    await page.keyboard.type("mobile");
+
+    // Simulate a layout-viewport pan that used to hide the header after focus.
+    await page.evaluate(() => {
+      window.scrollTo(0, 320);
+      document.documentElement.scrollTop = 320;
+      document.body.scrollTop = 320;
+    });
+    await expect.poll(async () => page.evaluate(() => window.scrollY)).toBe(0);
+    await expect(page.locator("header")).toBeVisible();
+    await expect(page.locator("#editBtn")).toBeInViewport();
+    const editTop = await page.locator("#editBtn").evaluate(el => el.getBoundingClientRect().top);
+    expect(editTop).toBeGreaterThanOrEqual(0);
+
+    await page.click("#editBtn"); // Done
+    await expect(page.locator("#editBtn")).toHaveText("Edit");
+    await expect(page.locator("#editBtn")).toBeInViewport();
+    await expect(page.locator("#zoomToggle")).toBeVisible();
+  });
 });

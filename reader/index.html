@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-fxBxtnm+o4Z4EOuIVqlwLoQEi6McI1Qak64n98zf+dg='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-nNPjOmVnfw+AS7byGvz6zgNRee+CRoByDWZFpKFzxcY='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -43,7 +43,8 @@
     background: var(--chrome);
     color: var(--ink);
     -webkit-font-smoothing: antialiased;
-    display: flex; flex-direction: column; height: 100vh; overflow: hidden;
+    display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden;
+    overscroll-behavior: none;
   }
 
   /* ---- top bar ---- */
@@ -60,6 +61,7 @@
     color: #e8ebee;
     overflow: visible;
     z-index: 100;
+    position: relative; /* stacking context above stage pan */
   }
   .header-zone {
     display: flex;
@@ -1059,7 +1061,8 @@
 
   /* formatting toolbar */
   .fmtbar { flex: 0 0 auto; display: flex; align-items: center;
-    padding: 6px 14px; background: var(--chrome-2); border-bottom: 1px solid var(--chrome-line); }
+    padding: 6px 14px; background: var(--chrome-2); border-bottom: 1px solid var(--chrome-line);
+    position: relative; z-index: 90; }
   body:not(.editing) .fmtbar,
   body:not(.has-doc) .fmtbar { display: none !important; }
   .fmtbar-inner {
@@ -1198,8 +1201,16 @@
       align-items: stretch;
       height: auto;
       min-height: 52px;
+      max-height: none;
       padding: 8px 10px;
       gap: 8px;
+      flex-shrink: 0;
+      /* Follow visualViewport pan (soft keyboard) so File/Done stay visible. */
+      transform: translateY(var(--vv-top, 0px));
+    }
+    .fmtbar {
+      flex-shrink: 0;
+      transform: translateY(var(--vv-top, 0px));
     }
     .header-zone--left,
     .header-mid,
@@ -1214,6 +1225,10 @@
     }
     .header-zone--right {
       justify-content: flex-start;
+    }
+    /* While editing, drop zoom/page-size chrome so New/Open/Done stay on-screen. */
+    body.editing .header-zone--right > .header-group:not(.header-group--collapsible) {
+      display: none;
     }
     .header-group { padding: 3px 8px; gap: 4px; }
     .header-group-body { gap: 4px; }
@@ -1756,6 +1771,41 @@ function resolveLayout() {
 // ============================================================================
 const $ = s => document.querySelector(s);
 const stage = $("#stage"), empty = $("#empty");
+
+// Keep the top menu on-screen: soft keyboards / focus can pan the layout viewport and
+// slide the non-fixed header away. Scroll document chrome back to 0; scroll content only in #stage.
+// When the visual viewport pans (iOS/Android keyboard), translate chrome by offsetTop so it
+// stays in the visible area.
+function keepChromePinned() {
+  if (window.scrollY) window.scrollTo(0, 0);
+  if (document.documentElement.scrollTop) document.documentElement.scrollTop = 0;
+  if (document.body.scrollTop) document.body.scrollTop = 0;
+  const vv = window.visualViewport;
+  const y = vv && Number.isFinite(vv.offsetTop) ? Math.max(0, vv.offsetTop) : 0;
+  document.documentElement.style.setProperty("--vv-top", y ? `${y}px` : "0px");
+}
+function scrollStageChildIntoView(el, { block = "nearest", behavior = "auto" } = {}) {
+  if (!el || !stage) return;
+  keepChromePinned();
+  const er = el.getBoundingClientRect();
+  const sr = stage.getBoundingClientRect();
+  if (!sr.height) return;
+  let delta = 0;
+  if (block === "center") {
+    delta = (er.top + er.height / 2) - (sr.top + sr.height / 2);
+  } else if (er.top < sr.top) {
+    delta = er.top - sr.top - 8;
+  } else if (er.bottom > sr.bottom) {
+    delta = er.bottom - sr.bottom + 8;
+  }
+  if (!delta) return;
+  if (behavior === "smooth" && typeof stage.scrollBy === "function") {
+    stage.scrollBy({ top: delta, behavior: "smooth" });
+  } else {
+    stage.scrollTop += delta;
+  }
+}
+
 let DOC = null, DATASETS = {}, INDEX = { outline: [], entries: [] }, MANIFEST = null, INTEGRITY = [];
 let CACHED_LAYOUT = null, LAST_FXD_BUFFER = null, INTEGRITY_OVERRIDE = false;
 let ASSETS = {}; // in-zip asset path -> blob URL
@@ -4879,7 +4929,7 @@ function wireGridLayers() {
     GRID_PENDING_SCROLL = null;
     requestAnimationFrame(() => {
       const el = stage.querySelector(`.grid-item[data-grid-id="${CSS.escape(sid)}"]`);
-      if (el && el.scrollIntoView) el.scrollIntoView({ block: "center", behavior: "smooth" });
+      if (el) scrollStageChildIntoView(el, { block: "center", behavior: "smooth" });
     });
   }
   if (GRID_PENDING_FOCUS) {
@@ -6132,7 +6182,7 @@ function wireDocInteractions() {
     el.addEventListener("click", () => {
       if (EDITING) return; // don't navigate while editing
       const t = stage.querySelector("#n-" + CSS.escape(el.dataset.target));
-      if (t) { t.scrollIntoView({ behavior: "smooth", block: "center" }); flash(t); }
+      if (t) { scrollStageChildIntoView(t, { behavior: "smooth", block: "center" }); flash(t); }
     });
   });
 
@@ -6201,7 +6251,7 @@ function jumpToSidebarNode(nodeId, { activate = false, closeMobile = false } = {
   if (VIEW === "structure" || VIEW === "doclang" || VIEW === "source") { VIEW = "reflow"; syncToggle(); render(); }
   if (activate) setActiveOutlineItem(nodeId);
   const t = stage.querySelector("#n-" + CSS.escape(nodeId));
-  if (t) { t.scrollIntoView({ behavior: "smooth", block: "start" }); flash(t); }
+  if (t) { scrollStageChildIntoView(t, { behavior: "smooth", block: "nearest" }); flash(t); }
 }
 
 // delegated sidebar navigation (avoids rebinding listeners on every sidebar render)
@@ -6627,6 +6677,7 @@ function setEditing(on) {
   updateHistoryButtons();
   syncRedactChrome();
   render();
+  keepChromePinned();
 }
 $("#editBtn").addEventListener("click", () => setEditing(!EDITING));
 
@@ -7075,7 +7126,7 @@ function selectBlock(id, scroll) {
   selectedBlock = id;
   stage.querySelectorAll(".eb.selected").forEach(el => el.classList.remove("selected"));
   const el = stage.querySelector(`.eb[data-block="${id}"]`);
-  if (el) { el.classList.add("selected"); if (scroll && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "center" }); }
+  if (el) { el.classList.add("selected"); if (scroll) scrollStageChildIntoView(el, { behavior: "smooth", block: "center" }); }
 }
 
 // Insert menu (toolbar) — one place for form fields + content (+ flow blocks off-PDF).
@@ -7311,7 +7362,7 @@ function addBlock(kind, opts = {}) {
         range.selectNodeContents(el);
         const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
       } catch {}
-      if (el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "center" });
+      scrollStageChildIntoView(el, { behavior: "smooth", block: "center" });
     } else {
       // non-text block (e.g. footnote in a list, or a future table): just select it
       selectBlock(lastNode.id, true);
@@ -7372,7 +7423,7 @@ $("#imgFile").addEventListener("change", async e => {
   _pendingImageInsert = false;
   reindex(); renderSidebar(); render();
   const el = stage.querySelector(`#n-${node.id}`);
-  if (el && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "center" });
+  if (el) scrollStageChildIntoView(el, { behavior: "smooth", block: "center" });
 });
 
 // expose for reorder (called from wireDocInteractions)
@@ -8921,8 +8972,9 @@ function wireIndexPaneToggle() {
 }
 
 function syncToolbarOffset() {
-  const mobile = window.matchMedia("(max-width: 760px)").matches;
-  const sidebarWidth = mobile ? 0 : (sidebarEl?.getBoundingClientRect().width || 0);
+  // Match CSS: header/fmt transforms clear at ≤1100px; only offset when the sidebar is beside the stage.
+  const narrow = window.matchMedia("(max-width: 1100px)").matches;
+  const sidebarWidth = narrow ? 0 : (sidebarEl?.getBoundingClientRect().width || 0);
   document.documentElement.style.setProperty("--fmt-sidebar-width", `${sidebarWidth}px`);
 }
 
@@ -8942,6 +8994,11 @@ collapseBtn.addEventListener("click", () => {
 wireIndexPaneToggle();
 applySidebarCollapse();
 window.addEventListener("resize", syncToolbarOffset, { passive: true });
+window.addEventListener("scroll", keepChromePinned, { passive: true });
+window.visualViewport?.addEventListener("scroll", keepChromePinned, { passive: true });
+window.visualViewport?.addEventListener("resize", keepChromePinned, { passive: true });
+document.addEventListener("focusin", () => { requestAnimationFrame(keepChromePinned); }, true);
+document.addEventListener("focusout", () => { requestAnimationFrame(keepChromePinned); }, true);
 
 // ---- mobile sidebar drawer ----
 const drawerEl = $("#sidebarDrawer");
