@@ -114,6 +114,48 @@ test.describe("PDF edit safety", () => {
     expect(res.minRight, "old ink still visible in the exported page").toBeGreaterThan(200);
   });
 
+  test("the Redact tool draws a mark that save burns into the page image", async ({ page }) => {
+    await openPdf(page, await makePdf());
+    await page.click("#editBtn");
+    await expect(page.locator("#redactBtn")).toBeVisible();
+    await page.click("#redactBtn");
+    await expect(page.locator("#redactBtn")).toHaveAttribute("aria-pressed", "true");
+    const box = await page.evaluate((needle) => {
+      const n = DOC.nodes.find(x => x.pdf && (x.content || []).some(r => (r.text || "").includes(needle)));
+      const pageEl = document.querySelector(".page");
+      const r = pageEl.getBoundingClientRect();
+      const pw = DOC.page.width, ph = DOC.page.height;
+      const p = n.placement;
+      // Match pagePt(): client coords from the page sheet, in page points.
+      return {
+        rect: { ...p },
+        pageWidth: pw,
+        from: { x: r.left + (p.x / pw) * r.width, y: r.top + (p.y / ph) * r.height },
+        to: { x: r.left + ((p.x + p.w) / pw) * r.width, y: r.top + ((p.y + p.h) / ph) * r.height },
+      };
+    }, "CONFIDENTIAL");
+    await page.mouse.move(box.from.x, box.from.y);
+    await page.mouse.down();
+    await page.mouse.move(box.to.x, box.to.y, { steps: 8 });
+    await page.mouse.up();
+    await expect(page.locator(".pdf-redact-mark")).toHaveCount(1);
+    const mark = await page.evaluate(() => PDF_REDACTIONS[0]);
+    expect(mark.w).toBeGreaterThan(10);
+    expect(mark.h).toBeGreaterThan(4);
+
+    const saved = await download(page, () => page.click("#saveBtn"));
+    const entries = await fxdEntries(saved.bytes);
+    for (const [path, data] of Object.entries(entries)) {
+      expect(contains(data, SECRET), `${path} still contains the redacted text`).toBe(false);
+    }
+    const doc = JSON.parse(Buffer.from(entries["model/document.json"]).toString());
+    expect(JSON.stringify(doc.nodes)).toContain(KEEP);
+    // Use the drawn mark (not the original paragraph) for the pixel check — drag edges can be a few points off.
+    const raster = entries[doc.nodes.find(n => n.type === "image").src];
+    const cover = { x: mark.x + 1, y: mark.y + 1, w: Math.max(2, mark.w - 2), h: Math.max(2, mark.h - 2) };
+    expect(await regionDeviation(page, raster, cover, box.pageWidth), "the drawn box should be uniform black").toBeLessThan(12);
+  });
+
   test("a redaction mark is burned into the saved .fxd and the exported PDF", async ({ page }) => {
     await openPdf(page, await makePdf());
     const info = await page.evaluate((needle) => {

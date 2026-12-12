@@ -51,7 +51,7 @@ async function bootWith(buffer) {
   const scriptBody = html.match(/<script>([\s\S]*?)<\/script>/)[1]
     .replace(/\/\/ ---- try to auto-load[\s\S]*$/, "")
     + "\nwindow.__loadFxd=loadFxd;window.__setEditing=setEditing;window.__packFxd=packFxd;window.__DOC=()=>DOC;window.__setView=v=>{VIEW=v;render();};window.__undo=()=>$('#fmtUndo').click();window.__addBlock=addBlock;window.__lift=liftPdfParagraph;"
-      + "window.__t={setRedactions:r=>{PDF_REDACTIONS=r;},deleteBlock,pdfSafeView,PDF_RASTER,toHTML,pdfFontFamily,pdfLetterSpacingPt,shapeBBox,hitTestShapes,applyAffine,findFreeSpot,newOccupancy,occupyRect,gridGeometry,placedBoundsPt,shapeGroupIdx,sel:()=>DRAW_SEL,pop:()=>DRAW_POP,setTool:t=>{DRAW_TOOL=t;},drawActive:()=>DRAW_ACTIVE};";
+      + "window.__t={setRedactions,setRedactMode,deleteBlock,pdfSafeView,PDF_RASTER,toHTML,pdfFontFamily,pdfLetterSpacingPt,shapeBBox,hitTestShapes,applyAffine,findFreeSpot,newOccupancy,occupyRect,gridGeometry,placedBoundsPt,shapeGroupIdx,sel:()=>DRAW_SEL,pop:()=>DRAW_POP,setTool:t=>{DRAW_TOOL=t;},drawActive:()=>DRAW_ACTIVE};";
   const domHtml = html.replace(/<script>[\s\S]*?<\/script>/, "");
   const vc = new VirtualConsole();
   const dom = new JSDOM(domHtml, {

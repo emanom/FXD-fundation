@@ -268,11 +268,11 @@ A single checklist to call it a launch:
 - [x] Passes the end-to-end suite on Chromium, Firefox and WebKit in CI (done as Playwright projects for the top-5 browser engines; first CI run pending push).
 - [x] Editing a PDF can no longer leak the original text (save, HTML export and print bake the edits into new page images; tested in real browsers).
 - [x] "Export PDF" produces a PDF file for PDF-sourced and flow documents (basic: standard fonts, no inline styling; documents with non-Western text fall back to the print dialog).
-- [ ] Autosave/recover works; closing a tab with unsaved edits is guarded.
-- [ ] `.fxd` open is bounded (size/entries) and has a CSP-compatible build.
-- [ ] axe scan clean at A/AA for the main flows; keyboard-only path documented and tested.
-- [ ] Public URL with a privacy statement and a supported-browser list.
-- [ ] README/landing states the positioning (5.1) and the honest limits (section 1.3).
+- [x] Autosave/recover works; closing a tab with unsaved edits is guarded.
+- [x] `.fxd` open is bounded (size/entries) and has a CSP-compatible build.
+- [x] axe scan clean at A/AA for the main flows; keyboard-only path documented and tested (CI). No manual screen-reader pass yet.
+- [x] Public URL with a privacy statement and a supported-browser list (GitHub Pages workflow + `reader/privacy.html` + `docs/browser-support.md`). Pages must still be enabled on the repo.
+- [x] README/landing states the positioning (5.1); honest limits remain in this doc (section 1.3) and in the PDF/export notes in the README.
 - [ ] A versioned file-compatibility promise ("files saved by 1.x open in all 1.y") backed by the corpus in CI.
 
 ---
@@ -351,4 +351,9 @@ A single checklist to call it a launch:
 | Privacy page and Clear saved copies | Done: `reader/privacy.html`. |
 | Flow-document PDF export | Done, basic (standard fonts, no inline styling; non-Western text falls back to print). |
 | GitHub Pages | Workflow `.github/workflows/pages.yml` publishes `reader/` (without tests). |
-| Redaction | Engine only: marks burn black into the page image and drop any covered text; no on-screen way to add a mark yet. |
+| Redaction | Foundation UI: Edit → Redact, drag a box; save/export burns black into the page image and drops covered text (same bake path as PDF edits). Not a full redaction product. |
+
+
+## Status update (Phase 0 slice 3)
+
+Redaction foundation UI landed on top of the bake path: Edit mode shows **Redact** for PDF-sourced documents; drag a rectangle; Save / Export HTML / Export PDF / print burn it. Pending marks are kept in undo and in auto-saved drafts (`meta.pendingRedactions`) until a baked save. Signing, forms, DocLang Phase A, Safari/Samsung hand-test, and browser-matrix expansion remain later.

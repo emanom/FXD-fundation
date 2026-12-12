@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-mLXqOY7KLc35zDpNeBvfMeqoWV7zYGGs8SezXue3sEk='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-bln6mAbmJngcYz/gvSFFJ2/yyVtwZ4SWKIMDdcVddkw='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -1082,6 +1082,18 @@
   .fmt-sep { width: 1px; height: 18px; background: var(--chrome-line); margin: 0 5px; }
   .fmtbar button.fmt-wide { min-width: 0; padding: 0 11px; }
   .fmtbar .fmt-add { grid-column: 3; justify-self: end; margin-left: 8px; font-weight: 600; }
+  .fmtbar .fmt-redact[hidden] { display: none !important; }
+  body.redacting .grid-layer { cursor: crosshair; }
+  body.redacting .grid-layer .grid-item.pdf-text-item { pointer-events: none; }
+  .pdf-redact-layer { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
+  .pdf-redact-mark {
+    position: absolute; background: #000; opacity: .92;
+    box-shadow: inset 0 0 0 1px #111;
+  }
+  .pdf-redact-live {
+    position: absolute; background: #000; opacity: .55;
+    outline: 1px dashed #fff; outline-offset: -1px; z-index: 7; pointer-events: none;
+  }
 
   @media (max-width: 1100px) {
     header {
@@ -1284,6 +1296,9 @@
     <span class="fmt-sep"></span>
     <button data-cmd="link" title="Add link"><svg width="13" height="13" viewBox="0 0 13 13" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.2 7.8a3 3 0 0 0 4.2 0l1.4-1.4a3 3 0 0 0-4.2-4.2L5.6 3.2"/><path d="M7.8 5.2a3 3 0 0 0-4.2 0L2.2 6.6a3 3 0 0 0 4.2 4.2l1-.9"/></svg></button>
     <button data-cmd="footnote" title="Insert footnote reference">fn</button>
+    <span class="fmt-sep fmt-redact-sep" hidden></span>
+    <button type="button" class="fmt-redact" id="redactBtn" hidden aria-pressed="false"
+      title="Draw a black box over text to remove. Saving burns it into the page image.">Redact</button>
     </div>
     <button class="fmt-add" id="addBtn" title="Add a new block">+ Add element</button>
   </div>
@@ -1750,12 +1765,18 @@ function normalizeTableStateForDataset(dsKey) {
   }
 }
 
-// snapshot the editable model slice for undo/redo
-function snapshot() { return JSON.stringify({ nodes: DOC.nodes, datasets: DATASETS, meta: DOC.meta, page: DOC.page }); }
+// snapshot the editable model slice for undo/redo (includes pending PDF redaction marks)
+function snapshot() {
+  return JSON.stringify({
+    nodes: DOC.nodes, datasets: DATASETS, meta: DOC.meta, page: DOC.page,
+    redactions: PDF_REDACTIONS,
+  });
+}
 function restore(snap) {
   const s = JSON.parse(snap);
   DOC.nodes = s.nodes; DATASETS = s.datasets; DOC.meta = s.meta;
   if (s.page !== undefined) DOC.page = s.page;
+  PDF_REDACTIONS = Array.isArray(s.redactions) ? s.redactions.map(normalizeRedaction).filter(Boolean) : [];
 }
 function pushUndo() { scheduleDraft(); CACHED_LAYOUT = null; undoStack.push(snapshot()); if (undoStack.length > 200) undoStack.shift(); redoStack.length = 0; updateHistoryButtons(); }
 function updateHistoryButtons() {
@@ -1956,7 +1977,11 @@ function hideIntegrityBlock() {
 
 function finishDocumentLoad() {
   DOC_READY = true;
-  PDF_REDACTIONS = [];
+  // drafts may carry pending redaction marks in meta until Save bakes them
+  const pending = DOC?.meta?.pendingRedactions;
+  if (DOC?.meta && "pendingRedactions" in DOC.meta) delete DOC.meta.pendingRedactions;
+  PDF_REDACTIONS = Array.isArray(pending) ? pending.map(normalizeRedaction).filter(Boolean) : [];
+  setRedactMode(false);
   updateIntegrityPill(integrityOk());
   resetPageMeasureCache();
   tableState = {};
@@ -1975,6 +2000,7 @@ function finishDocumentLoad() {
   syncDocumentTitle();
   if (EDITING) setEditing(false);
   updateHistoryButtons();
+  syncRedactChrome();
   reindex();
   renderSidebar();
   render();
@@ -2071,7 +2097,9 @@ async function getRecentBuffer(id) {
 const DRAFT_DELAY_MS = 2500;
 const DRAFT_MAX_BYTES = 100 * 1024 * 1024;
 const DRAFT_MAX_AGE_MS = 30 * 24 * 3600 * 1000;
-let PDF_REDACTIONS = []; // see pdfSafeView
+let PDF_REDACTIONS = []; // pending marks; burned on save/export (see pdfSafeView)
+let REDACT_MODE = false;
+let REDACT_DRAG = null; // { page, x0, y0, el }
 let CLEAN_SNAP = null, DIRTY = false, DRAFT_TIMER = 0, DRAFT_BUSY = false, DRAFT_AGAIN = false, DRAFT_WARNED = false;
 let DOC_KEY = null; // file name the open document came from; keys its draft
 let draftDbPromise = null;
@@ -4236,7 +4264,8 @@ function renderGridLayer(pageIdx, drawPageW, drawPageH, pxPerPt, displayScale, p
   const guides = EDITING ? gridGuidesSvg(g) : "";
   const hint = EDITING && pageIsEmpty && !items
     ? `<div class="grid-empty-hint">Click anywhere to add text or a drawing</div>` : "";
-  return `<div class="grid-layer${EDITING ? " editing" : ""}" data-grid-page="${pageIdx}" style="width:${drawPageW}px;height:${drawPageH}px">${guides}${hint}${items}<div class="grid-ghost" hidden></div></div>`;
+  const redacts = renderRedactionOverlays(pageIdx, pxPerPt);
+  return `<div class="grid-layer${EDITING ? " editing" : ""}" data-grid-page="${pageIdx}" style="width:${drawPageW}px;height:${drawPageH}px">${guides}${hint}${items}${redacts}<div class="grid-ghost" hidden></div></div>`;
 }
 
 // ---- grid layer interactions --------------------------------------------------
@@ -4730,6 +4759,13 @@ function endDrawDrag() {
 // delegated pointer handling for the page grid (registered once)
 stage.addEventListener("mousedown", e => {
   if (!EDITING || VIEW !== "page" || !DOC || e.button !== 0) return;
+  if (REDACT_MODE && isPdfFacsimile()) {
+    const page = e.target.closest(".page");
+    if (page && !e.target.closest("button, a, .fmtbar, #gridAddMenu")) {
+      beginRedactDrag(e, page);
+      return;
+    }
+  }
   if (e.target.closest(".draw-toolbar-float")) return;
   if (e.target.closest("[data-draw-text]")) return;
   // pressing anywhere else first saves a text / label that is still being typed
@@ -6086,15 +6122,26 @@ function setEditing(on) {
     GRID_SELECTED = null;
     DRAW_ACTIVE = null;
     DRAW_TEXT_EDIT = null;
+    setRedactMode(false);
   }
   if (!on && VIEW === "source") { VIEW = "reflow"; syncToggle(); }
   if (on && VIEW === "structure") { VIEW = "reflow"; syncToggle(); }
   // PDF text is edited in place on the page (Page view); Reflow is a read-only text view
   if (on && VIEW === "reflow") { VIEW = "page"; syncToggle(); }
   updateHistoryButtons();
+  syncRedactChrome();
   render();
 }
 $("#editBtn").addEventListener("click", () => setEditing(!EDITING));
+
+$("#redactBtn").addEventListener("click", () => {
+  if (!isPdfFacsimile()) return;
+  setRedactMode(!REDACT_MODE);
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape" && REDACT_MODE) { setRedactMode(false); e.preventDefault(); }
+});
+
 
 // ---- new / blank document ----
 $("#newBtn").addEventListener("click", () => { if (confirmDiscardChanges()) newDocument(); });
@@ -6741,6 +6788,94 @@ async function sha256strOrBytes(data) {
   return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
+
+/** Coerce a pending redaction mark to page-space numbers, or null if unusable. */
+function normalizeRedaction(m) {
+  if (!m || typeof m !== "object") return null;
+  const page = Number(m.page), x = Number(m.x), y = Number(m.y), w = Number(m.w), h = Number(m.h);
+  if (![page, x, y, w, h].every(Number.isFinite)) return null;
+  if (page < 0 || w <= 0 || h <= 0) return null;
+  return { page: Math.floor(page), x, y, w, h };
+}
+function setRedactions(list) {
+  PDF_REDACTIONS = (Array.isArray(list) ? list : []).map(normalizeRedaction).filter(Boolean);
+}
+function syncRedactChrome() {
+  const on = !!(DOC && isPdfFacsimile());
+  const btn = $("#redactBtn");
+  const sep = document.querySelector(".fmt-redact-sep");
+  if (btn) { btn.hidden = !on; if (!on) btn.setAttribute("aria-pressed", "false"); }
+  if (sep) sep.hidden = !on;
+  if (!on && REDACT_MODE) setRedactMode(false);
+}
+function setRedactMode(on) {
+  const next = !!(on && EDITING && isPdfFacsimile());
+  REDACT_MODE = next;
+  document.body.classList.toggle("redacting", next);
+  const btn = $("#redactBtn");
+  if (btn) {
+    btn.setAttribute("aria-pressed", next ? "true" : "false");
+    btn.classList.toggle("active", next);
+  }
+  if (!next && REDACT_DRAG) {
+    if (REDACT_DRAG.el) REDACT_DRAG.el.remove();
+    REDACT_DRAG = null;
+  }
+}
+function renderRedactionOverlays(pageIdx, pxPerPt) {
+  const marks = PDF_REDACTIONS.filter(m => m.page === pageIdx && m.w > 0 && m.h > 0);
+  if (!marks.length) return "";
+  return `<div class="pdf-redact-layer" aria-hidden="true">${marks.map(m =>
+    `<div class="pdf-redact-mark" style="left:${m.x * pxPerPt}px;top:${m.y * pxPerPt}px;width:${m.w * pxPerPt}px;height:${m.h * pxPerPt}px"></div>`
+  ).join("")}</div>`;
+}
+function beginRedactDrag(e, pageEl) {
+  const page = pageIndexOf(pageEl);
+  const pt = pagePt(pageEl, e.clientX, e.clientY);
+  const live = document.createElement("div");
+  live.className = "pdf-redact-live";
+  const layer = pageEl.querySelector(".grid-layer") || pageEl;
+  const g = gridGeometry();
+  const scaleX = layer.clientWidth / g.pageW;
+  const scaleY = layer.clientHeight / g.pageH;
+  live.style.left = (pt.x * scaleX) + "px";
+  live.style.top = (pt.y * scaleY) + "px";
+  live.style.width = "0px";
+  live.style.height = "0px";
+  layer.appendChild(live);
+  REDACT_DRAG = { page, x0: pt.x, y0: pt.y, el: live, layer, scaleX, scaleY };
+  e.preventDefault();
+  window.addEventListener("mousemove", onRedactMove);
+  window.addEventListener("mouseup", endRedactDrag);
+}
+function onRedactMove(e) {
+  const d = REDACT_DRAG; if (!d) return;
+  const pageEl = d.layer.closest(".page") || d.layer;
+  const pt = pagePt(pageEl, e.clientX, e.clientY);
+  const x = Math.min(d.x0, pt.x), y = Math.min(d.y0, pt.y);
+  const w = Math.abs(pt.x - d.x0), h = Math.abs(pt.y - d.y0);
+  d.el.style.left = (x * d.scaleX) + "px";
+  d.el.style.top = (y * d.scaleY) + "px";
+  d.el.style.width = (w * d.scaleX) + "px";
+  d.el.style.height = (h * d.scaleY) + "px";
+}
+function endRedactDrag(e) {
+  window.removeEventListener("mousemove", onRedactMove);
+  window.removeEventListener("mouseup", endRedactDrag);
+  const d = REDACT_DRAG; REDACT_DRAG = null;
+  if (!d) return;
+  const pageEl = d.layer.closest(".page") || d.layer;
+  const pt = pagePt(pageEl, e.clientX, e.clientY);
+  const x = Math.min(d.x0, pt.x), y = Math.min(d.y0, pt.y);
+  const w = Math.abs(pt.x - d.x0), h = Math.abs(pt.y - d.y0);
+  d.el.remove();
+  if (w < 2 || h < 2) return; // click / tiny drag: ignore
+  pushUndo();
+  PDF_REDACTIONS = PDF_REDACTIONS.concat([{ page: d.page, x, y, w, h }]);
+  scheduleDraft();
+  render();
+}
+
 // ---- PDF edit safety + real PDF export ---------------------------------------------
 // An edited paragraph of an imported PDF is drawn as a background-coloured patch over the
 // page image, with the new text on top. The page image still holds the old ink and the
@@ -6861,7 +6996,7 @@ async function pdfSafeView() {
  * into the page image as solid black when the file is saved, exported or printed. A paragraph
  * that overlaps a mark is dropped whole (its text layer would otherwise give the covered words
  * back), so text next to a redacted word stops being selectable but stays visible in the image.
- * There is no on-screen way to add a mark yet; the engine is exercised by tests.
+ * Draw marks with the Redact tool (Edit mode); they are previewed as black boxes until Save.
  */
 function pdfRedactRect(m, pxPerPt) {
   const x0 = Math.floor(m.x * pxPerPt), y0 = Math.floor(m.y * pxPerPt);
@@ -7290,10 +7425,13 @@ async function packFxd(view = null) {
     datasets[k] = { columns: ds.columns, rows: ds.rows, resolved: snap };
   }
 
+  const meta = { ...DOC.meta, modified: new Date().toISOString() };
+  delete meta.pendingRedactions;
+  // Auto-saved drafts keep pending marks so recovery can redraw them; a baked save drops them.
+  if (!view && PDF_REDACTIONS.length) meta.pendingRedactions = PDF_REDACTIONS;
   const body = {
     version: DOC.version, profile: DOC.profile, engine: DOC.engine,
-    meta: { ...DOC.meta, modified: new Date().toISOString() },
-    styles: DOC.styles, page: DOC.page, nodes,
+    meta, styles: DOC.styles, page: DOC.page, nodes,
   };
 
   const zip = new JSZip();

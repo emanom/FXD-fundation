@@ -1,5 +1,10 @@
 # FXD — Foundation (schema, tooling, Pandoc bridge)
 
+**Positioning:** the open, local-first document format for reports and agents — open anything,
+edit it in the browser, save it with its data intact and verified. PDF is an input (fix a typo,
+extract structure), not a PDF-suite product. DocLang interop is the planned AI interchange path;
+FXD stays the editable, verifiable container.
+
 Reference implementation of the **FXD (Flexible eXchange Document)** format: a ZIP-of-JSON
 semantic document model with stable node IDs, typed table datasets, integrity manifest,
 and a Pandoc conversion path. Code is Apache 2.0; the specification is CC-BY 4.0
@@ -7,7 +12,8 @@ and a Pandoc conversion path. Code is Apache 2.0; the specification is CC-BY 4.0
 
 **Strategic direction:** FXD is a Pandoc-aligned output format. Use Pandoc's 45+ input
 readers to produce `.fxd`; FXD adds typed tables, enforced IDs, content-addressed assets,
-and SHA-256 integrity on top.
+and SHA-256 integrity on top. The web reader (`reader/`) runs entirely in your browser
+(see `reader/privacy.html`); GitHub Pages can host it via `.github/workflows/pages.yml`.
 
 ```bash
 npm test                  # 223 tests across all JS modules
