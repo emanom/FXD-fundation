@@ -75,3 +75,22 @@ test.describe("unsaved-work protection", () => {
     await expect(page.getByText("Unsaved.").first()).toBeVisible();
   });
 });
+
+test.describe("privacy controls", () => {
+  test("Clear saved copies removes recent files and drafts, and the privacy page loads", async ({ page, context }) => {
+    await openNote(page);
+    await typeIntoBody(page, "Something to clear.");
+    await expect.poll(() => draftCount(page), { timeout: 15_000 }).toBe(1);
+    await page.evaluate(() => { window.__dialogs = 0; });
+    page.once("dialog", d => d.accept());
+    await page.locator("#openBtn").hover();
+    await page.locator("[data-clear-local]").click();
+    await expect.poll(() => draftCount(page)).toBe(0);
+    expect(await page.evaluate(() => localStorage.getItem("fxd-recent-meta"))).toBeNull();
+
+    const popup = await context.newPage();
+    await popup.goto("/reader/privacy.html");
+    await expect(popup.getByRole("heading", { name: "Privacy", level: 1 })).toBeVisible();
+    await expect(popup.getByText("does not upload them")).toBeVisible();
+  });
+});

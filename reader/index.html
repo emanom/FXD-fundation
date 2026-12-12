@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-GHH4R5suxHuKiaR8sxlCB/gqUiPH1qFNRKgzzxgawPM='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-TtjCa7MgJTPwSC877Njz+tKt/fjNkGSfZ+7XTcwRo0g='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -224,6 +224,10 @@
     gap: 1px;
   }
   .recent-menu[hidden] { display: none !important; }
+  .recent-menu-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px 12px 4px; margin-top: 4px; border-top: 1px solid var(--chrome-line); font-size: 12px; }
+  .recent-menu-footer a { color: #9ad4cc; }
+  .recent-menu-footer .recent-clear { background: none; border: 0; color: #c7ccd2; cursor: pointer; padding: 2px 0; font: inherit; text-decoration: underline; }
+  .recent-menu-footer .recent-clear:focus-visible, .recent-menu-footer a:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
   .recent-menu-label {
     font-family: var(--mono);
     font-size: 10px;
@@ -1014,6 +1018,8 @@
     background: var(--signal); border: 0; padding: 9px 18px; border-radius: var(--radius); cursor: pointer;
   }
   .empty .pick:hover { filter: brightness(1.06); }
+  .privacy-note { font-size: 12px; margin: 14px 0 0; }
+  .privacy-note a { color: #9aa3ad; }
   .empty .or { font-size: 12px; color: #6b737c; margin-top: 12px; }
   .action-link { color: var(--signal); text-decoration: none; border-bottom: 1px dotted #1fb6a860; }
   .action-link:hover { border-bottom-color: var(--signal); }
@@ -1347,6 +1353,7 @@
         <div class="shortcut-hint" id="openShortcut"></div>
       </div>
       <div class="meta-foot" id="emptyFoot"></div>
+      <p class="privacy-note"><a href="privacy.html" target="_blank" rel="noopener">Your files stay in your browser. Privacy</a></p>
       <div class="integrity-block" id="integrityBlock" hidden>
         <h2>Integrity check failed</h2>
         <p>One or more parts of this file do not match the manifest hashes. The document may have been modified outside the FXD writer.</p>
@@ -2191,11 +2198,18 @@ async function renderRecentMenu() {
   label.className = "recent-menu-label";
   label.textContent = "Recent";
   panel.appendChild(label);
+  const footer = () => {
+    const f = document.createElement("div");
+    f.className = "recent-menu-footer";
+    f.innerHTML = `<button type="button" class="recent-clear" role="menuitem" data-clear-local>Clear saved copies</button><a href="privacy.html" role="menuitem" target="_blank" rel="noopener">Privacy</a>`;
+    panel.appendChild(f);
+  };
   if (!recent.length) {
     const empty = document.createElement("div");
     empty.className = "recent-menu-empty";
     empty.textContent = "No recent files yet";
     panel.appendChild(empty);
+    footer();
     return;
   }
   for (const item of recent) {
@@ -2207,6 +2221,20 @@ async function renderRecentMenu() {
     btn.innerHTML = `<span class="recent-item-name">${esc(item.name)}</span><span class="recent-item-time">${formatRecentTime(item.openedAt)}</span>`;
     panel.appendChild(btn);
   }
+  footer();
+}
+/** Remove everything this site keeps in the browser: recent copies, auto-saved drafts and settings. */
+async function clearLocalData() {
+  if (!confirm("Delete the recent files and auto-saved drafts this browser keeps for the reader? Your own saved .fxd files are not touched.")) return;
+  for (const k of [RECENT_META_KEY, LAST_OPEN_KEY, "fxd-sidebar-collapsed"]) { try { localStorage.removeItem(k); } catch {} }
+  clearTimeout(DRAFT_TIMER);
+  // empty the stores rather than deleting the databases: that still works while another tab holds them open
+  for (const [open, store] of [[openRecentDb, "files"], [draftDb, "drafts"]]) {
+    try { await idbRequest((await open()).transaction(store, "readwrite").objectStore(store).clear()); } catch {}
+  }
+  $("#recoverBar").hidden = true;
+  await renderRecentMenu();
+  showToast("Cleared", 1800);
 }
 let recentMenuSuppressed = false;
 function showRecentMenu() {
@@ -5984,6 +6012,7 @@ wireRecentMenuHover();
 const recentMenu = $("#recentMenu");
 if (recentMenu) {
   recentMenu.addEventListener("click", async e => {
+    if (e.target.closest("[data-clear-local]")) { e.stopPropagation(); clearLocalData(); return; }
     const btn = e.target.closest("[data-recent-id]");
     if (!btn) return;
     e.stopPropagation();

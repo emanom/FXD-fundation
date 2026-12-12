@@ -24,6 +24,7 @@
     "layout/",
     "engine/",
     "reader/index.html",
+    "reader/privacy.html",
     "reader/jszip.min.js",
     "reader/builtin-sample.js",
     "reader/fxd-convert.js",

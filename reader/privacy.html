@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Privacy - FXD Reader</title>
+<style>
+  body { font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1c2127; background: #fff; margin: 0; }
+  main { max-width: 44rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+  h1 { font-size: 1.8rem; margin: 0 0 .25rem; }
+  h2 { font-size: 1.2rem; margin: 2rem 0 .5rem; }
+  p.meta { color: #4a5560; margin: 0 0 1.5rem; }
+  code { background: #eef1f3; padding: .1em .35em; border-radius: 4px; font-size: .92em; }
+  a { color: #0b6a61; }
+  a:focus-visible { outline: 2px solid #0b6a61; outline-offset: 2px; }
+  table { border-collapse: collapse; width: 100%; font-size: .95rem; }
+  th, td { text-align: left; vertical-align: top; padding: .5rem .6rem; border-bottom: 1px solid #d8dde2; }
+  th { color: #4a5560; font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <p><a href="index.html">&larr; Back to the reader</a></p>
+  <h1>Privacy</h1>
+  <p class="meta">Last updated 2026-12-12. Applies to the FXD Reader web page and the files it opens.</p>
+
+  <h2>The short version</h2>
+  <p>Your documents are opened, edited, converted and exported <strong>inside your browser</strong>. The reader does not upload them, does not send them to any server run by us, and has no accounts, cookies, analytics, advertising or tracking.</p>
+
+  <h2>What stays on your device</h2>
+  <p>To make the reader useful, it keeps some data in your browser's own storage. None of it is sent anywhere.</p>
+  <table>
+    <thead><tr><th>What</th><th>Why</th><th>How long</th></tr></thead>
+    <tbody>
+      <tr><td>Copies of the last 5 documents you opened (IndexedDB <code>fxd-recent-files</code>, list in <code>localStorage</code>)</td><td>The "Open" menu's Recent list.</td><td>Until pushed out by newer files, or you clear them.</td></tr>
+      <tr><td>An auto-saved draft of a document you are editing (IndexedDB <code>fxd-drafts</code>)</td><td>So a crash, a closed tab or a power cut does not lose your edits. The reader offers to restore it next time.</td><td>Removed when you save, or when you discard it; expires after 30 days.</td></tr>
+      <tr><td>Small settings such as whether the sidebar is collapsed</td><td>Remembering your layout.</td><td>Until cleared.</td></tr>
+    </tbody>
+  </table>
+  <p>Drafts and recent copies are stored unencrypted, like any other site data, so anyone who can use your browser profile can read them. A draft can still contain text you replaced in a PDF until you save the file, because saving is what makes an edit permanent. On a shared computer, use <strong>Open &rarr; Clear saved copies</strong> in the reader, or your browser's "clear site data" option.</p>
+
+  <h2>What leaves your device</h2>
+  <ul>
+    <li><strong>Nothing about your documents.</strong> Converting Markdown, Word, HTML and PDF, editing, saving, and exporting HTML and PDF all happen locally. The reader's security policy blocks it from connecting to other sites, and our automated tests fail if the reader requests anything from another origin.</li>
+    <li><strong>The page itself.</strong> When you load the reader, your browser fetches its files from wherever it is hosted. If that is GitHub Pages, GitHub receives your IP address and ordinary request details under <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a>. We do not receive that data.</li>
+    <li><strong>Optional local converter.</strong> Some formats (LaTeX, ODT, EPUB and others) need a converter you run yourself on your own machine (<code>npm run api</code>). If you start it, the reader sends those files to it on <code>localhost</code> only; it will not send files to any other address.</li>
+  </ul>
+
+  <h2>Files you open from other people</h2>
+  <p>A <code>.fxd</code>, Word, HTML or PDF file can come from anyone. The reader treats its contents as untrusted: it does not run scripts in documents, does not load images or resources from the internet, and refuses files that expand to unreasonable sizes. Details are in <a href="https://github.com/emanom/FXD-fundation/blob/main/SECURITY.md">SECURITY.md</a>.</p>
+
+  <h2>Your choices</h2>
+  <ul>
+    <li>Clear what the reader stores: <strong>Open &rarr; Clear saved copies</strong>, or clear this site's data in your browser.</li>
+    <li>Use the reader offline: it works from a downloaded copy (<code>reader/index.html</code>) with no network.</li>
+  </ul>
+
+  <h2>Changes and contact</h2>
+  <p>If this page changes, the date above changes with it and the history is public in the project's repository. Questions or concerns: open an issue at <a href="https://github.com/emanom/FXD-fundation/issues">github.com/emanom/FXD-fundation</a>.</p>
+</main>
+</body>
+</html>
