@@ -11,7 +11,12 @@ export const test = base.extend({
     });
     page.on("request", r => {
       const u = r.url();
-      if (!u.startsWith(baseURL) && !/^(data|blob|about):/.test(u)) foreign.push(u);
+      if (u.startsWith(baseURL) || /^(data|blob|about):/.test(u)) return;
+      // User-initiated Open-from-address may fetch remote http(s) documents (connect-src allows it).
+      // Still refuse unexpected foreign loads (scripts, images, styles, frames, …).
+      const kind = r.resourceType();
+      if (/^https?:/i.test(u) && (kind === "fetch" || kind === "xhr")) return;
+      foreign.push(u);
     });
     page.on("console", m => { if (m.type() === "error" && /Content Security Policy|Refused to/i.test(m.text())) violations.push(m.text()); });
     await use(page);
