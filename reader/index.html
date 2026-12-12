@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-nNPjOmVnfw+AS7byGvz6zgNRee+CRoByDWZFpKFzxcY='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-RCU0ZQcZfX40PEmeLS3rwuVj1DEikUSmi7pZMrOR/+E='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -324,6 +324,24 @@
   }
   .app-menu[hidden] { display: none !important; }
   .app-menu [hidden] { display: none !important; }
+  .open-url-pop {
+    width: min(360px, calc(100vw - 24px));
+    padding: 10px 12px 12px;
+  }
+  .open-url-label {
+    display: block; font-size: 11px; color: #9aa2ab; margin: 2px 0 6px;
+  }
+  .open-url-input {
+    width: 100%; box-sizing: border-box; font: inherit; font-size: 13px;
+    color: #e8ebee; background: var(--field); border: 1px solid var(--chrome-line);
+    border-radius: 5px; padding: 8px 10px;
+  }
+  .open-url-input:focus { outline: none; border-color: var(--signal); }
+  .open-url-hint {
+    margin: 8px 0 10px; font-size: 11.5px; line-height: 1.4; color: #8a929b;
+  }
+  .open-url-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .open-url-go { background: var(--signal) !important; color: var(--chrome) !important; border-color: var(--signal) !important; font-weight: 600; }
   .app-menu button {
     appearance: none; display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
     font: inherit; font-size: 13px; color: #cdd2d8; background: none; border: 0;
@@ -1263,6 +1281,8 @@
           <button class="iconbtn" id="openBtn" title="Open a document (hover for recent files)" aria-haspopup="menu" aria-controls="recentMenu">Open</button>
           <div class="recent-menu" id="recentMenu" hidden role="menu" aria-label="Recent documents"><div class="recent-menu-panel" id="recentMenuPanel"></div></div>
         </div>
+        <button class="iconbtn" id="openUrlBtn" type="button" aria-haspopup="dialog" aria-expanded="false"
+          aria-controls="openUrlPop" title="Open a web page by pasting its address">Address</button>
         <button class="iconbtn" id="editBtn" aria-pressed="false" disabled title="Edit document content">Edit</button>
         <button class="iconbtn" id="saveBtn" disabled title="Save as .fxd file">Save</button>
         <div class="dropdown" id="exportDropdown" hidden>
@@ -1334,6 +1354,17 @@
 
   <input type="file" id="file" accept=".fxd,.zip,.md,.markdown,.html,.htm,.docx,.tex,.latex,.rst,.org,.odt,.epub,.txt,.pdf,.dclg,.dclx,.xml" hidden>
 </header>
+<div class="app-menu open-url-pop" id="openUrlPop" hidden role="dialog" aria-label="Open from address">
+  <div class="menu-label">Open from address</div>
+  <label class="open-url-label" for="openUrlInput">Page address</label>
+  <input class="open-url-input" id="openUrlInput" type="url" inputmode="url" autocomplete="url"
+    placeholder="https://example.com/page.html" spellcheck="false">
+  <p class="open-url-hint">Fetches the page and converts it like a local HTML file. Sites that block browser access (CORS) cannot be opened.</p>
+  <div class="open-url-actions">
+    <button type="button" class="iconbtn" id="openUrlCancel">Cancel</button>
+    <button type="button" class="iconbtn open-url-go" id="openUrlGo">Open</button>
+  </div>
+</div>
 <div class="recover-bar" id="recoverBar" role="region" aria-label="Recover unsaved changes" hidden></div>
 
 <div class="fmtbar" id="fmtbar" hidden>
@@ -2585,6 +2616,90 @@ async function convertViaApi(file) {
     throw new Error(msg || `Conversion failed (${res.status})`);
   }
   return res.arrayBuffer();
+}
+
+// ---- Open from address (user-initiated http(s) → same HTML→FXD path as a local .html) ----
+function hideOpenUrlPop() {
+  const pop = $("#openUrlPop");
+  if (pop) pop.hidden = true;
+  const btn = $("#openUrlBtn");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+function showOpenUrlPop() {
+  const btn = $("#openUrlBtn"), pop = $("#openUrlPop"), input = $("#openUrlInput");
+  if (!btn || !pop) return;
+  hideRecentMenu();
+  closeAllDropdowns();
+  const r = btn.getBoundingClientRect();
+  pop.hidden = false;
+  btn.setAttribute("aria-expanded", "true");
+  pop.style.left = Math.max(8, Math.min(window.innerWidth - 380, r.left)) + "px";
+  pop.style.top = (r.bottom + 6) + "px";
+  if (input) {
+    input.value = input.value || "";
+    requestAnimationFrame(() => { try { input.focus(); input.select(); } catch {} });
+  }
+}
+function filenameFromUrl(u) {
+  try {
+    const path = (u.pathname || "/").replace(/\/+$/, "");
+    const base = path.split("/").pop() || "";
+    if (base && /\.[a-z0-9]{1,8}$/i.test(base)) return base.replace(/[^\w.-]+/g, "_").slice(0, 120);
+    const host = (u.hostname || "page").replace(/[^\w.-]+/g, "_");
+    return `${host || "page"}.html`;
+  } catch {
+    return "page.html";
+  }
+}
+function parseOpenAddress(raw) {
+  const text = String(raw || "").trim();
+  if (!text) throw new Error("Paste an http(s) address first.");
+  let u;
+  try { u = new URL(text); } catch {
+    try { u = new URL(`https://${text}`); } catch { throw new Error("That does not look like a valid address."); }
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") {
+    throw new Error("Only http and https addresses can be opened.");
+  }
+  return u;
+}
+async function openFromAddress(raw) {
+  let u;
+  try { u = parseOpenAddress(raw); }
+  catch (e) { showToast(e.message || "Invalid address", 3200); return; }
+  if (OPENING_FILE && Date.now() - OPENING_FILE < OPEN_WATCHDOG_MS) {
+    showToast("Still opening the previous file — try again in a moment.", 3000);
+    return;
+  }
+  hideOpenUrlPop();
+  showToast(`Fetching ${u.hostname}…`, 60000);
+  let res;
+  try {
+    res = await fetch(u.href, { method: "GET", mode: "cors", credentials: "omit", redirect: "follow" });
+  } catch (e) {
+    // Browsers collapse CORS failures and network errors into TypeError / Failed to fetch.
+    console.warn("Open from address failed", e);
+    showToast("This site blocked the request (CORS) or is unreachable.", 5000);
+    return;
+  }
+  if (!res.ok) {
+    showToast(`Could not load that page (${res.status}).`, 4000);
+    return;
+  }
+  const ctype = (res.headers.get("content-type") || "").toLowerCase();
+  if (ctype && !/text\/html|application\/xhtml\+xml|text\/plain|application\/octet-stream/i.test(ctype)) {
+    showToast("That address did not return an HTML page.", 4000);
+    return;
+  }
+  const buf = await res.arrayBuffer();
+  if (buf.byteLength > LIMITS.importBytes) {
+    showToast(`That page is ${Math.round(buf.byteLength / MB)} MB; the limit is ${LIMITS.importBytes / MB} MB.`, 6000);
+    return;
+  }
+  let name = filenameFromUrl(u);
+  if (!/\.(html|htm)$/i.test(name)) name = name.replace(/\.[^.]+$/, "") + ".html";
+  const file = new File([buf], name, { type: "text/html" });
+  await openFile(file);
 }
 
 let OPENING_FILE = 0; // start time (ms) of the open in progress, 0 when idle
@@ -6619,7 +6734,27 @@ if (recentMenu) {
 }
 $("#openBtn").addEventListener("click", () => {
   hideRecentMenu();
+  hideOpenUrlPop();
   $("#file").click();
+});
+$("#openUrlBtn")?.addEventListener("click", e => {
+  e.stopPropagation();
+  const pop = $("#openUrlPop");
+  if (pop && !pop.hidden) { hideOpenUrlPop(); return; }
+  showOpenUrlPop();
+});
+$("#openUrlGo")?.addEventListener("click", () => openFromAddress($("#openUrlInput")?.value));
+$("#openUrlCancel")?.addEventListener("click", () => hideOpenUrlPop());
+$("#openUrlInput")?.addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); openFromAddress(e.currentTarget.value); }
+  if (e.key === "Escape") { e.preventDefault(); hideOpenUrlPop(); }
+});
+document.addEventListener("mousedown", e => {
+  if (e.target.closest("#openUrlPop, #openUrlBtn")) return;
+  hideOpenUrlPop();
+});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") hideOpenUrlPop();
 });
 $("#pickBtn").addEventListener("click", () => $("#file").click());
 $("#integrityOverrideBtn").addEventListener("click", async () => {

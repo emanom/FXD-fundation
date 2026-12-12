@@ -27,7 +27,8 @@ export function policy(hash) {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' blob: data:",
     "font-src 'self' data:",
-    "connect-src 'self' http://localhost:3920 http://127.0.0.1:3920",
+    // http(s): allows user-initiated "Open from address" fetches; script-src stays locked down.
+    "connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:",
     "worker-src 'self' blob:",
     "frame-src about: blob:",
     "object-src 'none'",
