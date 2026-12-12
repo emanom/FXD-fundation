@@ -233,7 +233,7 @@ test("elements can be added to a PDF page: text, heading, list and drawing", { s
   assert.equal(d.querySelector("#gridAddMenu").hidden, false, "add chooser opens on empty page space");
   assert.ok(d.querySelector('#gridAddMenu [data-grid-add="drawing"]'));
 
-  // toolbar "+ Add element" places visible grid elements, not hidden flow blocks
+  // toolbar Insert places visible grid elements, not hidden flow blocks
   for (const kind of ["paragraph", "heading", "list", "drawing"]) window.__addBlock(kind);
   await tick();
   const placed = window.__DOC().nodes.filter((n) => n.placement?.mode === "grid");

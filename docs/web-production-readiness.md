@@ -374,8 +374,8 @@ Redaction foundation UI landed on top of the bake path: Edit mode shows **Redact
 
 ## Status update (form authoring discoverability)
 
-- Toolbar **Form** button (next to Sign/Redact on PDF docs) opens Text field / Checkbox / Dropdown.
-- Same options also in **+ Add element** and the empty-page click menu; edit hint mentions Form for PDFs.
+- Toolbar **Insert** (replacing Form + “+ Add element”) groups Form fields and Content; click / right-click the page places at the pointer with the same Form / Content hierarchy.
+- PDF modes stay as **Redact** and **Sign** on the format bar.
 
 ## Status update (DocLang Phase A)
 

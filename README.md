@@ -154,12 +154,12 @@ baked (for example the browser has no canvas), the reader asks before writing a 
 still contain the old text.
 
 **Forms and signing (baseline).** AcroForm text, checkbox and choice fields import as fillable
-overlays. On a PDF in Edit mode, add fields via the toolbar **Form** button, **right-click** on
-the page, **+ Add element**, or click empty page space — fields appear instantly with a default
-name (no dialog); double-click or right-click → Rename to change the label/options. Edit → **Sign**
-offers a typed name or a drawn (ink) signature. Redact, signatures and filled form appearances
-burn into the page image on save/export. This is not Acrobat parity: no certificate / PAdES
-signatures, no radio groups / XFA, and no live AcroForm widgets in the exported PDF.
+overlays. On a PDF in Edit mode, add fields from toolbar **Insert** (Form section), or click /
+right-click the page to place at the pointer — fields appear instantly with a default name;
+double-click or right-click → Rename to change the label/options. **Sign** offers a typed name or
+a drawn (ink) signature; **Redact** draws black boxes. Redact, signatures and filled form
+appearances burn into the page image on save/export. This is not Acrobat parity: no certificate /
+PAdES signatures, no radio groups / XFA, and no live AcroForm widgets in the exported PDF.
 
 **Export PDF** (PDF-sourced documents) builds a real PDF in the browser with the vendored
 [pdf-lib](https://pdf-lib.js.org/): each page is the patched page image with edited and added
@@ -394,7 +394,7 @@ node anywhere (top level or inside a figure); new ids never collide with existin
 - **Open** — native `.fxd` / `.zip`, or convert from Markdown, Word, HTML and PDF directly
   in the browser; LaTeX, RST, Org, ODT, EPUB and other Pandoc formats need `npm run api`.
 - **Save FXD** (enabled once a document is loaded, ⌘/Ctrl+S); **Export ▾** dropdown —
-  **Export HTML**, **Export PDF**, and **Export DocLang** (`.dclx`, DocLang v0.11).
+  **HTML**, **PDF**, **DocLang** (`.dclx`, DocLang v0.11), and **Print…**.
 
 Click `Edit` (or use "start a blank document" from the empty state) to enter editing:
 - A fresh document — a title heading and a paragraph — is created already in edit mode.
@@ -411,32 +411,27 @@ Click `Edit` (or use "start a blank document" from the empty state) to enter edi
 - Headings, paragraphs, and footnotes are `contenteditable`; cells are editable
   (type `=q1+q2` into a cell to make it a formula). Inline runs — cross-references,
   footnote markers, links, bold/italic/code — are preserved on edit, never flattened.
-- **+ Add** inserts a new heading, paragraph, list, footnote or drawing after the selected
-  block (any block is selectable, including tables/figures), after the block nearest the
-  visible area, or at the end. Inserting pushes the following blocks down. Every block
-  has a drag handle to reorder and a + button to insert directly below it.
+- **Insert** (toolbar) adds text, headings, lists, drawings, images, and (on PDFs) form
+  fields; flow docs also get tabs, accordion, table, and footnote. Click or right-click
+  empty page space to place at the pointer. Every block has a drag handle to reorder and
+  a + button to insert directly below it.
 - Tables recompute live; the outline re-derives when a heading changes.
 - Undo/redo (⌘/Ctrl+Z, ⌘/Ctrl+Shift+Z) and **Save FXD** (⌘/Ctrl+S) re-pack entirely
   client-side — index re-derived, formulas resolved, every part re-hashed — to a valid
   file that passes integrity on reload.
-- **Export ▾ → Export HTML** produces a clean, self-contained `.html` from the semantic
+- **Export ▾ → HTML** produces a clean, self-contained `.html` from the semantic
   model: inline runs become semantic tags, cross-references and footnotes become working
   in-page anchor links, tables resolve their formulas to values (honouring the default
   sort and currency formatting), and minimal inline CSS (with dark-mode support) makes
   the file stand alone in any browser. One-way presentation export — the `.fxd` keeps
   the editable model, live tables, and integrity manifest.
-- **Export ▾ → Export DocLang** writes a DocLang v0.11 `.dclx` OPC archive (semantic XML
+- **Export ▾ → DocLang** writes a DocLang v0.11 `.dclx` OPC archive (semantic XML
   plus assets). Typed table cells and formulas are flattened for OTSL display and kept
   in a namespaced `custom` block for round-trip. **Open** also accepts `.dclg` / `.dclx`.
   CLIs: `npx fxd-to-doclang file.fxd`, `npx doclang-to-fxd file.dclx`.
   See `docs/doclang-vs-fxd.md` and `conversion/doclang/README.md`.
-- **Export ▾ → Export PDF** renders a print-optimised version (using the document's own
-  page size and margins via CSS `@page`, with break-avoidance so tables, figures, and
-  headings don't split awkwardly) into a hidden iframe and opens the browser's print
-  dialog — choose "Save as PDF" for a faithful PDF with selectable text and real
-  pagination. Going through the browser's print engine gives better fidelity than
-  reimplementing layout, and because the PDF is generated from the semantic model the
-  structure (headings, tables, reading order) is intact rather than reconstructed.
+- **Export ▾ → PDF** downloads a real PDF for PDF-sourced and flow documents (layout-
+  drawn). **Print…** opens the browser print dialog when you want that path instead.
 
 ### PDF editing and drawings
 
