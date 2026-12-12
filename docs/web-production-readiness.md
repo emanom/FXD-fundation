@@ -267,7 +267,7 @@ A single checklist to call it a launch:
 
 - [x] Passes the end-to-end suite on Chromium, Firefox and WebKit in CI (done as Playwright projects for the top-5 browser engines; first CI run pending push).
 - [x] Editing a PDF can no longer leak the original text (save, HTML export and print bake the edits into new page images; tested in real browsers).
-- [x] "Export PDF" produces a PDF file for PDF-sourced documents. Still open: flow documents (Markdown/Word/FXD) use the print dialog.
+- [x] "Export PDF" produces a PDF file for PDF-sourced and flow documents (basic: standard fonts, no inline styling; documents with non-Western text fall back to the print dialog).
 - [ ] Autosave/recover works; closing a tab with unsaved edits is guarded.
 - [ ] `.fxd` open is bounded (size/entries) and has a CSP-compatible build.
 - [ ] axe scan clean at A/AA for the main flows; keyboard-only path documented and tested.

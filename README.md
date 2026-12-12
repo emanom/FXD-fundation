@@ -151,9 +151,15 @@ still contain the old text.
 [pdf-lib](https://pdf-lib.js.org/): each page is the patched page image with edited and added
 content drawn in, plus an invisible text layer so it stays searchable. Limits: added tables and
 other complex blocks are skipped (the toast says how many), added text blocks are not in the
-text layer, rotated text is not in the text layer, and it is not the original vector PDF. Other
-documents still use the browser print dialog (the menu says so); PDF-sourced documents also
-have a separate "Print..." entry.
+text layer, rotated text is not in the text layer, and it is not the original vector PDF.
+
+**Export PDF for other documents** (Markdown, Word, native `.fxd`) draws the layout engine's pages
+with the PDF standard fonts: headings, paragraphs, lists, code, tables with totals, rules,
+footnotes, images, drawings and figure captions, with real selectable text. Limits: inline
+bold/italic and links are not carried over, running headers/footers are not drawn, and the standard
+fonts cover Western European text only. If a document uses other characters (CJK, Greek, arrows),
+the reader says so and uses the print dialog instead of writing question marks. "Print..." is
+always available in the Export menu.
 
 The page image is always the faithful rendering. Limits on import size, since the whole
 document is held in browser memory: pages above ~16 megapixels are rasterised at a lower scale;

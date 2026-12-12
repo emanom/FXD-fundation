@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-TtjCa7MgJTPwSC877Njz+tKt/fjNkGSfZ+7XTcwRo0g='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-Pi9bEpfvyxWMGBPr6twyFDi4OCZ6YHXq8swm964kqJc='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -1191,7 +1191,7 @@
               <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="11" height="11" rx="1.5"/><path d="M4 5h3.5a1.5 1.5 0 0 1 0 3H4V5zM4 8h2M9.5 5v6"/></svg>
               <span id="exportPdfLabel">Export PDF</span>
             </button>
-            <button class="dropdown-item" id="exportPrintBtn" role="menuitem" hidden title="Open the browser print dialog">
+            <button class="dropdown-item" id="exportPrintBtn" role="menuitem" title="Open the browser print dialog">
               <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5V1.5h6V5M4 10H2V5h10v5h-2M4 8.5h6v4H4z"/></svg>
               Print…
             </button>
@@ -6001,9 +6001,6 @@ document.addEventListener("keydown", e => {
 });
 $("#exportToggleBtn").addEventListener("click", e => {
   e.stopPropagation();
-  const real = isPdfFacsimile();
-  $("#exportPdfLabel").textContent = real ? "Export PDF" : "Export PDF (print dialog)";
-  $("#exportPrintBtn").hidden = !real;
   toggleDropdown($("#exportMenu"), $("#exportToggleBtn"));
 });
 
@@ -7075,6 +7072,185 @@ async function exportPdfFile() {
   return { blob: new Blob([bytes], { type: "application/pdf" }), skipped };
 }
 
+// ---- real PDF export (flow documents) ----
+// Draws the layout engine's pages with the PDF standard fonts: text, headings, lists, code, tables,
+// rules, footnotes, images and drawings. Inline bold/italic and links are not carried over, and the
+// standard fonts only cover Western European text; anything else throws UNSUPPORTED_CHARS so the
+// caller can fall back to the print dialog instead of writing "?" into the file.
+function pdfTableData(n) {
+  const ds = DATASETS[n.dataset];
+  if (!ds) return null;
+  const wb = new Workbook().loadDataset(ds).recompute();
+  const colIndex = Object.fromEntries(ds.columns.map((c, i) => [c.id, i]));
+  const isNum = c => ["number", "currency", "formula"].includes(c.type);
+  const currencyCol = ds.columns.find(c => c.type === "currency");
+  const fmt = (c, v) => {
+    if (isError(v)) return String(v);
+    if (v == null || v === "") return "";
+    const asCurrency = c.type === "currency" || (c.type === "formula" && currencyCol);
+    if (asCurrency && typeof v === "number")
+      return new Intl.NumberFormat("en-AU", { style: "currency", currency: (c.format || currencyCol?.format) || "AUD", maximumFractionDigits: 0 }).format(v);
+    return String(v);
+  };
+  const val = (c, ri) => wb.get(makeAddr(colIndex[c.id], ri));
+  let order = ds.rows.map((_, i) => i);
+  if (n.defaultSort) {
+    const { column, dir } = n.defaultSort;
+    order.sort((a, b) => cmp(wb.get(makeAddr(colIndex[column], a)), wb.get(makeAddr(colIndex[column], b))) * (dir === "desc" ? -1 : 1));
+  }
+  const rows = order.map(ri => ds.columns.map(c => fmt(c, val(c, ri))));
+  let foot = null;
+  if (ds.columns.some(c => c.aggregate)) {
+    foot = ds.columns.map((c, i) => {
+      if (i === 0) return "Total";
+      if (!c.aggregate) return "";
+      const nums = order.map(ri => val(c, ri)).filter(v => typeof v === "number");
+      const agg = { sum: () => nums.reduce((a, b) => a + b, 0), avg: () => nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : 0, count: () => nums.length, min: () => Math.min(...nums), max: () => Math.max(...nums) }[c.aggregate];
+      return fmt(c, agg ? agg() : 0);
+    });
+  }
+  return { head: ds.columns.map(c => c.name || c.id), numeric: ds.columns.map(isNum), rows, foot };
+}
+async function vectorToPng(n, wPt, hPt) {
+  const k = 2;
+  const svg = renderVector(n).replace("<svg ", `<svg xmlns="http://www.w3.org/2000/svg" width="${wPt * k}" height="${hPt * k}" `);
+  const img = new Image();
+  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+  await img.decode();
+  const c = document.createElement("canvas"); c.width = Math.ceil(wPt * k); c.height = Math.ceil(hPt * k);
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  const blob = await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error("could not encode drawing")), "image/png"));
+  return new Uint8Array(await blob.arrayBuffer());
+}
+async function rasterToPng(bytes, path) {
+  const mime = /\.svg$/i.test(path) ? "image/svg+xml" : /\.webp$/i.test(path) ? "image/webp" : /\.gif$/i.test(path) ? "image/gif" : assetMime(path);
+  const url = URL.createObjectURL(new Blob([toU8(bytes)], { type: mime })); // an <img> decodes SVG; createImageBitmap does not
+  const img = new Image();
+  img.src = url;
+  try { await img.decode(); } finally { URL.revokeObjectURL(url); }
+  const scale = mime === "image/svg+xml" && img.naturalWidth < 600 ? 600 / Math.max(1, img.naturalWidth) : 1;
+  const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(img.naturalWidth * scale)); c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+  c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+  const blob = await new Promise((res, rej) => c.toBlob(b => b ? res(b) : rej(new Error("could not encode image")), "image/png"));
+  return new Uint8Array(await blob.arrayBuffer());
+}
+async function exportFlowPdfFile() {
+  const PDFLib = await loadPdfLib();
+  const { rgb, StandardFonts: F } = PDFLib;
+  const L = layoutDocument(DOC, DATASETS);
+  const byId = new Map();
+  walkDocNodes(DOC.nodes, n => byId.set(n.id, n));
+  const pdf = await PDFLib.PDFDocument.create();
+  const meta = DOC.meta || {};
+  if (meta.title) pdf.setTitle(String(meta.title));
+  if (meta.authors?.length) pdf.setAuthor(meta.authors.join(", "));
+  pdf.setProducer("FXD Reader"); pdf.setCreator("FXD Reader");
+  const fonts = {};
+  const fontFor = async (category, bold) => {
+    const key = category === "mono" ? (bold ? F.CourierBold : F.Courier) : category === "sans" ? (bold ? F.HelveticaBold : F.Helvetica) : (bold ? F.TimesRomanBold : F.TimesRoman);
+    return fonts[key] || (fonts[key] = await pdf.embedFont(key));
+  };
+  const bad = new Set();
+  const cleaned = (font, s) => {
+    try { font.encodeText(s); return s; } catch {
+      let out = "";
+      for (const ch of s) { try { font.encodeText(ch); out += ch; } catch { bad.add(ch); out += "?"; } }
+      return out;
+    }
+  };
+  const ink = rgb(0.07, 0.09, 0.11);
+  const H = L.pageHeight;
+  const embedImage = async (bytes, path) => {
+    const png = /\.png$/i.test(path), jpg = /\.jpe?g$/i.test(path);
+    return png ? pdf.embedPng(toU8(bytes)) : jpg ? pdf.embedJpg(toU8(bytes)) : pdf.embedPng(await rasterToPng(bytes, path));
+  };
+  const skipped = [];
+  const drawLines = async (page, box, node, bold) => {
+    const st = lStyle(node);
+    if (!box.lines) { // unbreakable blocks (headings) are placed without their lines
+      const lines = lWrap(lPlain(node.content), st.size, st.category, box.w);
+      box = { ...box, lines, fontSize: st.size, lineHeight: st.size * st.lh, align: node.align || "left" };
+    }
+    const font = await fontFor(st.category, bold);
+    const size = box.fontSize, lh = box.lineHeight;
+    for (const [i, raw] of box.lines.entries()) {
+      const s = cleaned(font, raw);
+      const w = font.widthOfTextAtSize(s, size);
+      const x = box.align === "center" ? box.x + (box.w - w) / 2 : box.align === "right" ? box.x + box.w - w : box.x;
+      if (s.trim()) page.drawText(s, { x, y: H - (box.y + i * lh + (lh - size) / 2 + size * 0.8), size, font, color: ink });
+    }
+  };
+  const drawTable = async (page, node, b, rowStart, rowCount, showHeader, showFooter) => {
+    const data = pdfTableData(node);
+    if (!data) return;
+    const font = await fontFor("sans", false), bold = await fontFor("sans", true);
+    const size = 9.5, cw = b.w / data.head.length, pad = 4;
+    let y = b.y;
+    const cell = (text, c, rowTop, rowH, f) => {
+      let s = cleaned(f, text);
+      while (s.length > 1 && f.widthOfTextAtSize(s, size) > cw - pad * 2) s = s.slice(0, -2) + "…";
+      const w = f.widthOfTextAtSize(s, size);
+      if (s) page.drawText(s, { x: b.x + c * cw + (data.numeric[c] ? cw - pad - w : pad), y: H - (rowTop + rowH / 2 + size * 0.35), size, font: f, color: ink });
+    };
+    const rule = yy => page.drawLine({ start: { x: b.x, y: H - yy }, end: { x: b.x + b.w, y: H - yy }, thickness: 0.5, color: rgb(0.8, 0.83, 0.86) });
+    if (showHeader) {
+      page.drawRectangle({ x: b.x, y: H - (y + b.headerH), width: b.w, height: b.headerH, color: rgb(0.93, 0.95, 0.96) });
+      data.head.forEach((t, c) => cell(t, c, y, b.headerH, bold));
+      y += b.headerH; rule(y);
+    }
+    for (const row of data.rows.slice(rowStart, rowStart + rowCount)) {
+      row.forEach((t, c) => cell(t, c, y, b.rowH, font));
+      y += b.rowH; rule(y);
+    }
+    if (showFooter && data.foot) data.foot.forEach((t, c) => cell(t, c, y, b.footH, bold));
+  };
+  const drawPicture = async (page, node, x, y, w, h) => {
+    if (node.type === "image" && Object.prototype.hasOwnProperty.call(ASSET_BYTES, node.src)) {
+      const img = await embedImage(ASSET_BYTES[node.src], node.src);
+      const s = Math.min(w / img.width, h / img.height, 1);
+      page.drawImage(img, { x: x + (w - img.width * s) / 2, y: H - (y + (h + img.height * s) / 2), width: img.width * s, height: img.height * s });
+    } else if (node.type === "vector") {
+      const img = await pdf.embedPng(await vectorToPng(node, w, h));
+      page.drawImage(img, { x, y: H - (y + h), width: w, height: h });
+    } else skipped.push(node.type);
+  };
+  for (const lp of L.pages) {
+    const page = pdf.addPage([L.pageWidth, L.pageHeight]);
+    for (const box of lp.boxes) {
+      const node = byId.get(box.nodeId);
+      switch (box.type) {
+        case "text": await drawLines(page, box, node, node.type === "heading"); break;
+        case "listitem": await drawLines(page, box, node, false); break;
+        case "footnote": await drawLines(page, box, node, false); break;
+        case "rule": page.drawLine({ start: { x: box.x, y: H - box.y - 0.5 }, end: { x: box.x + box.w, y: H - box.y - 0.5 }, thickness: 0.75, color: rgb(0.6, 0.64, 0.68) }); break;
+        case "table": await drawTable(page, node, box, box.rowStart, box.rowCount, box.showHeader, box.showFooter); break;
+        case "image": case "vector": await drawPicture(page, node, box.x, box.y, box.w, box.height); break;
+        case "figure": {
+          const cap = box.caption ? box.caption.lines.length * box.caption.lineHeight + 6 : 0;
+          const inner = node.content, ih = box.height - cap;
+          if (inner?.type === "table") {
+            const m = lMeasureTable(inner, DATASETS, box.w);
+            const d = pdfTableData(inner);
+            await drawTable(page, inner, { x: box.x, y: box.y, w: box.w, headerH: m.headerH, rowH: m.rowH, footH: m.footH }, 0, d ? d.rows.length : 0, true, !!(d && d.foot));
+          } else if (inner) await drawPicture(page, inner, box.x, box.y, box.w, ih);
+          if (box.caption) {
+            const f = await fontFor("sans", false);
+            box.caption.lines.forEach((raw, i) => page.drawText(cleaned(f, raw), { x: box.x, y: H - (box.y + ih + 6 + i * box.caption.lineHeight + box.caption.fontSize), size: box.caption.fontSize, font: f, color: rgb(0.3, 0.34, 0.38) }));
+          }
+          break;
+        }
+        default: skipped.push(box.type);
+      }
+    }
+  }
+  if (bad.size) {
+    const err = new Error(`the built-in PDF fonts cannot draw: ${[...bad].slice(0, 8).join(" ")}`);
+    err.code = "UNSUPPORTED_CHARS";
+    throw err;
+  }
+  return { blob: new Blob([await pdf.save()], { type: "application/pdf" }), skipped };
+}
+
 async function packFxd(view = null) {
   reindex();
   const nodes = view ? view.nodes : DOC.nodes;
@@ -7488,19 +7664,23 @@ async function printPDF() {
   setTimeout(() => { t.classList.remove("show"); t.textContent = "Saved"; }, 1600);
 }
 async function exportPDF() {
-  if (!isPdfFacsimile()) return printPDF();
   closeAllDropdowns();
   if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   toastText("Building PDF…", 60000);
   try {
-    const { blob, skipped } = await exportPdfFile();
+    const { blob, skipped } = isPdfFacsimile() ? await exportPdfFile() : await exportFlowPdfFile();
     const name = (DOC.meta.title || "document").replace(/[^\w-]+/g, "_").toLowerCase() + ".pdf";
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob); a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    toastText(skipped.length ? `Exported PDF · ${skipped.length} added element${skipped.length === 1 ? "" : "s"} not supported yet` : "Exported PDF", 2600);
+    toastText(skipped.length ? `Exported PDF · ${skipped.length} element${skipped.length === 1 ? "" : "s"} not supported yet` : "Exported PDF", 2600);
   } catch (e) {
+    if (e && e.code === "UNSUPPORTED_CHARS") {
+      await printPDF();
+      toastText("PDF export cannot draw some characters yet, so the print dialog was used instead", 5000);
+      return;
+    }
     console.error("PDF export failed", e);
     toastText("PDF export failed", 2600);
     alert(`The PDF could not be created: ${e && e.message || e}`);
