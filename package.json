@@ -1,7 +1,7 @@
 {
   "name": "@fxd/foundation",
   "version": "1.0.0",
-  "description": "FXD document format — reference schema, writer, reader, editor, layout engine, and Pandoc bridge",
+  "description": "FXD document format \u2014 reference schema, writer, reader, editor, layout engine, and Pandoc bridge",
   "type": "module",
   "license": "Apache-2.0",
   "exports": {
@@ -41,7 +41,7 @@
     "scripts/"
   ],
   "scripts": {
-    "test": "node --test engine/test/engine.test.mjs layout/test/layout.test.mjs writer/test/writer.test.mjs writer/test/index-derive.test.mjs editor/test/editor.test.mjs reader/test/reader.test.mjs reader/test/pdf-edit.test.mjs reader/test/parity.test.mjs pandoc/test/pack-json.test.mjs pandoc/test/pandoc-integration.test.mjs conversion/test/convert.test.mjs conversion/test/browser-convert.test.mjs app/test/open-files.test.mjs",
+    "test": "node --test engine/test/engine.test.mjs layout/test/layout.test.mjs writer/test/writer.test.mjs writer/test/index-derive.test.mjs editor/test/editor.test.mjs reader/test/reader.test.mjs reader/test/pdf-edit.test.mjs reader/test/parity.test.mjs reader/test/csp.test.mjs pandoc/test/pack-json.test.mjs pandoc/test/pandoc-integration.test.mjs conversion/test/convert.test.mjs conversion/test/browser-convert.test.mjs app/test/open-files.test.mjs",
     "fixtures:rebuild": "node writer/make-fixture.mjs",
     "convert": "node cli/convert-to-fxd.mjs",
     "okf": "node cli/fxd-to-okf.mjs",
@@ -55,7 +55,9 @@
     "build:reader-libs": "node scripts/build-reader-libs.mjs",
     "test:e2e": "playwright test -c e2e/playwright.config.mjs",
     "app": "cd app && npm start",
-    "app:stage": "node app/stage.mjs"
+    "app:stage": "node app/stage.mjs",
+    "build:csp": "node scripts/reader-csp.mjs",
+    "check:csp": "node scripts/reader-csp.mjs --check"
   },
   "keywords": [
     "fxd",

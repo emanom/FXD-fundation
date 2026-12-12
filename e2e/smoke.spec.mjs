@@ -1,5 +1,14 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures.mjs";
 import { download } from "./helpers.mjs";
+import JSZip from "jszip";
+
+async function tinyDocx(text) {
+  const z = new JSZip();
+  z.file("[Content_Types].xml", `<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`);
+  z.file("_rels/.rels", `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`);
+  z.file("word/document.xml", `<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:body></w:document>`);
+  return z.generateAsync({ type: "nodebuffer" });
+}
 
 // Core reader journey on every browser engine: open, edit, save, reopen, export, import.
 
@@ -41,5 +50,13 @@ test.describe("reader smoke", () => {
     await page.setInputFiles("#file", { name: "note.md", mimeType: "text/markdown", buffer: Buffer.from("# Smoke heading\n\nSome *body* text.\n") });
     await expect(page.getByRole("heading", { name: "Smoke heading" }).first()).toBeVisible();
     await expect(page.getByText("Some body text.").first()).toBeVisible();
+  });
+
+  test("imports Word and HTML in the browser", async ({ page }) => {
+    await page.goto("/reader/index.html");
+    await page.setInputFiles("#file", { name: "memo.docx", mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", buffer: await tinyDocx("Word body text") });
+    await expect(page.getByText("Word body text").first()).toBeVisible();
+    await page.setInputFiles("#file", { name: "page.html", mimeType: "text/html", buffer: Buffer.from("<h1>Html heading</h1><p>Html body</p>") });
+    await expect(page.getByRole("heading", { name: "Html heading" }).first()).toBeVisible();
   });
 });

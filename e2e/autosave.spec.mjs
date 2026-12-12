@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./fixtures.mjs";
 import { download } from "./helpers.mjs";
 
 const NOTE = Buffer.from("# Draft heading\n\nOriginal body text.\n");

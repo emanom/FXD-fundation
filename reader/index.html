@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-dSgtFYDgNccjR/Qe/1w/KiEQqfrL2ZPApWjcDcMJAAg='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -1849,8 +1850,12 @@ function isSupportedImport(name) {
 
 const CONVERT_API_BASE = (() => {
   try {
+    // only a converter on this origin or this machine: a crafted link must not send your files elsewhere
     const override = new URLSearchParams(location.search).get("api");
-    if (override) return override.replace(/\/$/, "");
+    if (override) {
+      const u = new URL(override, location.href);
+      if (u.origin === location.origin || /^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname)) return u.href.replace(/\/$/, "");
+    }
   } catch {}
   if (location.protocol === "http:" || location.protocol === "https:") {
     return location.origin;
@@ -1868,10 +1873,26 @@ function showToast(msg, duration = 2000) {
 const ALLOWED_ALIGN = new Set(["left", "center", "right"]);
 function safeAlign(align) { return ALLOWED_ALIGN.has(align) ? align : null; }
 function clampHeadingLevel(level) { return Math.min(6, Math.max(1, Number(level) || 1)); }
+// Document data is untrusted (a .fxd can come from anyone). Links are allow-listed by scheme, colours by
+// shape, and images may only come from the file's own assets or an embedded raster data URL, so opening
+// a file can never run script or contact another server.
 function safeHref(href) {
   const h = String(href ?? "").trim();
-  if (!h || /^(javascript|vbscript|data):/i.test(h)) return "#";
-  return h;
+  const compact = h.replace(/[\u0000-\u0020\u007f-\u009f\u2028\u2029]/g, ""); // browsers ignore these inside a scheme
+  if (!h) return "#";
+  if (/^(https?:|mailto:|tel:)/i.test(compact)) return h;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(compact)) return "#"; // javascript:, data:, vbscript:, file:, blob: ...
+  return h; // relative link or #fragment
+}
+function safeColor(c) {
+  const v = String(c ?? "").trim();
+  return /^(#[0-9a-f]{3,8}|[a-z]{3,20}|(?:rgb|hsl)a?\(\s*[\d.%\s,/-]+\))$/i.test(v) ? v : "";
+}
+const SAFE_IMG_DATA = /^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/i;
+function resolveImageSrc(src) {
+  if (typeof src !== "string") return null;
+  if (Object.prototype.hasOwnProperty.call(ASSETS, src)) return ASSETS[src];
+  return SAFE_IMG_DATA.test(src) ? src : null;
 }
 
 function integrityOk() { return INTEGRITY.length > 0 && INTEGRITY.every(p => p.ok); }
@@ -2314,6 +2335,11 @@ async function openFile(file) {
     showToast(`Unsupported format — try: ${[...IMPORT_EXTENSIONS].join(", ")}`, 4000);
     return;
   }
+  const sizeCap = isNativeFxdFile(file.name) ? LIMITS.fxdBytes : LIMITS.importBytes;
+  if (file.size > sizeCap) {
+    showToast(`That file is ${Math.round(file.size / MB)} MB; the limit is ${sizeCap / MB} MB.`, 6000);
+    return;
+  }
   if (OPENING_FILE && Date.now() - OPENING_FILE < OPEN_WATCHDOG_MS) {
     showToast("Still opening the previous file — try again in a moment.", 3000);
     return;
@@ -2359,6 +2385,39 @@ async function openFile(file) {
   }
 }
 
+// Open limits. A .fxd is a zip, so size is checked on what it will expand to, not just the file.
+const MB = 1024 * 1024;
+const LIMITS = {
+  fxdBytes: 300 * MB, importBytes: 200 * MB, entries: 20000,
+  jsonEntryBytes: 64 * MB, assetBytes: 100 * MB, totalBytes: 1024 * MB,
+  nodes: 100000, expansionRatio: 200,
+};
+function checkZipLimits(zip, buffer) {
+  const tooBig = what => new Error(`This .fxd is too large to open safely (${what}).`);
+  if (buffer.byteLength > LIMITS.fxdBytes) throw tooBig(`the file is ${Math.round(buffer.byteLength / MB)} MB; the limit is ${LIMITS.fxdBytes / MB} MB`);
+  const files = Object.values(zip.files).filter(f => !f.dir);
+  if (files.length > LIMITS.entries) throw tooBig(`${files.length} entries; the limit is ${LIMITS.entries}`);
+  let total = 0;
+  for (const f of files) {
+    const size = f._data?.uncompressedSize || 0, packed = f._data?.compressedSize || 0;
+    const cap = /\.json$/i.test(f.name) ? LIMITS.jsonEntryBytes : LIMITS.assetBytes;
+    if (size > cap) throw tooBig(`${f.name} expands to ${Math.round(size / MB)} MB`);
+    if (size > MB && packed > 0 && size / packed > LIMITS.expansionRatio) throw tooBig(`${f.name} expands ${Math.round(size / packed)}x, which looks like a decompression bomb`);
+    total += size;
+  }
+  if (total > LIMITS.totalBytes) throw tooBig(`it expands to ${Math.round(total / MB)} MB; the limit is ${LIMITS.totalBytes / MB} MB`);
+}
+function checkModel(doc, datasets) {
+  const bad = what => new Error(`This is not a valid .fxd file (${what}).`);
+  if (!doc || typeof doc !== "object" || Array.isArray(doc)) throw bad("model/document.json is not an object");
+  if (!Array.isArray(doc.nodes)) throw bad("the document has no node list");
+  if (doc.nodes.length > LIMITS.nodes) throw new Error(`This .fxd is too large to open safely (${doc.nodes.length} nodes).`);
+  for (const n of doc.nodes) if (!n || typeof n !== "object" || typeof n.type !== "string") throw bad("a node is malformed");
+  for (const [k, ds] of Object.entries(datasets)) {
+    if (!ds || !Array.isArray(ds.columns) || !Array.isArray(ds.rows)) throw bad(`dataset ${k} is malformed`);
+  }
+}
+
 async function loadFxd(buffer, opts = {}) {
   LAST_FXD_BUFFER = buffer;
   DOC_KEY = null;
@@ -2369,6 +2428,7 @@ async function loadFxd(buffer, opts = {}) {
   } catch (e) {
     throw new Error("This is not a valid .fxd file (the archive could not be read).");
   }
+  checkZipLimits(zip, buffer);
   const rj = async p => {
     const f = zip.file(p);
     if (!f) throw new Error(`This is not a valid .fxd file (missing ${p}).`);
@@ -2379,8 +2439,12 @@ async function loadFxd(buffer, opts = {}) {
   DATASETS = {};
   for (const path of Object.keys(zip.files)) {
     const m = /^model\/data\/(.+)\.json$/.exec(path);
-    if (m) DATASETS[m[1]] = await rj(path);
+    if (m) {
+      if (/^(__proto__|constructor|prototype)$/.test(m[1])) throw new Error("This is not a valid .fxd file (reserved dataset name).");
+      DATASETS[m[1]] = await rj(path);
+    }
   }
+  checkModel(DOC, DATASETS);
   INDEX = { outline: await rj("index/outline.json"), entries: await rj("index/entries.json") };
 
   const layoutFile = zip.file(LAYOUT_CACHE_PATH);
@@ -2535,12 +2599,10 @@ function newBlankPage() {
 }
 
 // ---- inline run rendering ----
-function resolveInlineImageSrc(src) {
-  return ASSETS[src] || (/^(https?:|data:|blob:)/.test(src || "") ? src : null);
-}
+function resolveInlineImageSrc(src) { return resolveImageSrc(src); }
 function renderInlineImageRun(r, escFn = esc) {
   const resolved = resolveInlineImageSrc(r.src);
-  if (!resolved && !r.src) return `<span class="inline-img-miss">[${escFn(r.alt || "image")}]</span>`;
+  if (!resolved) return `<span class="inline-img-miss">[${escFn(r.alt || "image")}]</span>`;
   const style = [];
   if (r.height) style.push(`height:${Number(r.height)}px`);
   if (r.width) style.push(`width:${Number(r.width)}px`);
@@ -2549,7 +2611,7 @@ function renderInlineImageRun(r, escFn = esc) {
   const dataAttrs = preserve
     ? ` contenteditable="false" data-run="image" data-src="${escFn(r.src)}" data-alt="${escFn(r.alt || "")}"${r.height ? ` data-height="${r.height}"` : ""}${r.width ? ` data-width="${r.width}"` : ""}`
     : "";
-  return `<img class="inline-img" src="${escFn(resolved || r.src)}" alt="${escFn(r.alt || "")}"${styleAttr}${dataAttrs}>`;
+  return `<img class="inline-img" src="${escFn(resolved)}" alt="${escFn(r.alt || "")}"${styleAttr}${dataAttrs}>`;
 }
 function renderRuns(runs) {
   if (!Array.isArray(runs)) return "";
@@ -2563,7 +2625,7 @@ function renderRuns(runs) {
         if (r.italic) s = `<em>${s}</em>`;
         if (r.sup) s = `<sup>${s}</sup>`;
         if (r.sub) s = `<sub>${s}</sub>`;
-        if (r.color) s = `<span style="color:${esc(r.color)}">${s}</span>`;
+        if (safeColor(r.color)) s = `<span style="color:${esc(safeColor(r.color))}">${s}</span>`;
         return s;
       }
       case "link": return `<a href="${esc(safeHref(r.href))}"${EDITING ? ' contenteditable="false" data-run="link"' : ' target="_blank" rel="noopener noreferrer"'}>${esc(r.text)}</a>`;
@@ -2745,18 +2807,7 @@ function renderNode(n) {
       return `<${tag} id="n-${n.id}">${items}</${tag}>`;
     }
     case "image": {
-      const svgBytes = ASSET_BYTES[n.src];
-      if (/\.svg$/i.test(n.src || "") && svgBytes?.length) {
-        let svg = new TextDecoder().decode(svgBytes).replace(/<\?xml[^?]*\?>\s*/i, "");
-        if (!/style\s*=/.test(svg.slice(0, 200))) {
-          svg = svg.replace(/<svg\b/i, `<svg style="max-width:100%;height:auto;display:block;margin:0 auto"`);
-        }
-        if (n.alt && !/aria-label=/.test(svg.slice(0, 300))) {
-          svg = svg.replace(/<svg\b/i, `<svg aria-label="${esc(n.alt)}"`);
-        }
-        return `<figure id="n-${n.id}" class="fig-svg" style="text-align:center;margin:1em 0">${svg}</figure>`;
-      }
-      const resolved = ASSETS[n.src] || (/^(https?:|data:|blob:)/.test(n.src || "") ? n.src : null);
+      const resolved = resolveImageSrc(n.src);
       if (resolved) {
         return `<figure id="n-${n.id}" style="text-align:center;margin:1em 0">
           <img src="${esc(resolved)}" alt="${esc(n.alt || "")}" style="max-width:100%;height:auto;border-radius:4px">
@@ -3204,7 +3255,7 @@ function pdfEditLayout(n) {
 function renderPdfTextItem(n, pxPerPt, lifted = false) {
   const edited = pdfIsEdited(n);
   const live = edited || lifted;
-  const bg = n.pdf.bg || "#ffffff";
+  const bg = safeColor(n.pdf.bg) || "#ffffff";
   const font = pdfFontCss(n, pxPerPt);
   let html;
   if (!live) {
@@ -4133,7 +4184,7 @@ function renderGridItem(n, g, pxPerPt, displayScale, opts = {}) {
     const active = EDITING && DRAW_ACTIVE === n.id;
     inner = renderVector(n, { sketch: true }) + (active ? renderDrawEditor(n) : "");
   } else if (facsimile) {
-    const resolved = ASSETS[n.src] || (/^(https?:|data:|blob:)/.test(n.src || "") ? n.src : null);
+    const resolved = resolveImageSrc(n.src);
     inner = resolved
       ? `<img class="page-facsimile" src="${esc(resolved)}" alt="${esc(n.alt || "")}">`
       : renderNode(n);
@@ -6713,7 +6764,7 @@ async function pdfPatchRects(nodes, pxPerPt) {
     const p = n.placement, pad = PDF_PATCH_PAD_PT;
     const x0 = Math.floor((p.x - pad) * pxPerPt), y0 = Math.floor((p.y - pad) * pxPerPt);
     const x1 = Math.ceil((p.x + p.w + pad) * pxPerPt), y1 = Math.ceil((p.y + p.h + pad) * pxPerPt);
-    rects.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0, fill: n.pdf.bg || await pdfSampleBackground(n) });
+    rects.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0, fill: safeColor(n.pdf.bg) || await pdfSampleBackground(n) });
   }
   return rects;
 }
@@ -7082,7 +7133,7 @@ function runsToHTML(runs) {
         if (r.sup) s = `<sup>${s}</sup>`;
         if (r.sub) s = `<sub>${s}</sub>`;
         if (r.underline) s = `<u>${s}</u>`;
-        if (r.color) s = `<span style="color:${htmlEsc(r.color)}">${s}</span>`;
+        if (safeColor(r.color)) s = `<span style="color:${htmlEsc(safeColor(r.color))}">${s}</span>`;
         return s;
       }
       case "link": return `<a href="${htmlEsc(safeHref(r.href))}" rel="noopener noreferrer">${htmlEsc(r.text)}</a>`;
@@ -7115,7 +7166,7 @@ function nodeToHTML(n) {
       const tag = n.ordered ? "ol" : "ul";
       return `<${tag} id="n-${n.id}">${n.items.map(it => `<li>${runsToHTML(it)}</li>`).join("")}</${tag}>`;
     }
-    case "image": return `<figure id="n-${n.id}"><img src="${htmlEsc(n.src)}" alt="${htmlEsc(n.alt || "")}"></figure>`;
+    case "image": return `<figure id="n-${n.id}"><img src="${htmlEsc(assetDataUri(n.src))}" alt="${htmlEsc(n.alt || "")}"></figure>`;
     case "vector": return renderVector(n);
     case "figure": {
       const inner = nodeToHTML(n.content);
@@ -7189,8 +7240,8 @@ function footnotesToHTML() {
 }
 
 function assetDataUri(src) {
-  const bytes = ASSET_BYTES[src];
-  if (!bytes?.length) return src;
+  const bytes = Object.prototype.hasOwnProperty.call(ASSET_BYTES, src) ? ASSET_BYTES[src] : null;
+  if (!bytes?.length) return typeof src === "string" && SAFE_IMG_DATA.test(src) ? src : "";
   const ext = (/\.(\w+)$/.exec(src) || [])[1]?.toLowerCase();
   const mime = ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "png" ? "image/png"
     : ext === "gif" ? "image/gif" : ext === "webp" ? "image/webp" : "application/octet-stream";
@@ -7232,7 +7283,7 @@ function placedPagesToHTML(forPrint) {
         let patch = "";
         if (pdfIsEdited(n)) {
           const L = pdfEditLayout(n);
-          const bg = n.pdf.bg || "#fff";
+          const bg = safeColor(n.pdf.bg) || "#fff";
           patch = `background:${bg};box-shadow:0 0 0 1px ${bg};overflow:visible;`;
           const wrap = L.multi ? "pre-wrap" : "pre";
           inner = pdfRotWrap(n, 1, "pt", `<div style="position:absolute;left:${L.left}pt;top:0;width:${L.width}pt;min-height:${pdfFrame(n).h}pt;${font}line-height:${L.pitch}pt;white-space:${wrap};text-align:${L.align};color:#000">${runsToHTML(n.content)}</div>`);
@@ -7329,6 +7380,7 @@ function toHTML(opts = {}) {
 <title>${title}</title>
 ${authors ? `<meta name="author" content="${htmlEsc(authors)}">` : ""}
 ${meta.summary ? `<meta name="description" content="${htmlEsc(meta.summary)}">` : ""}
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="generator" content="FXD reader — exported from .fxd">
 <style>${css}</style>
 </head>
@@ -7496,6 +7548,7 @@ window.FXD_READY = (async () => {
   const importPath = new URLSearchParams(location.search).get("import");
   if (importPath && canFetch) {
     try {
+      if (new URL(importPath, location.href).origin !== location.origin) throw new Error("Only files from this site can be imported with ?import=");
       const r = await fetch(importPath);
       if (r.ok) {
         const name = importPath.split("/").pop() || "import";
