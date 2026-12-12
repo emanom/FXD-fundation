@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-ewYtbohscJF11CdZgzB/2r4SqiAlEi1NdFZD8VBkV7Q='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-2QYeeATcsgjKdZczm3YtqrSJOCRf4Jr80c2H8PhkRXI='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -1284,7 +1284,7 @@
     </div>
   </div>
 
-  <input type="file" id="file" accept=".fxd,.zip,.md,.markdown,.html,.htm,.docx,.tex,.latex,.rst,.org,.odt,.epub,.txt,.pdf" hidden>
+  <input type="file" id="file" accept=".fxd,.zip,.md,.markdown,.html,.htm,.docx,.tex,.latex,.rst,.org,.odt,.epub,.txt,.pdf,.dclg,.dclx,.xml" hidden>
 </header>
 <div class="recover-bar" id="recoverBar" role="region" aria-label="Recover unsaved changes" hidden></div>
 
@@ -1896,6 +1896,7 @@ function finishTitleEdit(commit) {
 const IMPORT_EXTENSIONS = new Set([
   "fxd", "zip", "md", "markdown", "html", "htm", "docx", "tex", "latex",
   "rst", "org", "odt", "epub", "txt", "pdf",
+  "dclg", "dclx", "xml",
 ]);
 
 function fileExtension(name) {
@@ -2359,15 +2360,35 @@ async function packConvertedModel(model) {
 }
 
 // Markdown, HTML, DOCX and PDF convert fully in the browser (fxd-convert.js, no server).
+// DocLang (.dclg/.dclx) imports via fxd-doclang.js (Phase B).
 // Other formats (LaTeX, RST, Org, ODT, EPUB) need the optional local Pandoc API.
+function isDoclangFile(name) {
+  const ext = fileExtension(name);
+  return ext === "dclg" || ext === "dclx" || ext === "xml";
+}
 function canConvertInBrowser(name) {
+  if (isDoclangFile(name)) return !!(window.FxdDoclang && window.FxdDoclang.import);
   return !!(window.FxdConvert && window.FxdConvert.canConvert(name));
 }
 
 // Things the user should know about the last conversion (e.g. "scanned PDF: no text layer").
 let CONVERT_NOTES = [];
 
+async function convertDoclangInBrowser(file) {
+  if (!window.FxdDoclang?.import) throw new Error("DocLang import is unavailable in this build");
+  const buf = new Uint8Array(await file.arrayBuffer());
+  const model = await window.FxdDoclang.import(buf, { filename: file.name });
+  CONVERT_NOTES = Array.isArray(model.warnings) ? model.warnings.filter(Boolean) : [];
+  if (model.index) INDEX = model.index;
+  return packConvertedModel({
+    document: model.document,
+    datasets: model.datasets,
+    assets: model.assets,
+  });
+}
+
 async function convertInBrowser(file) {
+  if (isDoclangFile(file.name)) return convertDoclangInBrowser(file);
   const model = await window.FxdConvert.convertToModel(file, {
     onProgress: (done, total) => { if (total > 1) showToast(`Converting PDF… page ${done}/${total}`, 60000); },
   });
@@ -2385,6 +2406,7 @@ async function convertToFxd(file) {
       browserError = e; // fall through to the API when one is reachable
     }
   }
+  if (isDoclangFile(file.name)) throw browserError || new Error("DocLang import failed");
   try {
     return await convertViaApi(file);
   } catch (e) {

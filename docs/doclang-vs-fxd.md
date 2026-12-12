@@ -186,10 +186,12 @@ All estimates are for one engineer.
 
 ### 6.2 Phase B: DocLang to FXD import (about 1-1.5 weeks)
 
-- Open `.dclg` / `.xml` / `.dclx`: map semantics to FXD nodes; map `location` boxes and `pages/N.png` to facsimile pages with editable text, using the existing PDF-facsimile model; keep the original source as an asset.
-- Preserve unknown elements and `custom` blocks in a namespaced extension so a re-export loses nothing.
-- Support the current spec version and the previous one (the spec is 0.x and Docling is tracking it release by release); read tolerant, write strict.
-- Test with real Docling output (a handful of public PDFs converted with `docling --to doclang` and `--to dclx`).
+**Status: done (2026-12-12).** Implementation: `conversion/doclang/doclang-to-fxd.mjs`, CLI `doclang-to-fxd`, reader Open accepts `.dclg`/`.dclx`, vendored XSDs for **0.10** and **0.11**. Round-trip tests cover Phase A fixtures.
+
+- Open `.dclg` / `.xml` / `.dclx`: map semantics to FXD nodes; map `location` boxes and `pages/N.png` to facsimile pages with editable text, using the existing PDF-facsimile model; keep the original source as an asset when present in the archive.
+- Preserve unknown elements and `custom` blocks in a namespaced extension so a re-export loses nothing (`node.doclang` / `meta.doclang`).
+- Support the current spec version and the previous one (read-tolerate 0.10 + 0.11; write remains strict 0.11).
+- Test with Phase A round-trips; optional follow-up: real Docling `--to doclang` / `--to dclx` fixtures.
 
 ### 6.3 Phase C: upstream engagement (ongoing, small)
 

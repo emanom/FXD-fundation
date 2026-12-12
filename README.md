@@ -424,7 +424,8 @@ Click `Edit` (or use "start a blank document" from the empty state) to enter edi
   the editable model, live tables, and integrity manifest.
 - **Export ▾ → Export DocLang** writes a DocLang v0.11 `.dclx` OPC archive (semantic XML
   plus assets). Typed table cells and formulas are flattened for OTSL display and kept
-  in a namespaced `custom` block for round-trip. CLI: `npx fxd-to-doclang file.fxd`.
+  in a namespaced `custom` block for round-trip. **Open** also accepts `.dclg` / `.dclx`.
+  CLIs: `npx fxd-to-doclang file.fxd`, `npx doclang-to-fxd file.dclx`.
   See `docs/doclang-vs-fxd.md` and `conversion/doclang/README.md`.
 - **Export ▾ → Export PDF** renders a print-optimised version (using the document's own
   page size and margins via CSS `@page`, with break-avoidance so tables, figures, and

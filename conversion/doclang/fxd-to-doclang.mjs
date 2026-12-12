@@ -235,6 +235,12 @@ class ExportContext {
       customKids.push(`<fxd:node id="${escAttr(node.id)}"/>`);
     }
     if (extraCustom) customKids.push(...extraCustom);
+    // Phase B: re-emit preserved foreign custom so DocLang→FXD→DocLang keeps unknowns.
+    if (Array.isArray(node?.doclang?.custom)) {
+      for (const frag of node.doclang.custom) {
+        if (typeof frag === "string" && frag.trim()) customKids.push(frag);
+      }
+    }
     if (customKids.length) {
       bits.push(`<custom xmlns:fxd="${FXD_NS}">${customKids.join("")}</custom>`);
     }

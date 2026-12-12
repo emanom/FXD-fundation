@@ -1,30 +1,45 @@
 // Node-only DocLang XSD validation via xmllint.
 import { spawnSync } from "node:child_process";
-import { writeFileSync, mkdtempSync, rmSync, readFileSync } from "node:fs";
+import { writeFileSync, mkdtempSync, rmSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { DOCLANG_VERSION } from "./fxd-to-doclang.mjs";
 
-export const SCHEMA_PATH = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "schemas/0.11/doclang.xsd",
-);
+const SCHEMAS_DIR = join(dirname(fileURLToPath(import.meta.url)), "schemas");
+
+export const SCHEMA_PATH = join(SCHEMAS_DIR, "0.11/doclang.xsd");
+
+/** Resolve vendored XSD for a MAJOR.MINOR version (falls back to 0.11). */
+export function schemaPathForVersion(version) {
+  const mm = /^(\d+)\.(\d+)/.exec(String(version || ""));
+  if (mm) {
+    const key = `${mm[1]}.${mm[2]}`;
+    const p = join(SCHEMAS_DIR, key, "doclang.xsd");
+    if (existsSync(p)) return p;
+  }
+  return SCHEMA_PATH;
+}
 
 /**
- * Validate DocLang XML against the vendored v0.11 XSD.
- * @returns {{ ok: boolean, output: string, status?: number }}
+ * Validate DocLang XML against a vendored XSD (default: v0.11, or the document's version).
+ * @returns {{ ok: boolean, output: string, status?: number, schemaPath?: string }}
  */
-export function validateDoclangXml(xml, schemaPath = SCHEMA_PATH) {
+export function validateDoclangXml(xml, schemaPath) {
+  let path = schemaPath;
+  if (!path) {
+    const m = /\bversion\s*=\s*"(\d+\.\d+(?:\.\d+)?)"/.exec(xml);
+    path = schemaPathForVersion(m?.[1]);
+  }
   const dir = mkdtempSync(join(tmpdir(), "fxd-dclg-"));
   const xmlPath = join(dir, "document.xml");
   try {
     writeFileSync(xmlPath, xml.endsWith("\n") ? xml : xml + "\n");
-    const r = spawnSync("xmllint", ["--noout", "--schema", schemaPath, xmlPath], {
+    const r = spawnSync("xmllint", ["--noout", "--schema", path, xmlPath], {
       encoding: "utf8",
     });
     const output = `${r.stderr || ""}${r.stdout || ""}`.trim();
-    return { ok: r.status === 0, output, status: r.status };
+    return { ok: r.status === 0, output, status: r.status, schemaPath: path };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

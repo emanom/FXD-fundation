@@ -1,4 +1,6 @@
-# DocLang bridge (Phase A — FXD → DocLang)
+# DocLang bridge (Phase A export + Phase B import)
+
+## Phase A — FXD → DocLang
 
 Exports FXD documents to **DocLang v0.11** as:
 
@@ -9,28 +11,35 @@ Typed table cells and formulas are flattened to OTSL display text and preserved 
 
 `https://fxd.format/ns/doclang/1`
 
-## Vendored schema
+## Phase B — DocLang → FXD
 
-`schemas/0.11/doclang.xsd` is copied from [doclang-project/doclang](https://github.com/doclang-project/doclang) (Apache-2.0). Re-fetch when bumping the pin:
+Imports `.dclg` / `.dclx` / `.xml`:
+
+- Semantics → FXD nodes (headings, paragraphs, lists, tables, pictures, code, footnotes, refs)
+- `<location>` boxes + `pages/N.*` → PDF-facsimile placement (`meta.import.kind = doclang-facsimile`)
+- `fxd:dataset` custom → typed columns + formula cells
+- Unknown / non-FXD `custom` preserved under `meta.doclang` / `node.doclang` and re-emitted on export
+- Read-tolerate **0.10** and **0.11** (vendored XSDs under `schemas/`); write remains strict 0.11
+
+## Vendored schemas
 
 ```bash
+# 0.11 (write + validate)
 curl -fsSL https://raw.githubusercontent.com/doclang-project/doclang/main/doclang/schemas/0.11/doclang.xsd \
   -o conversion/doclang/schemas/0.11/doclang.xsd
+# 0.10 (read-tolerant validate)
+curl -fsSL https://raw.githubusercontent.com/doclang-project/doclang/v0.10.1/doclang/schemas/0.10/doclang.xsd \
+  -o conversion/doclang/schemas/0.10/doclang.xsd
 ```
-
-Validate with `xmllint` (CI / `fxd-to-doclang --validate`).
 
 ## CLI
 
 ```bash
-npx fxd-to-doclang report.fxd -o report.dclg --validate
-npx fxd-to-doclang report.fxd -o report.dclx --format dclx --source original.pdf
+npx fxd-to-doclang report.fxd -o report.dclx --format dclx --validate
+npx doclang-to-fxd report.dclx -o report.fxd
 ```
 
 ## Reader
 
-**Export ▾ → Export DocLang** downloads a `.dclx` archive (in-browser via `reader/fxd-doclang.js`).
-
-## Phase B (not in this slice)
-
-DocLang → FXD import: open `.dclg` / `.dclx`, map semantics + `location` boxes + `pages/N.png` into the facsimile model, restore `fxd:*` custom blocks.
+- **Export ▾ → Export DocLang** → `.dclx`
+- **Open** accepts `.dclg` / `.dclx` (in-browser via `reader/fxd-doclang.js`)

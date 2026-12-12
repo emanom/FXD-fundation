@@ -371,4 +371,10 @@ Redaction foundation UI landed on top of the bake path: Edit mode shows **Redact
 - **Export:** `conversion/doclang/fxd-to-doclang.mjs` → `.dclg` / `.dclx` (OPC), pin DocLang **v0.11**, vendored XSD.
 - **Typed tables:** OTSL display text + `fxd:dataset` / `fxd:cell` custom (`https://fxd.format/ns/doclang/1`).
 - **Surfaces:** `npx fxd-to-doclang`, reader Export ▾ → Export DocLang (`.dclx`).
-- **Next (Phase B):** DocLang → FXD import; restore custom blocks; map `pages/N.png` + `location` into facsimile model.
+
+## Status update (DocLang Phase B)
+
+- **Import:** `conversion/doclang/doclang-to-fxd.mjs` → FXD model; CLI `doclang-to-fxd`; reader Open accepts `.dclg`/`.dclx`.
+- Restores `fxd:dataset` formulas; maps `location` + `pages/N.*` into facsimile placement; preserves unknown custom on `meta`/`node.doclang`.
+- Read-tolerates DocLang **0.10** and **0.11** (vendored XSDs); write remains strict 0.11.
+- Round-trip tests with Phase A fixtures; Safari/Samsung hand-tests still deferred.
