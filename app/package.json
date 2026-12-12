@@ -1,0 +1,74 @@
+{
+  "name": "fxd-reader-desktop",
+  "productName": "FXD Reader",
+  "version": "1.0.0",
+  "description": "FXD Reader \u2014 desktop app. Converts Markdown, HTML, Word and PDF locally; Pandoc optional for other formats.",
+  "author": "FXD",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron .",
+    "stage": "node stage.mjs",
+    "dist": "node stage.mjs && electron-builder",
+    "dist:dir": "node stage.mjs && electron-builder --dir"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "org.fxd.reader",
+    "productName": "FXD Reader",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.mjs",
+      "build/fxd/**/*",
+      "!**/*.map"
+    ],
+    "asar": true,
+    "asarUnpack": [
+      "build/fxd/**",
+      "node_modules/**"
+    ],
+    "fileAssociations": [
+      {
+        "ext": "fxd",
+        "name": "FXD Document",
+        "description": "FXD document",
+        "role": "Editor"
+      }
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ]
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Office"
+    }
+  },
+  "dependencies": {
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "jszip": "^3.10.1"
+  }
+}

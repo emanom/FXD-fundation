@@ -10,8 +10,11 @@ import { extractPositionedLines, groupParagraphs, round2 } from "./pdf-layout.mj
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const ROOT = join(here, "..");
-export const FXD_WRITER = join(ROOT, "pandoc/fxd-writer.lua");
-export const PROMOTE_HEADINGS = join(ROOT, "pandoc/promote-headings.lua");
+// Pandoc is an external process and cannot read inside an Electron app.asar archive,
+// so the Lua filters are unpacked next to it (app.asar.unpacked, see app/package.json).
+const unasar = (p) => p.replace(/app\.asar([\\/])/, "app.asar.unpacked$1");
+export const FXD_WRITER = unasar(join(ROOT, "pandoc/fxd-writer.lua"));
+export const PROMOTE_HEADINGS = unasar(join(ROOT, "pandoc/promote-headings.lua"));
 
 const EXT_FORMAT = {
   ".md": "markdown",
