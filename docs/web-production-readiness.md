@@ -374,8 +374,8 @@ Redaction foundation UI landed on top of the bake path: Edit mode shows **Redact
 
 ## Status update (form authoring discoverability)
 
-- Toolbar **Insert** (replacing Form + “+ Add element”) groups Form fields and Content; click / right-click the page places at the pointer with the same Form / Content hierarchy.
-- PDF modes stay as **Redact** and **Sign** on the format bar.
+- Toolbar **Form** (PDF) is the clear entry for text / checkbox / dropdown; **Insert** is content-only; click / right-click still place at the pointer.
+- View modes include **DocLang** next to Tree (read-only XML of the open document).
 
 ## Status update (DocLang Phase A)
 

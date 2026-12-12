@@ -154,12 +154,16 @@ baked (for example the browser has no canvas), the reader asks before writing a 
 still contain the old text.
 
 **Forms and signing (baseline).** AcroForm text, checkbox and choice fields import as fillable
-overlays. On a PDF in Edit mode, add fields from toolbar **Insert** (Form section), or click /
+overlays. On a PDF in Edit mode, add fields from the toolbar **Form** button, or click /
 right-click the page to place at the pointer — fields appear instantly with a default name;
-double-click or right-click → Rename to change the label/options. **Sign** offers a typed name or
-a drawn (ink) signature; **Redact** draws black boxes. Redact, signatures and filled form
-appearances burn into the page image on save/export. This is not Acrobat parity: no certificate /
-PAdES signatures, no radio groups / XFA, and no live AcroForm widgets in the exported PDF.
+double-click or right-click → Rename to change the label/options. **Insert** adds text and other
+content. **Sign** offers a typed name or a drawn (ink) signature; **Redact** draws black boxes.
+Redact, signatures and filled form appearances burn into the page image on save/export. This is
+not Acrobat parity: no certificate / PAdES signatures, no radio groups / XFA, and no live
+AcroForm widgets in the exported PDF.
+
+**Views.** Page / Reflow / Tree / **DocLang** / JSON — DocLang shows the live document as
+DocLang XML (same converter as Export ▾ → DocLang).
 
 **Export PDF** (PDF-sourced documents) builds a real PDF in the browser with the vendored
 [pdf-lib](https://pdf-lib.js.org/): each page is the patched page image with edited and added
