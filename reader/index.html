@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-K/HvY3fXu5uJ1JBdzGs94oKSx+pr6uqRA2Nua91IsJ8='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-rsK97am2M06Fxmb0f9GCgQvqCwuJXinUmlbr/11P1BQ='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -7298,8 +7298,16 @@ function addFormFieldFromToolbar(kind) {
     showToast("Open a PDF and click Edit to add form fields", 2200);
     return;
   }
-  const spot = visiblePagePoint();
-  gridAddFormAt(kind, spot.page, { x: spot.x, y: spot.y });
+  const pref = visiblePagePoint();
+  const g = gridGeometry();
+  const formKind = kind === "checkbox" ? "checkbox" : kind === "choice" ? "choice" : "text";
+  const w = formKind === "checkbox" ? 88 : 160;
+  const h = formKind === "checkbox" ? 18 : 22;
+  const free = findFreeSpot(pageOccupancy(pref.page), g, w, h, pref, 1);
+  const pt = free
+    ? { x: free.x, y: free.y }
+    : { x: Math.max(FREE_EDGE, Math.min(pref.x, g.pageW - w - FREE_EDGE)), y: Math.max(FREE_EDGE, Math.min(pref.y + 80, g.pageH - h - FREE_EDGE)) };
+  gridAddFormAt(kind, pref.page, pt);
 }
 function setRedactMode(on) {
   const next = !!(on && EDITING && isPdfFacsimile());
