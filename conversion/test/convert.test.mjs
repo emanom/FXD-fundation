@@ -110,6 +110,24 @@ test("convertBufferToFxd promotes Word cover lines to outline headings", { skip:
   rmSync(dir, { recursive: true });
 });
 
+test("convertBufferToFxd: cover heuristic stops at the first real heading (short body lines stay body text)", { skip: !hasCommand("pandoc") && "pandoc not installed" }, async () => {
+  const { execFileSync } = await import("node:child_process");
+  const { mkdtempSync, writeFileSync, readFileSync: read, rmSync } = await import("node:fs");
+  const { join } = await import("node:path");
+  const { tmpdir } = await import("node:os");
+  const { openFxd } = await import("../../writer/fxd-writer.mjs");
+  const dir = mkdtempSync(join(tmpdir(), "fxd-cover-test2-"));
+  try {
+    writeFileSync(join(dir, "g.md"), "# Guide\n\nRun this\n\nnpm install\n\nAnother short line\n");
+    execFileSync("pandoc", [join(dir, "g.md"), "-o", join(dir, "g.docx")]);
+    const result = await convertBufferToFxd(read(join(dir, "g.docx")), "g.docx");
+    const { index } = await openFxd(result.buffer);
+    assert.deepEqual(index.outline.map((o) => o.title), ["Guide"]);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
 test("CLI prints help", () => {
   const out = execFileSync("node", [join(root, "cli/convert-to-fxd.mjs"), "--help"], { encoding: "utf8" });
   assert.match(out, /fxd-convert/);

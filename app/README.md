@@ -5,11 +5,20 @@ A thin Electron shell around the web reader. It starts the local server
 
 - **Markdown, HTML, Word and PDF** convert inside the window — no Pandoc, no Poppler,
   no network.
-- **LaTeX, RST, Org, ODT, EPUB** use the bundled server's Pandoc path, which needs both
-  [Pandoc](https://pandoc.org/installing.html) **and a system `node`** on the machine: the Lua
-  writer shells out to `node pandoc/pack-json.mjs`. Neither is bundled (licence/size). The app
-  adds the usual Homebrew/system locations to `PATH` so they are found even when launched from
-  the Dock. The four formats above work without either.
+- **LaTeX, RST, Org, ODT, EPUB** use the bundled server's Pandoc path, which needs
+  [Pandoc](https://pandoc.org/installing.html) installed separately (not bundled: licence/size).
+  The app adds the usual Homebrew/system locations to `PATH` so it is found even when launched
+  from the Dock. Pandoc's FXD writer also needs a `node`; if the machine has none, the app
+  writes a small `node` launcher (in its user-data `bin/` folder) that runs the app's own binary
+  with `ELECTRON_RUN_AS_NODE=1`. The four formats above work without Pandoc.
+
+## Opening files
+
+`.fxd` is registered as a file association. Files are opened in the existing window (the app is
+single-instance) from: double-click / "Open with" / drop on the Dock icon (macOS `open-file`),
+a path on the command line (`FXD Reader file.fxd`, also when the app is already running), and
+drag-and-drop anywhere on the window. Any supported format works, not only `.fxd`. Files over
+100 MB must be opened with **Open** inside the app.
 
 ## Run from a checkout
 
@@ -45,13 +54,14 @@ Packaging notes (all in `app/package.json`):
 ## Status and known gaps
 
 Verified: dev launch, and a macOS arm64 `npm run dist:dir` build run from outside the
-checkout (Markdown, HTML, DOCX, PDF in-window; `.tex` through the bundled server + Pandoc).
+checkout: Markdown, HTML, DOCX, PDF in-window; `.tex` through the bundled server + Pandoc;
+opening a file via argument, `open -a` (cold and warm) and second-instance; Pandoc running with
+the Electron binary as `node`.
 
 Not done:
 
-- `npm run dist` installers, and Windows / Linux builds, are untested.
-- `.fxd` is registered as a file association, but `main.mjs` has no `open-file` / argv /
-  second-instance handler, so double-clicking an `.fxd` does not open it. Use **Open**.
+- `npm run dist` installers, and Windows / Linux builds, are untested (including the Windows
+  `node.cmd` shim and file-association launches on Windows/Linux).
 - Code signing and notarisation are not configured (add `mac.identity` /
   `win.certificateFile` under `build`); the default Electron icon is used.
-- Pandoc formats depend on system Pandoc + `node` (see above).
+- Pandoc itself must be installed for the Pandoc formats.

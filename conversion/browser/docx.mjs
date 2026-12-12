@@ -57,18 +57,25 @@ function toHeading(doc, el, level) {
 export function promoteHeadings(doc, opts = {}) {
   const cover = opts.cover !== false;
   let coverSlots = 0;
+  // The cover page is only the leading run of short paragraphs (metadata lines may be
+  // interleaved). The first heading, table, list, code block or body-length paragraph ends it,
+  // so short lines later in the document are never mistaken for titles.
+  let coverOpen = true;
   const body = doc.body;
   for (const el of [...body.children]) {
     if (el.tagName === "P") {
       const txt = collapse(el.textContent);
       if (!txt) continue;
       const lvl = txt.length <= 150 ? levelFromNumbered(txt) : null;
-      if (lvl) { toHeading(doc, el, lvl); continue; }
-      if (cover && coverSlots < 2 && isCoverCandidate(txt)) {
+      if (lvl) { coverOpen = false; toHeading(doc, el, lvl); continue; }
+      if (cover && coverOpen && coverSlots < 2 && isCoverCandidate(txt)) {
         coverSlots++;
         toHeading(doc, el, coverSlots);
+      } else if (!isMetadataLine(txt)) {
+        coverOpen = false;
       }
     } else if (el.tagName === "OL") {
+      coverOpen = false;
       const items = [...el.children].filter((c) => c.tagName === "LI");
       if (items.length !== 1) continue;
       const li = items[0];
@@ -87,6 +94,8 @@ export function promoteHeadings(doc, opts = {}) {
       const h = doc.createElement(`h${level}`);
       while (li.firstChild) h.appendChild(li.firstChild);
       el.replaceWith(h);
+    } else {
+      coverOpen = false;
     }
   }
 }
@@ -108,7 +117,15 @@ export async function docxToModel(data, opts = {}) {
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
   // mammoth's browser build reads `arrayBuffer`; its Node build reads `buffer`.
   const arrayBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-  const result = await mammoth.convertToHtml({ arrayBuffer, buffer: bytes }, { styleMap: STYLE_MAP });
+  let result;
+  try {
+    result = await mammoth.convertToHtml({ arrayBuffer, buffer: bytes }, { styleMap: STYLE_MAP });
+  } catch (e) {
+    // mammoth surfaces raw zip errors ("Can't find end of central directory"); say what is wrong.
+    const err = new Error(`${opts.filename ? `"${opts.filename}"` : "This file"} is not a readable Word (.docx) document — it may be corrupt, password-protected, or a different file type.`);
+    err.cause = e;
+    throw err;
+  }
 
   const doc = new DP().parseFromString(`<!doctype html><html><body>${result.value}</body></html>`, "text/html");
   promoteHeadings(doc, { cover: opts.cover });

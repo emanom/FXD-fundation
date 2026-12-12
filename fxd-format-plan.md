@@ -5,7 +5,7 @@
 > **Status (reconciled).** This was originally a forward-looking plan. Much of it is now
 > **built and tested** — a working `FXD-Core` schema, a formula engine, a writer, a
 > deterministic layout engine, and a full browser-based reader/editor with HTML and PDF
-> export, all in **197 passing JS tests** (plus 12 Haskell round-trip tests). This document has been updated to mark what
+> export, all in **206 passing JS tests** (plus 12 Haskell round-trip tests). This document has been updated to mark what
 > exists versus what remains, and to record where the implementation deliberately
 > diverged from the original plan. Legend: **✅ built** · **◑ partial** · **🔲 not yet**.
 
@@ -189,7 +189,7 @@ A web-based reader, **shipped as a single self-contained HTML file** (no install
 - **Exporters**: FXD→HTML ✅, FXD→PDF (via browser print) ✅. FXD→docx 🔲.
 - **PDF import** ◑ — built as a **visual facsimile**, not a structural reconstruction: each page is a full-bleed raster with the text laid over it as positioned, editable paragraphs (Poppler `pdftoppm` + `pdftotext` on the local API; pdf.js in the browser). A semantic PDF→FXD rebuild (headings, tables, reading order) remains **deprioritized**. Known gaps: text colour, font matching, rotated text and OCR (see README "Known gaps").
 - **Conversion without a server** ✅ — Markdown, HTML, DOCX and PDF convert entirely in the browser (`conversion/browser/`, bundled to `reader/fxd-convert.js`); other Pandoc formats still use the local API.
-- **Desktop app** ◑ — Electron wrapper (`app/`) around the reader + local API; built and run on macOS arm64 only. Open items: `.fxd` open-file handler, signing/notarisation, `dist` installers and other OSes, and Pandoc formats need system Pandoc + `node`.
+- **Desktop app** ◑ — Electron wrapper (`app/`) around the reader + local API; built and run on macOS arm64 only. `.fxd` files open via association / argv / drag-drop; Pandoc formats need system Pandoc (a `node` launcher is provided when none is installed). Open items: signing/notarisation, `dist` installers and other OSes.
 - **Pandoc core integration** (Haskell reader/writer) — library builds on GHC 9.14; upstream PR pending. ◑
 
 ### Phase 3 — Authoring integrations 🔲
@@ -249,7 +249,7 @@ In priority order, reconciled against the strategic redirection:
 ## Appendix: implementation snapshot
 
 - **Modules**: `schema/`, `engine/` (FXD-Tables), `writer/`, `reader/`, `editor/`, `layout/`, `pandoc/`, `conversion/` (Pandoc/Poppler + `browser/`), `api/`, `cli/`, `app/` (Electron), `corpus/`.
-- **Tests**: 197 passing across JS modules + 12 Haskell `pandoc-fxd` round-trip tests.
+- **Tests**: 206 passing across JS modules + 12 Haskell `pandoc-fxd` round-trip tests.
 - **Node types**: heading (optional `children`), paragraph, codeblock, list, table, figure, image, vector, footnote.
 - **Inline runs**: text, link, ref, footnoteMarker, math, break.
 - **Exports**: standalone HTML, print-to-PDF (both from the semantic model). FXD→docx is not built.

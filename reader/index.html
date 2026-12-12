@@ -2127,19 +2127,37 @@ async function convertToFxd(file) {
   }
 }
 
+function converterUnavailable(file, cause) {
+  const ext = (/\.([^.]+)$/.exec(file.name) || [])[1];
+  const err = new Error(
+    `${ext ? "." + ext + " files" : "This format"} need the optional local converter (Pandoc). ` +
+    "Start it with \"npm run api\" or use the FXD Reader desktop app."
+  );
+  err.converterUnavailable = true;
+  err.cause = cause;
+  return err;
+}
+
 async function convertViaApi(file) {
-  const res = await fetch(`${CONVERT_API_BASE}/convert`, {
-    method: "POST",
-    headers: { "X-Filename": file.name },
-    body: file,
-  });
+  let res;
+  try {
+    res = await fetch(`${CONVERT_API_BASE}/convert`, {
+      method: "POST",
+      headers: { "X-Filename": file.name },
+      body: file,
+    });
+  } catch (e) {
+    throw converterUnavailable(file, e);
+  }
   if (!res.ok) {
-    let msg = `Conversion failed (${res.status})`;
+    let msg = null;
     try {
       const j = await res.json();
-      if (j.error) msg = j.error;
+      if (j && j.error) msg = j.error;
     } catch {}
-    throw new Error(msg);
+    // a static host (no /convert route) answers 404/405/501 with no JSON error body
+    if (!msg && [404, 405, 501].includes(res.status)) throw converterUnavailable(file);
+    throw new Error(msg || `Conversion failed (${res.status})`);
   }
   return res.arrayBuffer();
 }
@@ -2176,11 +2194,7 @@ async function openFile(file) {
       DOC_READY = prevDocReady;
       $("#integrityPill").hidden = prevIntegrityHidden;
     }
-    const network = e instanceof TypeError || /fetch|network/i.test(e.message || "");
-    const hint = network && !canConvertInBrowser(file.name)
-      ? " — this format needs the optional local converter: npm run api"
-      : "";
-    showToast((e.message || "Failed to open file") + hint, 5000);
+    showToast(e.message || "Failed to open file", 6000);
   } finally {
     recentMenuSuppressed = false;
     hideRecentMenu();
@@ -2191,8 +2205,17 @@ async function openFile(file) {
 async function loadFxd(buffer, opts = {}) {
   LAST_FXD_BUFFER = buffer;
   CACHED_LAYOUT = null;
-  const zip = await JSZip.loadAsync(buffer);
-  const rj = async p => JSON.parse(await zip.file(p).async("string"));
+  let zip;
+  try {
+    zip = await JSZip.loadAsync(buffer);
+  } catch (e) {
+    throw new Error("This is not a valid .fxd file (the archive could not be read).");
+  }
+  const rj = async p => {
+    const f = zip.file(p);
+    if (!f) throw new Error(`This is not a valid .fxd file (missing ${p}).`);
+    return JSON.parse(await f.async("string"));
+  };
   MANIFEST = await rj("manifest.json");
   DOC = await rj("model/document.json");
   DATASETS = {};
@@ -5695,7 +5718,12 @@ drop.addEventListener("drop", async e => {
   if (f) await openFile(f);
 });
 document.addEventListener("dragover", e => e.preventDefault());
-document.addEventListener("drop", e => e.preventDefault());
+document.addEventListener("drop", e => {
+  e.preventDefault();
+  // dropping a file anywhere (not just on the empty-state target) opens it
+  const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+  if (f && !drop.contains(e.target)) openFile(f);
+});
 
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 
@@ -6829,7 +6857,9 @@ function decodeBuiltinSample() {
 }
 
 // ---- try to auto-load a co-located sample (http/https fetch; file:// uses builtin-sample.js) ----
-(async () => {
+// FXD_READY resolves when this start-up load is done, so a host (the desktop app) can wait for it
+// before opening a file; a sample is never loaded over a document the user already opened.
+window.FXD_READY = (async () => {
   const canFetch = location.protocol === "http:" || location.protocol === "https:";
   const importPath = new URLSearchParams(location.search).get("import");
   if (importPath && canFetch) {
@@ -6851,6 +6881,7 @@ function decodeBuiltinSample() {
       const r = await fetch("sample.fxd");
       if (r.ok) {
         const buf = await r.arrayBuffer();
+        if (DOC) return;
         await loadFxd(buf);
         await addRecentDoc("sample.fxd", buf);
         return;

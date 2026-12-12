@@ -26,6 +26,7 @@
     },
     "files": [
       "main.mjs",
+      "open-files.mjs",
       "build/fxd/**/*",
       "!**/*.map"
     ],

@@ -41,7 +41,7 @@
     "scripts/"
   ],
   "scripts": {
-    "test": "node --test engine/test/engine.test.mjs layout/test/layout.test.mjs writer/test/writer.test.mjs writer/test/index-derive.test.mjs editor/test/editor.test.mjs reader/test/reader.test.mjs reader/test/pdf-edit.test.mjs pandoc/test/pack-json.test.mjs pandoc/test/pandoc-integration.test.mjs conversion/test/convert.test.mjs conversion/test/browser-convert.test.mjs",
+    "test": "node --test engine/test/engine.test.mjs layout/test/layout.test.mjs writer/test/writer.test.mjs writer/test/index-derive.test.mjs editor/test/editor.test.mjs reader/test/reader.test.mjs reader/test/pdf-edit.test.mjs pandoc/test/pack-json.test.mjs pandoc/test/pandoc-integration.test.mjs conversion/test/convert.test.mjs conversion/test/browser-convert.test.mjs app/test/open-files.test.mjs",
     "fixtures:rebuild": "node writer/make-fixture.mjs",
     "convert": "node cli/convert-to-fxd.mjs",
     "okf": "node cli/fxd-to-okf.mjs",

@@ -18,7 +18,7 @@ import mammoth from "mammoth";
 
 import { markdownToModel } from "../browser/markdown.mjs";
 import { htmlToModel } from "../browser/html.mjs";
-import { docxToModel, levelFromNumbered, isCoverCandidate } from "../browser/docx.mjs";
+import { docxToModel, promoteHeadings, levelFromNumbered, isCoverCandidate } from "../browser/docx.mjs";
 import { pdfToModel, fragmentsFromTextContent } from "../browser/pdf.mjs";
 import { pandocIdentifier, decodeDataUri, tableFromGrid } from "../browser/model.mjs";
 import { modelToFxd } from "../browser/pack-node.mjs";
@@ -232,6 +232,38 @@ test("docx heuristics: numbered lines and cover candidates", () => {
   assert.ok(!isCoverCandidate("Author: Jane"));
   assert.ok(!isCoverCandidate("x".repeat(101)));
   assert.ok(!isCoverCandidate("A fairly long sentence that ends with a full stop, so it is body text."));
+});
+
+function promoted(html, opts) {
+  const doc = new DOMParser().parseFromString(`<!doctype html><html><body>${html}</body></html>`, "text/html");
+  promoteHeadings(doc, opts);
+  return [...doc.body.children].map((el) => el.tagName.toLowerCase());
+}
+
+test("docx cover heuristic only applies to the leading short paragraphs", () => {
+  // cover page: two short lines, metadata in between, then body
+  assert.deepEqual(promoted("<p>Annual Report</p><p>Author: Jane</p><p>FY2025</p><p>A long body sentence that ends with a full stop and runs on well past the cover limit of fifty characters.</p>"),
+    ["h1", "p", "h2", "p"]);
+  // a real heading ends the cover: later short lines and code stay body text
+  assert.deepEqual(promoted("<h1>Guide</h1><p>Run this</p><p>npm install</p>"), ["h1", "p", "p"]);
+  // a body-length first paragraph ends it too
+  assert.deepEqual(promoted("<p>This opening paragraph is body text, so nothing after it is a cover line.</p><p>Short line</p><p>npm test</p>"),
+    ["p", "p", "p"]);
+  // tables / lists / code blocks end it
+  assert.deepEqual(promoted("<table><tr><td>x</td></tr></table><p>Short line</p>"), ["table", "p"]);
+  assert.deepEqual(promoted("<pre>code</pre><p>Short line</p>"), ["pre", "p"]);
+  assert.deepEqual(promoted("<ul><li>a</li></ul><p>Short line</p>"), ["ul", "p"]);
+  // numbered sections still promote anywhere
+  assert.deepEqual(promoted("<h1>Guide</h1><p>1. Setup</p>"), ["h1", "h2"]);
+  // cover disabled
+  assert.deepEqual(promoted("<p>Title</p><p>Sub</p>", { cover: false }), ["p", "p"]);
+});
+
+test("docx: corrupt files give a readable error, not a raw zip error", async () => {
+  await assert.rejects(
+    () => docxToModel(new Uint8Array([1, 2, 3, 4]), { mammoth, DOMParser, filename: "broken.docx" }),
+    (e) => /"broken\.docx" is not a readable Word/.test(e.message) && !/central directory/i.test(e.message),
+  );
 });
 
 function makeDocx(dir, markdown) {
@@ -474,14 +506,53 @@ test("reader: a failing browser converter falls back to the API, then reports th
   assert.equal(calls.length, 1, "API was attempted as a fallback");
 });
 
+test("reader: dropping a file anywhere on the page opens it", async () => {
+  const { window } = await bootReader("");
+  const opened = [];
+  window.openFile = async (f) => { opened.push(f.name); };
+  const drop = (target, files) => {
+    const ev = new window.Event("drop", { bubbles: true, cancelable: true });
+    ev.dataTransfer = { files };
+    target.dispatchEvent(ev);
+    return ev;
+  };
+  const file = fakeFile("doc.fxd", "x");
+  assert.equal(drop(window.document.body, [file]).defaultPrevented, true);
+  assert.deepEqual(opened, ["doc.fxd"]);
+  drop(window.document.body, []);                 // internal drags carry no files
+  assert.deepEqual(opened, ["doc.fxd"]);
+});
+
 test("reader: formats without a browser converter still use the API", async () => {
   const calls = [];
   const { window } = await bootReader("", (w) => {
     w.fetch = async (url) => { calls.push(url); throw new TypeError("Failed to fetch"); };
     w.FxdConvert = { canConvert: () => false, convertToModel: async () => { throw new Error("unreachable"); } };
   });
-  await assert.rejects(() => window.__t.convertToFxd(fakeFile("x.tex", "\\section{A}")), TypeError);
+  await assert.rejects(() => window.__t.convertToFxd(fakeFile("x.tex", "\\section{A}")), /\.tex files need the optional local converter.*npm run api/);
   assert.match(calls[0], /\/convert$/);
+});
+
+test("reader: API conversion errors are explained (static host 404, real server errors, bad .fxd)", async () => {
+  let reply;
+  const { window } = await bootReader("", (w) => {
+    w.fetch = async () => reply();
+    w.FxdConvert = { canConvert: () => false, convertToModel: async () => { throw new Error("unreachable"); } };
+  });
+  const T = window.__t;
+  const resp = (status, body) => ({ ok: status < 400, status, json: async () => { if (body == null) throw new SyntaxError("no json"); return body; }, arrayBuffer: async () => new ArrayBuffer(0) });
+
+  reply = () => resp(404, null);
+  await assert.rejects(() => T.convertToFxd(fakeFile("x.rst", "Title\n=====")), (e) => e.converterUnavailable && /\.rst files need the optional local converter/.test(e.message) && !/404/.test(e.message));
+  reply = () => resp(503, { error: "pandoc not installed on server" });
+  await assert.rejects(() => T.convertToFxd(fakeFile("x.tex", "a")), /^Error: pandoc not installed on server$/);
+  reply = () => resp(500, null);
+  await assert.rejects(() => T.convertToFxd(fakeFile("x.tex", "a")), /Conversion failed \(500\)/);
+
+  await assert.rejects(() => T.loadFxd(new Uint8Array([1, 2, 3, 4]).buffer), /not a valid \.fxd file/);
+  const zip = new JSZipNode();
+  zip.file("hello.txt", "hi");
+  await assert.rejects(async () => T.loadFxd(await zip.generateAsync({ type: "arraybuffer" })), /not a valid \.fxd file \(missing manifest\.json\)/);
 });
 
 test("committed bundle (reader/fxd-convert.js) is up to date with conversion/browser/*", async () => {

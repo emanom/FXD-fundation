@@ -10,7 +10,7 @@ readers to produce `.fxd`; FXD adds typed tables, enforced IDs, content-addresse
 and SHA-256 integrity on top.
 
 ```bash
-npm test                  # 197 tests across all JS modules
+npm test                  # 206 tests across all JS modules
 npm run build:reader-libs # rebuild reader/fxd-convert.js + reader/vendor/ (in-browser converters)
 npm run app               # desktop app (Electron; see app/README.md)
 npm run validate          # validate sample against schema
@@ -449,13 +449,13 @@ single-file reader).
 ## Known gaps / remaining work
 
 **Desktop app (`app/`)**
-- Only a macOS arm64 `dist:dir` build has been run and checked. `npm run dist` (dmg / nsis /
-  AppImage) and Windows/Linux are untested.
-- `.fxd` is registered as a file association, but `app/main.mjs` has no open-file / argv
-  handler, so double-clicking an `.fxd` does not open it. Use **Open** inside the app.
-- LaTeX, RST, Org, ODT and EPUB need **system Pandoc and system `node`** (the Lua writer shells
-  out to `node pandoc/pack-json.mjs`). Neither is bundled. Markdown, HTML, DOCX and PDF need
-  nothing.
+- Only a macOS arm64 `dist:dir` build has been run and checked (launch with a file argument,
+  `open -a`, second-instance open, in-window conversions, `.tex` through the bundled server).
+  `npm run dist` (dmg / nsis / AppImage) and Windows/Linux are untested.
+- LaTeX, RST, Org, ODT and EPUB need **system Pandoc** (not bundled). `node` is not required:
+  when none is on `PATH` the app writes a `node` launcher that runs its own binary with
+  `ELECTRON_RUN_AS_NODE`. The Windows `node.cmd` variant is untested.
+- Files over 100 MB are not opened through file association / command line (use **Open**).
 - No code signing / notarisation, default icon.
 - Packaging notes: electron-builder drops nested `node_modules`, so `ajv`, `ajv-formats` and
   `jszip` are declared in `app/package.json` and unpacked with `asarUnpack`
@@ -463,12 +463,10 @@ single-file reader).
   Lua filters and `pack-json.mjs`. `conversion/convert.mjs` rewrites `app.asar` paths to
   `app.asar.unpacked` for the same reason.
 
-**In-browser conversion**
-- LaTeX/RST/Org/ODT/EPUB still need the API; with no server the reader shows a bare
-  "Conversion failed (404)" without the "start `npm run api`" hint.
-- A corrupt `.docx` shows the raw JSZip error text.
-- The DOCX cover-page heuristic (port of `promote-headings.lua`) can promote short body
-  paragraphs or code lines to headings even when the document has real headings.
+**Conversion**
+- The DOCX cover-page heuristic now only looks at the leading run of short paragraphs (the first
+  heading, table, list, code block or body-length paragraph ends it). A real cover page whose
+  first line is a long sentence is therefore not detected as a cover.
 
 **PDF fidelity**
 - The page image is faithful; the editable text on top is approximate: font families are
@@ -503,8 +501,9 @@ single-file reader).
 | `editor/` | 17 |
 | `reader/` (incl. `pdf-edit`) | 79 |
 | `pandoc/` (JS) | 12 |
-| `conversion/` (Pandoc/Poppler API) | 11 |
-| `conversion/browser` (in-browser converters, reader wiring, bundle) | 22 |
-| **Total (JS)** | **197** |
+| `conversion/` (Pandoc/Poppler API) | 12 |
+| `conversion/browser` (in-browser converters, reader wiring, bundle) | 26 |
+| `app/` (desktop file-open and node-shim helpers) | 4 |
+| **Total (JS)** | **206** |
 
 Haskell `pandoc-fxd`: `cd pandoc-fxd && cabal test` (12 round-trip tests; requires corpus).

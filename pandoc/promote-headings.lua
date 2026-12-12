@@ -70,20 +70,24 @@ end
 function Pandoc(doc)
   local enable_cover = meta_true(doc.meta, "fxd-promote-cover")
   local cover_slots = 0
+  -- The cover page is only the leading run of short paragraphs (metadata lines may be
+  -- interleaved). The first heading, table, list, code block or body-length paragraph ends it.
+  local cover_open = true
 
   local function promote_para(el)
     local classes = class_set(el)
     local lvl = heading_level_from_style(classes)
-    if lvl then return md_header(lvl, text_of(el.content)) or el end
+    if lvl then cover_open = false; return md_header(lvl, text_of(el.content)) or el end
 
     local txt = text_of(el.content)
     lvl = level_from_numbered(txt)
-    if lvl then return md_header(lvl, txt) or el end
+    if lvl then cover_open = false; return md_header(lvl, txt) or el end
 
-    if enable_cover and cover_slots < 2 and is_cover_candidate(txt) then
+    if enable_cover and cover_open and cover_slots < 2 and is_cover_candidate(txt) then
       cover_slots = cover_slots + 1
       return md_header(cover_slots, txt) or el
     end
+    if txt ~= "" and not is_metadata_line(txt) then cover_open = false end
     return el
   end
 
@@ -118,10 +122,13 @@ function Pandoc(doc)
   for _, block in ipairs(doc.blocks) do
     if block.t == "Para" then
       block = promote_para(block)
-    elseif block.t == "OrderedList" then
-      block = promote_ordered_list(block)
-    elseif block.t == "Div" then
-      block = promote_div(block)
+    else
+      cover_open = false
+      if block.t == "OrderedList" then
+        block = promote_ordered_list(block)
+      elseif block.t == "Div" then
+        block = promote_div(block)
+      end
     end
     table.insert(blocks, block)
   end
