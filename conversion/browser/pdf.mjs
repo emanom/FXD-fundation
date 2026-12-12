@@ -258,12 +258,6 @@ export async function renderPageWithPixels(page, scale) {
   return { png, pixels, ext };
 }
 
-/** PNG-only rasteriser (kept for callers that do not need colours). */
-export async function renderPageToPng(page, scale) {
-  return (await renderPageWithPixels(page, scale)).png;
-}
-
-
 /** Map a pdf.js Widget annotation to a simple FXD form kind, or null if unsupported. */
 function formKindOf(a) {
   const ft = String(a.fieldType || "").toUpperCase();

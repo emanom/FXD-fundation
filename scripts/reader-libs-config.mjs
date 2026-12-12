@@ -19,7 +19,7 @@ export function bundleOptions(root, outfile = join(root, "reader/fxd-convert.js"
   };
 }
 
-/** DocLang Phase A exporter → reader/fxd-doclang.js (uses global JSZip from the page). */
+/** DocLang export and import → reader/fxd-doclang.js (uses global JSZip from the page). */
 export function doclangBundleOptions(root, outfile = join(root, "reader/fxd-doclang.js")) {
   return {
     entryPoints: [join(root, "conversion/browser/doclang-import.mjs")],

@@ -3,67 +3,25 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { TextEncoder, TextDecoder } from "node:util";
-import { JSDOM, VirtualConsole } from "jsdom";
+import { TextEncoder } from "node:util";
+import { JSDOM } from "jsdom";
 import JSZipNode from "jszip";
-import { webcrypto } from "node:crypto";
+import { bootReader, tick } from "./boot-reader.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
 
-// jsdom does not implement the CSS namespace (CSS.escape) used by the reader.
-const cssShim = { escape: (s) => String(s).replace(/[^a-zA-Z0-9_\u00A0-\uFFFF-]/g, (c) => "\\" + c) };
-
-// jsdom never fetches image resources, so img.complete stays false and "load"
-// never fires; without this shim waitForImagesIn() in the reader hangs forever.
-function shimImages(w) {
-  Object.defineProperty(w.HTMLImageElement.prototype, "complete", { get: () => true, configurable: true });
-}
-
-// renderPageView() is async (it awaits measurement passes); one macrotask
-// boundary lets its microtask chain settle before we assert on the DOM.
-const tick = () => new Promise(r => setTimeout(r, 0));
-
-async function boot(extra = "") {
-  const html = readFileSync(join(root, "index.html"), "utf8");
-  const scriptBody = html.match(/<script>([\s\S]*?)<\/script>/)[1]
-    .replace(/\/\/ ---- try to auto-load[\s\S]*$/, "")
-    + "\nwindow.__loadFxd = loadFxd; window.__setView = v => { VIEW = v; render(); };" + extra;
-  const domHtml = html.replace(/<script>[\s\S]*?<\/script>/, "");
-  const errors = [];
-  const vc = new VirtualConsole();
-  vc.on("jsdomError", e => errors.push(e.message));
-  const dom = new JSDOM(domHtml, { runScripts: "dangerously", virtualConsole: vc,
-    beforeParse(window) {
-      window.JSZip = JSZipNode;
-      window.TextEncoder = TextEncoder;
-      window.TextDecoder = TextDecoder;
-      window.requestAnimationFrame = (cb) => { cb(0); return 0; };
-      window.CSS = cssShim;
-      shimImages(window);
-      try { Object.defineProperty(window, "crypto", { value: webcrypto, configurable: true }); } catch {}
-      let _i = 0; window.URL.createObjectURL = () => ("blob:fake/" + (_i++)); window.URL.revokeObjectURL = () => {};
-    }});
-  const s = dom.window.document.createElement("script");
-  s.textContent = scriptBody;
-  dom.window.document.body.appendChild(s);
-  const buf = readFileSync(join(root, "test", "fixtures", "test-fixture.fxd"));
-  await dom.window.__loadFxd(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
-  await tick();
-  return { window: dom.window, d: dom.window.document, errors };
+function boot(extra = "") {
+  return bootReader({
+    extra: "\nwindow.__loadFxd = loadFxd; window.__setView = v => { VIEW = v; render(); };" + extra,
+    loadFixture: true,
+  });
 }
 
 test("supported import extensions include docx and pdf", async () => {
-  const html = readFileSync(join(root, "index.html"), "utf8");
-  const scriptBody = html.match(/<script>([\s\S]*?)<\/script>/)[1]
-    .replace(/\/\/ ---- try to auto-load[\s\S]*$/, "")
-    + "\nwindow.__isSupportedImport=isSupportedImport;window.__isNativeFxdFile=isNativeFxdFile;";
-  const domHtml = html.replace(/<script>[\s\S]*?<\/script>/, "");
-  const dom = new JSDOM(domHtml, { runScripts: "dangerously" });
-  const s = dom.window.document.createElement("script");
-  s.textContent = scriptBody;
-  dom.window.document.body.appendChild(s);
-  const W = dom.window;
+  const { window: W } = await bootReader({
+    extra: "\nwindow.__isSupportedImport=isSupportedImport;window.__isNativeFxdFile=isNativeFxdFile;",
+  });
   assert.ok(W.__isSupportedImport("report.docx"));
   assert.ok(W.__isSupportedImport("scan.pdf"));
   assert.ok(W.__isNativeFxdFile("doc.fxd"));
@@ -129,23 +87,11 @@ test("tampered file is blocked until override", async () => {
 });
 
 // ---- editing tests ----
-async function bootEditable() {
-  const html = readFileSync(join(root, "index.html"), "utf8");
-  const scriptBody = html.match(/<script>([\s\S]*?)<\/script>/)[1]
-    .replace(/\/\/ ---- try to auto-load[\s\S]*$/, "")
-    + "\nwindow.__loadFxd=loadFxd;window.__setEditing=setEditing;window.__packFxd=packFxd;window.__DOC=()=>DOC;window.__DATASETS=()=>DATASETS;window.__pushUndo=pushUndo;window.__reindex=reindex;window.__undoClick=()=>$('#fmtUndo').click();window.__domToRuns=domToRuns;window.__addBlock=addBlock;window.__selectBlock=selectBlock;window.__moveBlock=moveBlock;window.__sel=()=>selectedBlock;window.__findNode=findNodeAnywhere;window.__splitBlockAtCaret=splitBlockAtCaret;window.__insertFootnote=insertFootnote;window.__render=render;window.__deleteBlock=deleteBlock;window.__ASSETS=()=>ASSETS;window.__setView=v=>{VIEW=v;render();};window.__validateSource=validateSource;window.gridGeometry=gridGeometry;";
-  const domHtml = html.replace(/<script>[\s\S]*?<\/script>/, "");
-  const errors = [];
-  const vc = new VirtualConsole();
-  vc.on("jsdomError", e => errors.push(e.message));
-  const dom = new JSDOM(domHtml, { runScripts: "dangerously", virtualConsole: vc,
-    beforeParse(w){ w.JSZip = JSZipNode; w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder; w.requestAnimationFrame = cb => { cb(0); return 0; }; w.CSS = cssShim; shimImages(w); try{Object.defineProperty(w,"crypto",{value:webcrypto,configurable:true});}catch{} let _i=0; w.URL.createObjectURL=()=>("blob:fake/"+(_i++)); w.URL.revokeObjectURL=()=>{}; }});
-  const s = dom.window.document.createElement("script"); s.textContent = scriptBody;
-  dom.window.document.body.appendChild(s);
-  const buf = readFileSync(join(root, "test", "fixtures", "test-fixture.fxd"));
-  await dom.window.__loadFxd(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
-  await tick();
-  return { window: dom.window, d: dom.window.document, errors };
+function bootEditable() {
+  return bootReader({
+    extra: "\nwindow.__loadFxd=loadFxd;window.__setEditing=setEditing;window.__packFxd=packFxd;window.__DOC=()=>DOC;window.__DATASETS=()=>DATASETS;window.__pushUndo=pushUndo;window.__reindex=reindex;window.__undoClick=()=>$('#fmtUndo').click();window.__domToRuns=domToRuns;window.__addBlock=addBlock;window.__selectBlock=selectBlock;window.__moveBlock=moveBlock;window.__sel=()=>selectedBlock;window.__findNode=findNodeAnywhere;window.__splitBlockAtCaret=splitBlockAtCaret;window.__insertFootnote=insertFootnote;window.__render=render;window.__deleteBlock=deleteBlock;window.__ASSETS=()=>ASSETS;window.__setView=v=>{VIEW=v;render();};window.__validateSource=validateSource;window.gridGeometry=gridGeometry;",
+    loadFixture: true,
+  });
 }
 
 test("edit mode exposes editable blocks and cells", async () => {
@@ -474,20 +420,10 @@ test("reordered document still validates and packs", async () => {
 });
 
 // ---- blank document + text editor tests ----
-async function bootBlank(extra = "") {
-  const html = readFileSync(join(root, "index.html"), "utf8");
-  const scriptBody = html.match(/<script>([\s\S]*?)<\/script>/)[1]
-    .replace(/\/\/ ---- try to auto-load[\s\S]*$/, "")
-    + "\nwindow.__newDocument=newDocument;window.__DOC=()=>DOC;window.__packFxd=packFxd;window.__EDITING=()=>EDITING;window.__domToRuns=domToRuns;window.__reindex=reindex;window.__render=render;window.__toHTML=toHTML;window.__loadFxd=loadFxd;" + extra;
-  const domHtml = html.replace(/<script>[\s\S]*?<\/script>/, "");
-  const errors = [];
-  const vc = new VirtualConsole();
-  vc.on("jsdomError", e => errors.push(e.message));
-  const dom = new JSDOM(domHtml, { runScripts: "dangerously", virtualConsole: vc,
-    beforeParse(w){ w.JSZip = JSZipNode; w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder; w.requestAnimationFrame = cb => { cb(0); return 0; }; w.CSS = cssShim; shimImages(w); try{Object.defineProperty(w,"crypto",{value:webcrypto,configurable:true});}catch{} let _i=0; w.URL.createObjectURL=()=>("blob:fake/"+(_i++)); w.URL.revokeObjectURL=()=>{}; }});
-  const s = dom.window.document.createElement("script"); s.textContent = scriptBody;
-  dom.window.document.body.appendChild(s);
-  return { window: dom.window, d: dom.window.document, errors };
+function bootBlank(extra = "") {
+  return bootReader({
+    extra: "\nwindow.__newDocument=newDocument;window.__DOC=()=>DOC;window.__packFxd=packFxd;window.__EDITING=()=>EDITING;window.__domToRuns=domToRuns;window.__reindex=reindex;window.__render=render;window.__toHTML=toHTML;window.__loadFxd=loadFxd;" + extra,
+  });
 }
 
 test("New creates a blank editable document in edit mode with toolbar", async () => {
@@ -840,6 +776,36 @@ test("adding an image inserts a node and an asset that survives save", async () 
   assert.equal(assets.length, 2, "both images packed as assets");
   const manifest = JSON.parse(await zip.file("manifest.json").async("string"));
   for (const a of assets) assert.ok(manifest.parts[a], "asset is in the integrity manifest");
+});
+
+test("pack round-trips image bytes on the typed-array path and the base64 fallback", async () => {
+  const orig = await JSZipNode.loadAsync(readFileSync(join(root, "test", "fixtures", "test-fixture.fxd")));
+  const origAssets = {};
+  for (const path of Object.keys(orig.files)) {
+    if (path.startsWith("assets/") && !orig.files[path].dir) origAssets[path] = [...await orig.file(path).async("uint8array")];
+  }
+  assert.ok(Object.keys(origAssets).length >= 1, "fixture has an image");
+  async function packed(extra) {
+    const { window } = await bootReader({
+      extra: "\nwindow.__packFxd=packFxd;" + extra,
+      loadFixture: true,
+    });
+    const blob = await window.__packFxd();
+    const zip = await JSZipNode.loadAsync(Buffer.from(await blob.arrayBuffer()));
+    const out = {};
+    for (const path of Object.keys(origAssets)) {
+      const file = zip.file(path);
+      assert.ok(file, path);
+      out[path] = [...await file.async("uint8array")];
+    }
+    return out;
+  }
+  const direct = await packed("");
+  const base64 = await packed("\nZIP_TAKES_TYPED = false;");
+  for (const [path, bytes] of Object.entries(origAssets)) {
+    assert.deepEqual(direct[path], bytes, path);
+    assert.deepEqual(base64[path], bytes, path + " base64");
+  }
 });
 
 // ---- add table ----

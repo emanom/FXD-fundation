@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-RCU0ZQcZfX40PEmeLS3rwuVj1DEikUSmi7pZMrOR/+E='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-AZ+vpyTKuErmesstUttKlUCap2KhTZYgC0NzD6GvOSo='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -2828,8 +2828,7 @@ async function loadFxd(buffer, opts = {}) {
   }
 
   // hydrate binary assets (images, etc.) into blob URLs keyed by their in-zip path
-  for (const url of Object.values(ASSETS)) { try { URL.revokeObjectURL(url); } catch {} }
-  ASSETS = {}; ASSET_BYTES = {};
+  releaseDocumentBitmaps();
   for (const path of Object.keys(zip.files)) {
     if (/^assets\//.test(path) && !zip.files[path].dir) {
       const ext = (path.split(".").pop() || "").toLowerCase();
@@ -2841,13 +2840,19 @@ async function loadFxd(buffer, opts = {}) {
     }
   }
 
-  // integrity
+  // integrity. Page images were just unzipped into ASSET_BYTES; hash those bytes
+  // instead of inflating them again. JSON is hashed from the original file text.
   INTEGRITY = [];
   for (const [path, expected] of Object.entries(MANIFEST.parts || {})) {
     const f = zip.file(path);
     if (!f) { INTEGRITY.push({ path, ok: false, reason: "missing" }); continue; }
-    const content = path.endsWith(".json") ? await f.async("string") : await f.async("uint8array");
-    const buf = typeof content === "string" ? new TextEncoder().encode(content) : content;
+    let buf;
+    if (!path.endsWith(".json") && Object.prototype.hasOwnProperty.call(ASSET_BYTES, path)) {
+      buf = ASSET_BYTES[path];
+    } else {
+      const content = path.endsWith(".json") ? await f.async("string") : await f.async("uint8array");
+      buf = typeof content === "string" ? new TextEncoder().encode(content) : content;
+    }
     const hash = await sha256hex(buf);
     INTEGRITY.push({ path, ok: hash === expected, reason: hash === expected ? undefined : "hash-mismatch" });
   }
@@ -2868,13 +2873,15 @@ async function loadFxd(buffer, opts = {}) {
   return true;
 }
 
-async function sha256hex(bytes) {
+async function sha256hex(data) {
+  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
   const d = await crypto.subtle.digest("SHA-256", bytes);
   return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
 // ---- create a blank document ----
 function newDocument() {
+  releaseDocumentBitmaps();
   DOC = {
     version: "1.0", profile: "FXD-Core", engine: "0.1.0",
     meta: { title: "Untitled document", authors: [], language: "en-AU",
@@ -2924,6 +2931,7 @@ function newDocument() {
 // A blank page: no flow content, a 5-column grid, click anywhere to place
 // text or drawing elements (OneNote-style free placement).
 function newBlankPage() {
+  releaseDocumentBitmaps();
   DOC = {
     version: "1.0", profile: "FXD-Core", engine: "0.1.0",
     meta: {
@@ -2974,9 +2982,8 @@ function newBlankPage() {
 }
 
 // ---- inline run rendering ----
-function resolveInlineImageSrc(src) { return resolveImageSrc(src); }
 function renderInlineImageRun(r, escFn = esc) {
-  const resolved = resolveInlineImageSrc(r.src);
+  const resolved = resolveImageSrc(r.src);
   if (!resolved) return `<span class="inline-img-miss">[${escFn(r.alt || "image")}]</span>`;
   const style = [];
   if (r.height) style.push(`height:${Number(r.height)}px`);
@@ -3139,12 +3146,6 @@ async function waitForImagesIn(root) {
   }));
   await Promise.all(imgs.map(img => img.decode?.().catch(() => {}) ?? Promise.resolve()));
 }
-async function measureStackedHeight(measureEl, html) {
-  measureEl.innerHTML = html;
-  await waitForImagesIn(measureEl);
-  return measureEl.getBoundingClientRect().height;
-}
-
 // ---- node rendering ----
 function editableLabel(n) {
   const typeLabel = n.type === "heading" ? `Heading ${n.level}` : n.type === "paragraph" ? "Paragraph" : n.type === "footnote" ? "Footnote" : n.type;
@@ -3673,6 +3674,17 @@ function renderPdfReflow() {
 }
 // ---- background sampling: colour of the page behind a line, taken from the raster ----
 const PDF_PAGE_CANVAS = new Map(); // asset src -> { ctx, k } | null
+/** Drop decoded page bitmaps and blob URLs from the previous document. */
+function releaseDocumentBitmaps() {
+  for (const url of Object.values(ASSETS)) { try { URL.revokeObjectURL(url); } catch { /* already revoked */ } }
+  ASSETS = {};
+  ASSET_BYTES = {};
+  for (const entry of PDF_PAGE_CANVAS.values()) {
+    const canvas = entry && entry.ctx && entry.ctx.canvas;
+    if (canvas) { canvas.width = 0; canvas.height = 0; }
+  }
+  PDF_PAGE_CANVAS.clear();
+}
 async function pdfPageCanvas(src) {
   if (PDF_PAGE_CANVAS.has(src)) return PDF_PAGE_CANVAS.get(src);
   let entry = null;
@@ -3823,21 +3835,24 @@ function unliftPdfParagraph(el) {
 }
 /** Stretch invisible text to each original line width so selection/caret align with the raster. */
 function fitPdfLines() {
-  stage.querySelectorAll(".pdf-line:not(.is-edited)").forEach(el => {
-    el.style.transform = "";
-    if (!document.createRange) return;
+  if (!document.createRange) return;
+  const lines = [...stage.querySelectorAll(".pdf-line:not(.is-edited)")];
+  for (const el of lines) el.style.transform = "";
+  const scales = [];
+  for (const el of lines) {
     const turned = !!(el.closest && el.closest(".pdf-rot")); // a quarter turn swaps width and height
     const boxR = el.getBoundingClientRect();
     const boxW = turned ? boxR.height : boxR.width;
     const range = document.createRange();
     range.selectNodeContents(el);
-    if (typeof range.getBoundingClientRect !== "function") return;
+    if (typeof range.getBoundingClientRect !== "function") continue;
     const textR = range.getBoundingClientRect();
     const textW = turned ? textR.height : textR.width;
-    if (!boxW || !textW) return;
+    if (!boxW || !textW) continue;
     const r = boxW / textW;
-    if (r > 0.4 && r < 2.5 && Math.abs(r - 1) > 0.005) el.style.transform = `scaleX(${r})`;
-  });
+    if (r > 0.4 && r < 2.5 && Math.abs(r - 1) > 0.005) scales.push({ el, r });
+  }
+  for (const { el, r } of scales) el.style.transform = `scaleX(${r})`;
 }
 /** Full-page fixed image from a PDF facsimile import. */
 function isFullBleedPageImage(n) {
@@ -5568,10 +5583,9 @@ function render() {
   if (VIEW === "doclang") return renderDoclang();
   if (VIEW === "source") return renderSource();
 
-  const bodyHtml = (isPdfFacsimile() ? renderPdfReflow() : "")
-    + renderNodesWithUiHints(DOC.nodes, EDITING) + renderFootnotes();
-
   if (VIEW === "reflow") {
+    const bodyHtml = (isPdfFacsimile() ? renderPdfReflow() : "")
+      + renderNodesWithUiHints(DOC.nodes, EDITING) + renderFootnotes();
     const bands = renderDocPageBands(pageBandCtx(1, 1), EDITING);
     const headerShell = renderReflowBandShell("header", bands.header, EDITING);
     stage.innerHTML = `<div class="reading doc"${docZoomStyle()}>${headerShell}<div class="reading-body">${bodyHtml}</div></div>`;
@@ -5683,20 +5697,28 @@ async function renderPageView() {
     ? [...bodyBlocks, `<div class="page-foot">${footHtml.replace(/^<section class="footnotes">|<\/section>$/g, "")}</div>`]
     : bodyBlocks;
 
-  // 3) paginate by measuring stacked blocks in a .doc-width column (same as
-  // on-page layout). Wait for images to decode before measuring so figures
-  // are not clipped on the first paint.
+  // 3) paginate by appending one block at a time in a .doc-width column (same
+  // parent as on-page layout, so margin collapse matches). A block that is
+  // taller than the page on its own still gets a page. Wait for images before
+  // reading the height so figures are not clipped on the first paint.
   const pages = [];
   let current = [];
+  measure.innerHTML = "";
   for (const html of allBlocks) {
-    const trial = current.length ? [...current, html] : [html];
-    const trialH = await measureStackedHeight(measure, trial.join(""));
+    const before = measure.childElementCount;
+    measure.insertAdjacentHTML("beforeend", html);
+    await waitForImagesIn(measure);
     if (gen !== PAGE_RENDER_GEN) { measure.remove(); return; }
+    const trialH = measure.getBoundingClientRect().height;
     if (current.length > 0 && trialH > contentH + 1) {
+      while (measure.childElementCount > before) measure.lastElementChild.remove();
       pages.push(current);
       current = [html];
+      measure.innerHTML = html;
+      await waitForImagesIn(measure);
+      if (gen !== PAGE_RENDER_GEN) { measure.remove(); return; }
     } else {
-      current = trial;
+      current.push(html);
     }
   }
   if (current.length) pages.push(current);
@@ -7598,11 +7620,6 @@ document.addEventListener("keydown", e => {
 });
 
 // ---- inlined client-side packer (mirrors fxd-writer.pack) -----------------
-async function sha256strOrBytes(data) {
-  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
-  const d = await crypto.subtle.digest("SHA-256", bytes);
-  return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, "0")).join("");
-}
 
 
 /** Coerce a pending redaction mark to page-space numbers, or null if unusable. */
@@ -8483,6 +8500,35 @@ async function exportFlowPdfFile() {
   return { blob: new Blob([await pdf.save()], { type: "application/pdf" }), skipped };
 }
 
+// One copy into this realm. A typed array from JSZip (or a test's Node realm) is not
+// `instanceof Uint8Array` here, and crypto.subtle rejects that foreign buffer.
+function bytesInThisRealm(src) {
+  if (src instanceof Uint8Array) return src;
+  const len = src && src.length || 0;
+  const copy = new Uint8Array(len);
+  try { if (len) copy.set(src); }
+  catch { for (let i = 0; i < len; i++) copy[i] = src[i]; }
+  return copy;
+}
+function uint8ToBase64(u8) {
+  let bin = "";
+  for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+// Current JSZip accepts a typed array from any realm. A build that throws on
+// this page's array (the old instanceof check) still gets one base64 string.
+let ZIP_TAKES_TYPED;
+async function zipTakesTypedArrays() {
+  if (ZIP_TAKES_TYPED !== undefined) return ZIP_TAKES_TYPED;
+  try {
+    const probe = new JSZip();
+    probe.file("t", new Uint8Array([1, 2, 3]));
+    await probe.generateAsync({ type: "uint8array" });
+    ZIP_TAKES_TYPED = true;
+  } catch { ZIP_TAKES_TYPED = false; }
+  return ZIP_TAKES_TYPED;
+}
+
 async function packFxd(view = null) {
   reindex();
   const nodes = view ? view.nodes : DOC.nodes;
@@ -8510,7 +8556,7 @@ async function packFxd(view = null) {
 
   const zip = new JSZip();
   const parts = {};
-  const addJson = async (path, obj) => { const s = JSON.stringify(obj, null, 2); zip.file(path, s); parts[path] = await sha256strOrBytes(s); };
+  const addJson = async (path, obj) => { const s = JSON.stringify(obj, null, 2); zip.file(path, s); parts[path] = await sha256hex(s); };
   await addJson("model/document.json", body);
   for (const [k, ds] of Object.entries(datasets)) await addJson(`model/data/${k}.json`, ds);
   await addJson("index/outline.json", INDEX.outline);
@@ -8519,22 +8565,19 @@ async function packFxd(view = null) {
   const layout = layoutDocument(view ? { ...DOC, nodes } : DOC, datasets);
   const layoutBytes = encodeLayoutCache(layout);
   zip.file(LAYOUT_CACHE_PATH, layoutBytes);
-  parts[LAYOUT_CACHE_PATH] = await sha256strOrBytes(layoutBytes);
+  parts[LAYOUT_CACHE_PATH] = await sha256hex(layoutBytes);
 
-  // write binary assets that are still referenced by an image node
+  // write binary assets that are still referenced by an image node.
+  // One copy of the bytes is hashed and, in this realm, handed to JSZip.
+  // A cross-realm JSZip (the reader tests inject Node's) still gets base64.
   const usedAssets = new Set(nodes.filter(n => n.type === "image" && n.src).map(n => n.src));
+  const direct = await zipTakesTypedArrays();
   for (const [path, bytes] of Object.entries(assetBytes)) {
     if (!usedAssets.has(path)) continue;
-    const view = (bytes && bytes.buffer) ? new Uint8Array(bytes.buffer, bytes.byteOffset || 0, bytes.byteLength) : new Uint8Array(bytes);
-    // base64 is a plain string -> accepted by JSZip in any realm, and lets us hash uniformly
-    let bin = "";
-    for (let i = 0; i < view.length; i++) bin += String.fromCharCode(view[i]);
-    const b64 = btoa(bin);
-    zip.file(path, b64, { base64: true });
-    // hash from a same-realm byte array so crypto.subtle accepts it everywhere
-    const hb = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) hb[i] = bin.charCodeAt(i);
-    parts[path] = await sha256strOrBytes(hb);
+    const raw = bytesInThisRealm(bytes);
+    parts[path] = await sha256hex(raw);
+    if (direct) zip.file(path, raw);
+    else zip.file(path, uint8ToBase64(raw), { base64: true });
   }
 
   const manifest = {

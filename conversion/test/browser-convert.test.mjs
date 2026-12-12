@@ -12,8 +12,9 @@ import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
 import { TextEncoder, TextDecoder } from "node:util";
 import { webcrypto } from "node:crypto";
-import { JSDOM, VirtualConsole } from "jsdom";
+import { JSDOM } from "jsdom";
 import JSZipNode from "jszip";
+import { bootReader as bootReaderDom } from "../../reader/test/boot-reader.mjs";
 import mammoth from "mammoth";
 
 import { markdownToModel } from "../browser/markdown.mjs";
@@ -646,35 +647,11 @@ const document_size = (doc, p) => doc.styles.typeScale[p.style].size;
 // Reader wiring + committed bundle (jsdom)
 // ---------------------------------------------------------------------------
 
-const cssShim = { escape: (s) => String(s).replace(/[^a-zA-Z0-9_\u00A0-\uFFFF-]/g, (c) => "\\" + c) };
-
-async function bootReader(extra = "", beforeScripts = () => {}) {
-  const html = readFileSync(join(root, "reader/index.html"), "utf8");
-  const inline = html.match(/<script>([\s\S]*?)<\/script>/)[1]
-    .replace(/\/\/ ---- try to auto-load[\s\S]*$/, "")
-    + "\nwindow.__t = { packConvertedModel, convertToFxd, loadFxd, canConvertInBrowser, openFile, getDoc: () => DOC };" + extra;
-  const domHtml = html.replace(/<script>[\s\S]*?<\/script>/, "").replace(/<script src="[^"]*"><\/script>/g, "");
-  const errors = [];
-  const vc = new VirtualConsole();
-  vc.on("jsdomError", (e) => errors.push(e.message));
-  const dom = new JSDOM(domHtml, {
-    runScripts: "dangerously", virtualConsole: vc,
-    beforeParse(window) {
-      window.JSZip = JSZipNode;
-      window.TextEncoder = TextEncoder;
-      window.TextDecoder = TextDecoder;
-      window.requestAnimationFrame = (cb) => { cb(0); return 0; };
-      window.CSS = cssShim;
-      Object.defineProperty(window.HTMLImageElement.prototype, "complete", { get: () => true, configurable: true });
-      try { Object.defineProperty(window, "crypto", { value: webcrypto, configurable: true }); } catch {}
-      let i = 0; window.URL.createObjectURL = () => `blob:fake/${i++}`; window.URL.revokeObjectURL = () => {};
-      beforeScripts(window);
-    },
+function bootReader(extra = "", beforeParse) {
+  return bootReaderDom({
+    extra: "\nwindow.__t = { packConvertedModel, convertToFxd, loadFxd, canConvertInBrowser, openFile, getDoc: () => DOC };" + extra,
+    beforeParse,
   });
-  const s = dom.window.document.createElement("script");
-  s.textContent = inline;
-  dom.window.document.body.appendChild(s);
-  return { window: dom.window, errors };
 }
 
 const fakeFile = (name, data) => ({
