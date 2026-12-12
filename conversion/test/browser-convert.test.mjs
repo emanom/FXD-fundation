@@ -19,7 +19,7 @@ import mammoth from "mammoth";
 import { markdownToModel } from "../browser/markdown.mjs";
 import { htmlToModel } from "../browser/html.mjs";
 import { docxToModel, promoteHeadings, levelFromNumbered, isCoverCandidate } from "../browser/docx.mjs";
-import { pdfToModel, fragmentsFromTextContent, clampRasterScale } from "../browser/pdf.mjs";
+import { pdfToModel, fragmentsFromTextContent, clampRasterScale, rasterDpiForPages } from "../browser/pdf.mjs";
 import { dominantTextColor } from "../pdf-layout-core.mjs";
 import { pandocIdentifier, decodeDataUri, tableFromGrid } from "../browser/model.mjs";
 import { modelToFxd } from "../browser/pack-node.mjs";
@@ -313,6 +313,55 @@ test("docx: Word code blocks, inline code and strikethrough survive; style-name 
   }
 });
 
+/** Minimal hand-built .docx (no Pandoc): body is raw WordprocessingML. */
+async function handDocx(bodyXml, { comments = "" } = {}) {
+  const z = new JSZipNode();
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+  z.file("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>${comments ? '<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>' : ""}</Types>`);
+  z.file("_rels/.rels", '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+  z.file("word/_rels/document.xml.rels", `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>${comments ? '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>' : ""}</Relationships>`);
+  z.file("word/styles.xml", `<?xml version="1.0" encoding="UTF-8"?><w:styles ${W}></w:styles>`);
+  if (comments) z.file("word/comments.xml", `<?xml version="1.0" encoding="UTF-8"?><w:comments ${W}>${comments}</w:comments>`);
+  z.file("word/document.xml", `<?xml version="1.0" encoding="UTF-8"?><w:document ${W} xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"><w:body>${bodyXml}</w:body></w:document>`);
+  return z.generateAsync({ type: "uint8array" });
+}
+
+test("docx: run colour and underline survive (mammoth alone drops colour)", async () => {
+  const body = '<w:p><w:r><w:t xml:space="preserve">Plain text that is long enough to stay a body paragraph rather than a title. </w:t></w:r><w:r><w:rPr><w:b/><w:color w:val="C00000"/></w:rPr><w:t>red bold</w:t></w:r><w:r><w:rPr><w:u w:val="single"/></w:rPr><w:t xml:space="preserve"> under</w:t></w:r><w:r><w:rPr><w:color w:val="000000"/></w:rPr><w:t xml:space="preserve"> black</w:t></w:r></w:p>';
+  const model = await docxToModel(await handDocx(body), { mammoth, DOMParser, JSZip: JSZipNode, filename: "c.docx" });
+  const { document } = await roundTrip(model);
+  const runs = document.nodes.find((n) => n.type === "paragraph").content;
+  const red = runs.find((r) => r.text === "red bold");
+  assert.ok(red, JSON.stringify(runs));
+  assert.equal(red.color, "#c00000");
+  assert.ok(red.weight >= 600 || red.bold, "bold kept alongside colour");
+  assert.ok(runs.some((r) => r.text.includes("under") && r.underline));
+  assert.ok(runs.filter((r) => r.color).length === 1, "explicit black and plain text carry no colour");
+  // without JSZip the file still converts, just without colour
+  const plain = await docxToModel(await handDocx(body), { mammoth, DOMParser, filename: "c.docx" });
+  assert.ok(!(await roundTrip(plain)).document.nodes.find((n) => n.type === "paragraph").content.some((r) => r.color));
+});
+
+test("docx: comments become a Comments section; tracked changes read as accepted; text boxes are kept", async () => {
+  const body = [
+    '<w:p><w:commentRangeStart w:id="0"/><w:r><w:t>Commented text</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r></w:p>',
+    '<w:p><w:r><w:t xml:space="preserve">Kept </w:t></w:r><w:ins w:id="1" w:author="A"><w:r><w:t>inserted</w:t></w:r></w:ins><w:del w:id="2" w:author="A"><w:r><w:delText xml:space="preserve"> removed</w:delText></w:r></w:del></w:p>',
+    '<w:p><w:r><w:pict><w:txbxContent><w:p><w:r><w:t>Inside a text box</w:t></w:r></w:p></w:txbxContent></w:pict></w:r></w:p>',
+  ].join("");
+  const comments = '<w:comment w:id="0" w:author="Jane Doe" w:initials="JD"><w:p><w:r><w:t>Please check this.</w:t></w:r></w:p></w:comment>';
+  const model = await docxToModel(await handDocx(body, { comments }), { mammoth, DOMParser, JSZip: JSZipNode, filename: "c.docx" });
+  const { document } = await roundTrip(model);
+  const texts = document.nodes.map((n) => (n.content ? n.content.map((r) => r.text).join("") : n.text || ""));
+  assert.ok(texts.some((t) => /^Commented text\[JD1\]$/.test(t)), JSON.stringify(texts));
+  const h = document.nodes.findIndex((n) => n.type === "heading" && /^Comments$/.test(n.content.map((r) => r.text).join("")));
+  assert.ok(h > 0, "Comments heading");
+  assert.match(texts[h + 1], /\[JD1\]\s+Please check this\./);
+  assert.ok(!texts.join("\n").includes("↑"), "no back-link arrow");
+  assert.ok(texts.includes("Kept inserted"), JSON.stringify(texts));
+  assert.ok(!texts.join("\n").includes("removed"));
+  assert.ok(texts.includes("Inside a text box"));
+});
+
 test("docx: images become assets and bad files fail clearly", { skip: !pandocOk && "pandoc not installed" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "fxd-bdocx-img-"));
   try {
@@ -333,16 +382,18 @@ test("docx: images become assets and bad files fail clearly", { skip: !pandocOk 
 // PDF
 // ---------------------------------------------------------------------------
 
-function makePdfBytes(lines) {
-  // lines: [{ font:"F1"|"F2", size, x, y, text }]
-  const stream = lines.map((l) => `BT /${l.font} ${l.size} Tf ${l.x} ${l.y} Td (${l.text}) Tj ET`).join("\n") + "\n";
+function makePdfBytes(lines, { pages = 1 } = {}) {
+  // lines: [{ font:"F1"|"F2", size, x, y, text, rot?: 90|270 }]  (rot: clockwise degrees on the page)
+  const tm = (l) => (l.rot === 90 ? `0 -1 1 0 ${l.x} ${l.y} Tm` : l.rot === 270 ? `0 1 -1 0 ${l.x} ${l.y} Tm` : `1 0 0 1 ${l.x} ${l.y} Tm`);
+  const stream = lines.map((l) => `BT /${l.font} ${l.size} Tf ${tm(l)} (${l.text}) Tj ET`).join("\n") + "\n";
+  const pageObjs = Array.from({ length: pages }, (_, i) => `${6 + i} 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 3 0 R /Resources<< /Font<< /F1 4 0 R /F2 5 0 R >> >> >>endobj\n`);
   const objs = [
     "1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n",
-    "2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n",
-    "3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources<< /Font<< /F1 5 0 R /F2 6 0 R >> >> >>endobj\n",
-    `4 0 obj<< /Length ${Buffer.byteLength(stream)} >>stream\n${stream}endstream\nendobj\n`,
-    "5 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj\n",
-    "6 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>endobj\n",
+    `2 0 obj<< /Type /Pages /Kids [${pageObjs.map((_, i) => `${6 + i} 0 R`).join(" ")}] /Count ${pages} >>endobj\n`,
+    `3 0 obj<< /Length ${Buffer.byteLength(stream)} >>stream\n${stream}endstream\nendobj\n`,
+    "4 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj\n",
+    "5 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>endobj\n",
+    ...pageObjs,
   ];
   let body = "%PDF-1.4\n";
   const off = [0];
@@ -393,28 +444,31 @@ test("pdf: facsimile model has page rasters, positioned editable text and valid 
   assert.equal(title.provenance.generatedBy, "pdfjs");
 });
 
-test("pdf: fragmentsFromTextContent merges words, adds spaces, skips rotated text, applies links", () => {
+test("pdf: fragmentsFromTextContent merges words, adds spaces, keeps quarter-turn text, applies links", () => {
   const viewport = { transform: [1, 0, 0, -1, 0, 792], width: 612, height: 792 };
   const content = {
     styles: { f1: { fontFamily: "sans-serif", ascent: 0.9, descent: -0.2 } },
     items: [
       { str: "Hello", transform: [12, 0, 0, 12, 72, 700], width: 30, fontName: "f1" },
       { str: "World", transform: [12, 0, 0, 12, 106, 700], width: 32, fontName: "f1" }, // 4pt gap, no space glyph
-      { str: "rot", transform: [0, 12, -12, 0, 300, 400], width: 20, fontName: "f1" }, // rotated 90deg
+      { str: "rot", transform: [0, 12, -12, 0, 300, 400], width: 20, fontName: "f1" }, // rotated 90deg (counter-clockwise)
       { str: "   ", transform: [12, 0, 0, 12, 200, 600], width: 10, fontName: "f1" }, // whitespace only
       { str: "\ufb01nal", transform: [12, 0, 0, 12, 72, 650], width: 30, fontName: "f1" }, // ligature
     ],
   };
   const frags = fragmentsFromTextContent(content, viewport, { links: [{ url: "http://x.y", rect: [80, 80, 200, 100] }] });
-  assert.equal(frags.length, 2);
+  assert.equal(frags.length, 3);
   assert.equal(frags[0].runs[0].text, "Hello World");
   assert.equal(frags[0].x, 72);
   assert.equal(frags[0].font.size, 12);
   assert.equal(frags[0].y, 792 - 700 - 0.9 * 12, "top = baseline - ascent");
-  assert.equal(frags[1].runs[0].text, "final");
+  // text rotated a quarter turn is kept, in its own frame, marked with its rotation
+  assert.equal(frags[1].rot, 270, "reads bottom-to-top");
+  assert.equal(frags[1].runs[0].text, "rot");
+  assert.equal(frags[2].runs[0].text, "final");
   // link rect is in viewport coords (top-left origin); the first fragment sits inside it
   assert.equal(frags[0].runs[0].href, "http://x.y");
-  assert.equal(frags[1].runs[0].href, null);
+  assert.equal(frags[2].runs[0].href, null);
 });
 
 function makePixels(w, h, bg = [255, 255, 255]) {
@@ -478,6 +532,78 @@ test("pdf: huge pages are rasterised below the canvas pixel budget", () => {
   assert.ok(s < 150 / 72);
   assert.ok(2384 * s * 3370 * s <= 16_000_000 * 1.001);
   assert.equal(clampRasterScale(150 / 72, 612, 792), 150 / 72, "normal pages keep 150 dpi");
+});
+
+test("pdf: quarter-turn rotated text becomes an editable rotated paragraph", async () => {
+  const model = await pdfToModel(makePdfBytes([
+    { font: "F1", size: 12, x: 72, y: 700, text: "Horizontal text" },
+    { font: "F1", size: 10, x: 40, y: 300, text: "Sideways label going up", rot: 270 },
+    { font: "F2", size: 10, x: 560, y: 600, text: "Reading downwards", rot: 90 },
+  ]), { pdfjs, filename: "r.pdf", renderPage: async () => PNG_1x1 });
+  const { document } = await roundTrip(model);
+  const paras = document.nodes.filter((n) => n.type === "paragraph");
+  assert.equal(paras.length, 3);
+  const [h, up, down] = paras;
+  assert.equal(h.pdf.rot, undefined);
+  assert.equal(up.pdf.rot, 270);
+  assert.equal(textOf(up.content), "Sideways label going up");
+  // the box is the on-page footprint: tall and narrow, left of the text origin line
+  assert.ok(up.placement.h > up.placement.w * 5, JSON.stringify(up.placement));
+  assert.ok(up.placement.x < 40 && up.placement.x + up.placement.w > 40, "glyphs rise to the left of the baseline at x=40");
+  assert.ok(Math.abs(up.placement.y + up.placement.h - (792 - 300)) < 2, "text starts at the bottom (y=792-300) and reads upwards");
+  // its line geometry is in the rotated frame: one long line, as wide as the box is tall
+  assert.equal(up.pdf.lines.length, 1);
+  assert.ok(Math.abs(up.pdf.lines[0].w - up.placement.h) < 1.5);
+  assert.equal(down.pdf.rot, 90);
+  assert.equal(textOf(down.content), "Reading downwards");
+  assert.ok(down.placement.x < 560 && down.placement.x + down.placement.w > 560, "glyphs rise to the right of the baseline at x=560");
+  assert.ok(Math.abs(down.placement.y - (792 - 600)) < 2, "starts at the top (y=792-600) and reads downwards");
+  assert.ok(new Set(paras.map((p) => p.pdf.para)).size === 3, "paragraph keys stay unique");
+  assert.equal(up.pdf.generic, undefined, "sans fonts need no generic hint");
+});
+
+test("pdf: serif/monospace fallbacks from the font flags are kept as a hint", () => {
+  const viewport = { transform: [1, 0, 0, -1, 0, 792], width: 612, height: 792 };
+  const content = {
+    styles: { a: { fontFamily: "serif" }, b: { fontFamily: "monospace" }, c: { fontFamily: "sans-serif" } },
+    items: [
+      { str: "Serif", transform: [12, 0, 0, 12, 72, 700], width: 30, fontName: "a" },
+      { str: "Mono", transform: [12, 0, 0, 12, 72, 600], width: 30, fontName: "b" },
+      { str: "Sans", transform: [12, 0, 0, 12, 72, 500], width: 30, fontName: "c" },
+    ],
+  };
+  const frags = fragmentsFromTextContent(content, viewport, { getFont: (id) => ({ name: { a: "ABCDEF+Gandhi", b: "XYZ+Whatever", c: "Plain" }[id] }) });
+  assert.deepEqual(frags.map((f) => f.font.generic), ["serif", "monospace", "sans-serif"]);
+});
+
+test("pdf: long documents get a lower raster resolution; runaway imports are cut off with a note", async () => {
+  assert.equal(rasterDpiForPages(10), 150);
+  assert.equal(rasterDpiForPages(100), 120);
+  assert.equal(rasterDpiForPages(250), 96);
+  assert.equal(rasterDpiForPages(900), 72);
+
+  const scales = [];
+  const renderPage = async (_page, scale) => { scales.push(scale); return PNG_1x1; };
+  const lines = [{ font: "F1", size: 12, x: 72, y: 700, text: "Page text" }];
+
+  const long = await pdfToModel(makePdfBytes(lines, { pages: 50 }), { pdfjs, renderPage });
+  assert.equal(long.document.meta.import.dpi, 120);
+  assert.ok(scales.every((s) => Math.abs(s - 120 / 72) < 1e-9));
+  assert.ok(long.warnings.some((w) => /120 dpi/.test(w)), JSON.stringify(long.warnings));
+
+  const capped = await pdfToModel(makePdfBytes(lines, { pages: 6 }), { pdfjs, renderPage, maxPages: 4 });
+  assert.equal(capped.document.meta.import.pages, 4);
+  assert.equal(capped.document.nodes.filter((n) => n.type === "image").length, 4);
+  assert.ok(capped.warnings.some((w) => /only the first 4/.test(w)), JSON.stringify(capped.warnings));
+  await roundTrip(capped);
+
+  const big = new Uint8Array(2000);
+  const heavy = await pdfToModel(makePdfBytes(lines, { pages: 5 }), { pdfjs, renderPage: async () => big, maxBytes: 3000 });
+  assert.equal(heavy.document.meta.import.pages, 2, "stops once the page images reach the byte budget");
+  assert.ok(heavy.warnings.some((w) => /stopped after page 2 of 5/.test(w)), JSON.stringify(heavy.warnings));
+
+  const jpg = await pdfToModel(makePdfBytes(lines), { pdfjs, renderPage: async () => ({ png: PNG_1x1, ext: "jpg" }) });
+  assert.ok(Object.keys((await roundTrip(jpg)).assets).some((k) => k.endsWith(".jpg")), "renderers may return JPEG pages");
 });
 
 test("pdf: image-only page gets a raster but no text layer; broken PDFs fail clearly", async () => {

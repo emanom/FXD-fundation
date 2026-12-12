@@ -12,6 +12,10 @@ sample-rich.fxd
 writer/test-fixture.fxd
 northwind_advisory_fy25_annual_review (1).fxd
 
+# Stray manual-test exports in the repo root
+/northwind_*.fxd
+/test_doc_*.fxd
+
 # Haskell build artifacts
 pandoc-fxd/dist-newstyle/
 *.hi

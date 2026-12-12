@@ -2954,8 +2954,12 @@ const PDF_FONT_STACKS = [
   [/cambria/i, ["Cambria", "Caladea"], "serif"],
   [/verdana|tahoma|trebuchet|segoe/i, [], "sans-serif"],
 ];
-/** CSS font-family for a PDF font name such as "ABCDEF+TimesNewRomanPS-BoldMT". */
-function pdfFontFamily(name) {
+/**
+ * CSS font-family for a PDF font name such as "ABCDEF+TimesNewRomanPS-BoldMT". `hint` is the
+ * generic family the PDF's font flags imply ("serif" / "monospace"); it decides the fallback
+ * when the name itself is not recognised.
+ */
+function pdfFontFamily(name, hint) {
   const raw = String(name || "").replace(/["';]/g, "").replace(/^[A-Z]{6}\+/, "").trim();
   const base = raw
     .replace(/[-,]?(Bold|Italic|Oblique|Regular|Roman|Medium|Light|Semibold|Black)+(MT)?$/i, "")
@@ -2971,17 +2975,75 @@ function pdfFontFamily(name) {
   generic = generic
     || (/mono|courier|consolas|menlo/i.test(raw) ? "monospace"
       : /times|serif|georgia|garamond|palatino|minion|cambria|book/i.test(raw) && !/sans/i.test(raw) ? "serif"
+      : /^(serif|monospace)$/.test(hint || "") ? hint
       : "sans-serif");
   return [...new Set([...names, ...stack, generic])].join(", ");
 }
 function pdfFontCss(n, pxPerPt) {
   const st = DOC?.styles?.typeScale?.[n.style] || {};
-  return `font-size:${(st.size || 11) * pxPerPt}px;font-family:${esc(pdfFontFamily(st.family))};`;
+  const ls = pdfLetterSpacingPt(n);
+  return `font-size:${(st.size || 11) * pxPerPt}px;font-family:${esc(pdfFontFamily(st.family, n.pdf?.generic))};`
+    + (ls ? `letter-spacing:${ls * pxPerPt}px;` : "");
+}
+/** Quarter-turn rotation of a PDF paragraph's text (90: top-to-bottom, 270: bottom-to-top), or 0. */
+function pdfRot(n) {
+  const r = n?.pdf?.rot;
+  return r === 90 || r === 270 ? r : 0;
+}
+/** Size (pt) of the box the lines are laid out in: rotated text is laid out turned a quarter. */
+function pdfFrame(n) {
+  const p = n.placement;
+  return pdfRot(n) ? { w: p.h, h: p.w } : { w: p.w, h: p.h };
+}
+/** Wrap laid-out lines in a box rotated about the centre of the paragraph's patch box. */
+function pdfRotWrap(n, k, unit, inner) {
+  const rot = pdfRot(n);
+  if (!rot) return inner;
+  const p = n.placement, f = pdfFrame(n);
+  return `<div class="pdf-rot" style="position:absolute;left:${(p.w - f.w) / 2 * k}${unit};top:${(p.h - f.h) / 2 * k}${unit};width:${f.w * k}${unit};height:${f.h * k}${unit};transform:rotate(${rot}deg);transform-origin:50% 50%">${inner}</div>`;
+}
+// Substitute fonts are never exactly as wide as the original, so edited text drifts and wraps
+// differently. Measure the widest original line in the substitute font and spread the
+// difference over its letters (letter-spacing, in points).
+const PDF_LS_CACHE = new WeakMap();
+let PDF_MEASURE_CTX;
+function pdfLetterSpacingPt(n) {
+  if (PDF_LS_CACHE.has(n)) return PDF_LS_CACHE.get(n);
+  let ls = 0;
+  try {
+    const lines = n.pdf?.lines;
+    if (Array.isArray(lines) && lines.length) {
+      if (PDF_MEASURE_CTX === undefined) {
+        const c = typeof document !== "undefined" && document.createElement("canvas");
+        PDF_MEASURE_CTX = (c && c.getContext && c.getContext("2d")) || null;
+      }
+      const ctx = PDF_MEASURE_CTX;
+      const st = DOC?.styles?.typeScale?.[n.style] || {};
+      const size = st.size || 11;
+      const family = pdfFontFamily(st.family, n.pdf?.generic);
+      const line = lines.reduce((a, b) => (b.w > a.w ? b : a));
+      const text = plain(line.runs);
+      if (ctx && text.length >= 6 && line.w > 0) {
+        let width = 0;
+        for (const r of line.runs) {
+          const t = r.type === "text" || r.type === "link" ? r.text : "";
+          if (!t) continue;
+          ctx.font = `${r.italic ? "italic " : ""}${r.weight >= 600 ? "700 " : "400 "}${size}px ${family}`;
+          width += ctx.measureText(t).width;
+        }
+        const raw = width > 0 ? (line.w - width) / text.length : 0;
+        const lim = size * 0.12;
+        if (Math.abs(raw) > size * 0.01 && Number.isFinite(raw)) ls = Math.max(-lim, Math.min(lim, raw));
+      }
+    }
+  } catch { ls = 0; }
+  PDF_LS_CACHE.set(n, ls);
+  return ls;
 }
 /** Original line geometry of a PDF paragraph (legacy single-line nodes get one line). */
 function pdfParaLines(n) {
   if (Array.isArray(n.pdf?.lines) && n.pdf.lines.length) return n.pdf.lines;
-  const p = n.placement;
+  const p = pdfFrame(n);
   return [{ x: 0, y: 0, w: p.w, h: p.h, sep: "", runs: n.content }];
 }
 function pdfLinesPlain(lines) { return lines.map(l => (l.sep || "") + plain(l.runs)).join(""); }
@@ -2991,7 +3053,7 @@ function pdfIsEdited(n) {
 }
 /** Geometry (points) of the live, editable paragraph block inside its patch box. */
 function pdfEditLayout(n) {
-  const p = n.placement, lines = pdfParaLines(n);
+  const p = pdfFrame(n), lines = pdfParaLines(n);
   const multi = lines.length > 1;
   const align = n.pdf.align || "left";
   const pitch = multi
@@ -3011,11 +3073,11 @@ function renderPdfTextItem(n, pxPerPt, lifted = false) {
   const font = pdfFontCss(n, pxPerPt);
   let html;
   if (!live) {
-    html = pdfParaLines(n).map(l =>
+    html = pdfRotWrap(n, pxPerPt, "px", pdfParaLines(n).map(l =>
       `<div class="pdf-line" style="left:${l.x * pxPerPt}px;top:${l.y * pxPerPt}px;width:${l.w * pxPerPt}px;height:${l.h * pxPerPt}px;line-height:${l.h * pxPerPt}px;${font}">${renderRuns(l.runs)}</div>`
-    ).join("");
+    ).join(""));
   } else {
-    const L = pdfEditLayout(n), p = n.placement;
+    const L = pdfEditLayout(n), p = pdfFrame(n);
     let pos;
     if (L.multi) {
       pos = `left:${L.left * pxPerPt}px;top:0;width:${L.width * pxPerPt}px;white-space:pre-wrap;`;
@@ -3026,7 +3088,7 @@ function renderPdfTextItem(n, pxPerPt, lifted = false) {
     } else {
       pos = `left:0;top:0;min-width:100%;width:max-content;`;
     }
-    html = `<div class="pdf-line is-edited" style="${pos}min-height:${p.h * pxPerPt}px;line-height:${L.pitch * pxPerPt}px;text-align:${L.align};${font}"${editable(n)}>${renderRuns(n.content)}</div>`;
+    html = pdfRotWrap(n, pxPerPt, "px", `<div class="pdf-line is-edited" style="${pos}min-height:${p.h * pxPerPt}px;line-height:${L.pitch * pxPerPt}px;text-align:${L.align};${font}"${editable(n)}>${renderRuns(n.content)}</div>`);
   }
   return { html, edited: live, bg, lifted: lifted && !edited };
 }
@@ -3109,6 +3171,7 @@ function pdfCaretFromPoint(item, node, x, y) {
   }
   // no text under the pointer (gap between lines): pick the nearest line by position
   const lines = pdfParaLines(node);
+  if (pdfRot(node)) return { idx: lines.length - 1, off: plain(lines[lines.length - 1].runs).length };
   const rect = item.getBoundingClientRect();
   const k = rect.width && node.placement.w ? rect.width / node.placement.w : 0;
   if (!k) return { idx: lines.length - 1, off: plain(lines[lines.length - 1].runs).length };
@@ -3199,11 +3262,14 @@ function fitPdfLines() {
   stage.querySelectorAll(".pdf-line:not(.is-edited)").forEach(el => {
     el.style.transform = "";
     if (!document.createRange) return;
-    const boxW = el.getBoundingClientRect().width;
+    const turned = !!(el.closest && el.closest(".pdf-rot")); // a quarter turn swaps width and height
+    const boxR = el.getBoundingClientRect();
+    const boxW = turned ? boxR.height : boxR.width;
     const range = document.createRange();
     range.selectNodeContents(el);
     if (typeof range.getBoundingClientRect !== "function") return;
-    const textW = range.getBoundingClientRect().width;
+    const textR = range.getBoundingClientRect();
+    const textW = turned ? textR.height : textR.width;
     if (!boxW || !textW) return;
     const r = boxW / textW;
     if (r > 0.4 && r < 2.5 && Math.abs(r - 1) > 0.005) el.style.transform = `scaleX(${r})`;
@@ -6675,7 +6741,8 @@ function placedPagesToHTML(forPrint) {
         // layer; edited ones patch the original ink and carry the new wrapped text
         const st = DOC?.styles?.typeScale?.[n.style] || {};
         const size = st.size || 11;
-        const font = `font-family:${pdfFontFamily(st.family)};font-size:${size}pt;`;
+        const ls = pdfLetterSpacingPt(n);
+        const font = `font-family:${pdfFontFamily(st.family, n.pdf?.generic)};font-size:${size}pt;${ls ? `letter-spacing:${ls}pt;` : ""}`;
         let inner;
         let patch = "";
         if (pdfIsEdited(n)) {
@@ -6683,11 +6750,11 @@ function placedPagesToHTML(forPrint) {
           const bg = n.pdf.bg || "#fff";
           patch = `background:${bg};box-shadow:0 0 0 1px ${bg};overflow:visible;`;
           const wrap = L.multi ? "pre-wrap" : "pre";
-          inner = `<div style="position:absolute;left:${L.left}pt;top:0;width:${L.width}pt;min-height:${b.h}pt;${font}line-height:${L.pitch}pt;white-space:${wrap};text-align:${L.align};color:#000">${runsToHTML(n.content)}</div>`;
+          inner = pdfRotWrap(n, 1, "pt", `<div style="position:absolute;left:${L.left}pt;top:0;width:${L.width}pt;min-height:${pdfFrame(n).h}pt;${font}line-height:${L.pitch}pt;white-space:${wrap};text-align:${L.align};color:#000">${runsToHTML(n.content)}</div>`);
         } else {
-          inner = pdfParaLines(n).map(l =>
+          inner = pdfRotWrap(n, 1, "pt", pdfParaLines(n).map(l =>
             `<div style="position:absolute;left:${l.x}pt;top:${l.y}pt;width:${l.w}pt;height:${l.h}pt;${font}line-height:${l.h}pt;white-space:pre;color:transparent">${runsToHTML(l.runs)}</div>`
-          ).join("");
+          ).join(""));
         }
         return `<div class="fxd-grid-item" style="left:${b.x}pt;top:${b.y}pt;width:${b.w}pt;${h}${patch}">${inner}</div>`;
       }

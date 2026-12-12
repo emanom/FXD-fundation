@@ -14,8 +14,10 @@
 //                pure grouping code (pdf-layout-core.mjs) turns fragments into paragraphs.
 //
 // Known gaps vs Poppler: pdf.js does not expose text colour, so it is sampled from the rendered
-// page pixels (dominantTextColor); bold/italic come from the font name/flags; rotated and
-// vertical text is kept in the raster but not offered for editing.
+// page pixels (dominantTextColor); bold/italic come from the font name/flags. Text rotated by
+// exactly a quarter turn (axis labels, margin stamps) is laid out in its own rotated frame and
+// stored with pdf.rot (clockwise degrees, 90 or 270); diagonal text and vertical (CJK) writing
+// modes stay in the raster, uneditable.
 
 import { ModelBuilder, plainText } from "./model.mjs";
 import {
@@ -23,6 +25,22 @@ import {
 } from "../pdf-layout-core.mjs";
 
 export const PDF_RASTER_DPI = 150;
+
+/**
+ * Import budget. The whole document is held in memory (page PNGs, then the packed zip), so long
+ * PDFs are rasterised at a lower resolution and a runaway import is cut off with a warning rather
+ * than taking the tab down.
+ */
+export const PDF_MAX_PAGES = 500;
+export const PDF_MAX_BYTES = 250 * 1024 * 1024;
+
+/** Raster resolution for a document of `pages` pages (150 dpi up to 40 pages, down to 72 dpi). */
+export function rasterDpiForPages(pages) {
+  if (pages <= 40) return PDF_RASTER_DPI;
+  if (pages <= 120) return 120;
+  if (pages <= 300) return 96;
+  return 72;
+}
 
 /** 2D affine multiply, pdf.js convention: result = m1 x m2. */
 function mul(m1, m2) {
@@ -50,8 +68,12 @@ export function describeFont(fontId, styles, getFont) {
   const name = String(font?.name || font?.loadedName || "");
   const css = styles?.[fontId]?.fontFamily || "sans-serif";
   const family = name ? cleanFontFamily(name) : css;
+  // pdf.js derives a generic fallback (serif / sans-serif / monospace) from the font flags;
+  // it decides the substitute when the font's own name means nothing to the reader.
+  const g = String(css).split(",").pop().trim().toLowerCase();
   return {
     family: family || css,
+    generic: g === "serif" || g === "monospace" ? g : "sans-serif",
     bold: !!(font?.bold) || BOLD_RE.test(name),
     italic: !!(font?.italic) || ITALIC_RE.test(name),
     ascent: styles?.[fontId]?.ascent,
@@ -59,9 +81,18 @@ export function describeFont(fontId, styles, getFont) {
   };
 }
 
+/** Frame (text-aligned) rect -> page rect, for a quarter-turn rotated frame on a W x H page. */
+export function frameRectToPage(rot, r, W, H) {
+  if (rot === 270) return { x: r.y, y: H - (r.x + r.w), w: r.h, h: r.w };
+  if (rot === 90) return { x: W - (r.y + r.h), y: r.x, w: r.h, h: r.w };
+  return { x: r.x, y: r.y, w: r.w, h: r.h };
+}
+
 /**
  * Convert one page's pdf.js text content into line-fragment objects (points, origin
- * top-left) accepted by buildLines().
+ * top-left) accepted by buildLines(). Fragments of quarter-turn rotated text carry `rot`
+ * (90: reads top-to-bottom, 270: reads bottom-to-top) and are expressed in that text's own frame
+ * (x along the text, y down the glyphs' height), see frameRectToPage().
  *
  * @param {{ items: object[], styles: object }} content   page.getTextContent() result
  * @param {{ transform:number[], width:number, height:number }} viewport  scale-1 viewport
@@ -74,6 +105,7 @@ export function fragmentsFromTextContent(content, viewport, env = {}) {
   const frags = [];
   let prev = null; // last open fragment, for merging consecutive items on one baseline
 
+  const W = viewport.width, H = viewport.height;
   const linkAt = (x, y, w, h) => {
     const cx = x + w / 2, cy = y + h / 2;
     for (const l of env.links || []) {
@@ -87,21 +119,28 @@ export function fragmentsFromTextContent(content, viewport, env = {}) {
     if (content.styles?.[item.fontName]?.vertical) { prev = null; continue; }
     const tx = mul(viewport.transform, item.transform);
     const size = Math.hypot(tx[2], tx[3]);
-    // skip rotated text (it stays visible in the raster)
-    if (!size || Math.abs(tx[1]) > 0.05 * Math.abs(tx[0])) { prev = null; continue; }
+    if (!size) { prev = null; continue; }
+    let rot = 0;
+    if (Math.abs(tx[1]) > 0.05 * Math.abs(tx[0])) {
+      // only exact quarter turns are editable; diagonal text stays visible in the raster
+      if (Math.abs(tx[0]) > 0.05 * Math.abs(tx[1])) { prev = null; continue; }
+      rot = tx[1] < 0 ? 270 : 90;
+    }
     const f = describeFont(item.fontName, content.styles, env.getFont);
     const ascent = typeof f.ascent === "number" && f.ascent > 0 ? f.ascent : 0.89;
     const descent = typeof f.descent === "number" && f.descent < 0 ? f.descent : -0.21;
-    const x = tx[4];
-    const baseline = tx[5];
+    const x = rot === 270 ? H - tx[5] : rot === 90 ? tx[5] : tx[4];
+    const baseline = rot === 270 ? tx[4] : rot === 90 ? W - tx[4] : tx[5];
     const w = Math.abs(item.width) || size * 0.5 * item.str.length;
     const y = baseline - ascent * size;
     const h = (ascent - descent) * size;
-    const href = linkAt(x, y, w, h);
+    const pg = frameRectToPage(rot, { x, y, w, h }, W, H);
+    const href = linkAt(pg.x, pg.y, pg.w, pg.h);
     // whitespace-only items carry no ink: they take the colour of their neighbour
-    const color = env.sampleColor && item.str.trim() ? env.sampleColor(x, y, w, h) : null;
+    const color = env.sampleColor && item.str.trim() ? env.sampleColor(pg.x, pg.y, pg.w, pg.h) : null;
 
     const mergeable = prev
+      && prev.rot === rot
       && Math.abs(prev.baseline - baseline) <= 0.5
       && Math.abs(prev.size - size) <= 0.1
       && prev.fontKey === `${f.family}|${f.bold}|${f.italic}`
@@ -120,9 +159,9 @@ export function fragmentsFromTextContent(content, viewport, env = {}) {
     }
 
     prev = {
-      x, y, w, h, size, baseline, text: item.str, href,
+      x, y, w, h, size, baseline, rot, text: item.str, href,
       fontKey: `${f.family}|${f.bold}|${f.italic}`,
-      font: { size, family: f.family, color: "#000000" },
+      font: { size, family: f.family, generic: f.generic, color: "#000000" },
       color,
       bold: f.bold, italic: f.italic,
     };
@@ -140,8 +179,8 @@ export function fragmentsFromTextContent(content, viewport, env = {}) {
     const x = fr.x + lead * spaceW;
     const w = Math.max(1, fr.w - (lead + trail) * spaceW);
     out.push({
-      x, y: fr.y, w, h: fr.h,
-      font: { size: fr.font.size, family: fr.font.family, color: fr.color || fr.font.color },
+      x, y: fr.y, w, h: fr.h, rot: fr.rot,
+      font: { size: fr.font.size, family: fr.font.family, generic: fr.font.generic, color: fr.color || fr.font.color },
       runs: [{ text: text.replace(/[\ufb00-\ufb06]/g, (c) => LIGATURES[c] || c).replace(/\u00a0/g, " "), bold: fr.bold, italic: fr.italic, href: fr.href }],
     });
   }
@@ -151,6 +190,29 @@ export function fragmentsFromTextContent(content, viewport, env = {}) {
 const LIGATURES = {
   "\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl", "\ufb05": "st", "\ufb06": "st",
 };
+
+/**
+ * Group a page's fragments into paragraph blocks. Rotated text is grouped within its own
+ * frame, then each block is mapped back to a page-space box; `block.lines` stay in frame space.
+ * @returns {Array<{ rot:number, box:{x:number,y:number,w:number,h:number}, block:object }>}
+ */
+export function pageBlocks(frags, W, H) {
+  const out = [];
+  for (const rot of [0, 270, 90]) {
+    const group = frags.filter((f) => (f.rot || 0) === rot);
+    if (!group.length) continue;
+    const lines = buildLines(group);
+    assignAlignment(lines, rot ? H : W);
+    assignParagraphs(lines);
+    for (const block of groupParagraphs(lines)) {
+      const box = frameRectToPage(rot, block, W, H);
+      out.push({ rot, block, box: { x: round2(box.x), y: round2(box.y), w: round2(box.w), h: round2(box.h) } });
+    }
+  }
+  return out;
+}
+
+const JPEG_THRESHOLD_BYTES = 1_500_000;
 
 /** Largest canvas (in pixels) we render a page into; Safari refuses canvases above ~16.7M. */
 export const MAX_RASTER_PIXELS = 16_000_000;
@@ -178,14 +240,22 @@ export async function renderPageWithPixels(page, scale) {
   const blob = await new Promise((resolve, reject) => {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("canvas.toBlob failed"))), "image/png");
   });
-  const png = new Uint8Array(await blob.arrayBuffer());
+  let png = new Uint8Array(await blob.arrayBuffer());
+  let ext = "png";
   let pixels = null;
   try {
     const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
     pixels = { data: img.data, width: img.width, height: img.height };
   } catch { /* colours stay default */ }
+  // photo-heavy pages compress far better as JPEG; text pages stay lossless PNG
+  if (png.length > JPEG_THRESHOLD_BYTES) {
+    try {
+      const jb = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.88));
+      if (jb && jb.size < png.length * 0.6) { png = new Uint8Array(await jb.arrayBuffer()); ext = "jpg"; }
+    } catch { /* keep the PNG */ }
+  }
   canvas.width = canvas.height = 0; // release the bitmap
-  return { png, pixels };
+  return { png, pixels, ext };
 }
 
 /** PNG-only rasteriser (kept for callers that do not need colours). */
@@ -210,7 +280,10 @@ function viewportRect(viewport, rect) {
  * @param {{
  *   pdfjs?: object,                         pdf.js module (defaults to globalThis.pdfjsLib)
  *   filename?: string,
- *   renderPage?: (page:object, scale:number) => Promise<Uint8Array>,  defaults to canvas PNG
+ *   renderPage?: (page:object, scale:number) => Promise<Uint8Array|{png:Uint8Array,pixels?:object,ext?:string}>,
+ *   maxPages?: number,    stop importing after this many pages (default PDF_MAX_PAGES)
+ *   maxBytes?: number,    stop once the page images add up to this many bytes (default PDF_MAX_BYTES)
+ *   dpi?: number,         raster resolution (default: by page count, see rasterDpiForPages)
  *   onProgress?: (done:number, total:number) => void,
  * }} [opts]
  */
@@ -246,9 +319,19 @@ export async function pdfToModel(data, opts = {}) {
       page: { width: pageW, height: pageH, unit: "pt", margins: { top: 0, right: 0, bottom: 0, left: 0 } },
     });
 
-    const scale = PDF_RASTER_DPI / 72;
+    const maxPages = Math.max(1, opts.maxPages || PDF_MAX_PAGES);
+    const maxBytes = opts.maxBytes || PDF_MAX_BYTES;
+    const dpi = opts.dpi || rasterDpiForPages(Math.min(total, maxPages));
+    const scale = dpi / 72;
     const pageText = [];
+    const notes = [];
+    let imageBytes = 0;
+    let imported = 0;
     for (let n = 1; n <= total; n++) {
+      if (n > maxPages) {
+        notes.push(`This PDF has ${total} pages; only the first ${maxPages} were imported.`);
+        break;
+      }
       const page = n === 1 ? first : await pdf.getPage(n);
       const viewport = page.getViewport({ scale: 1 });
 
@@ -256,7 +339,9 @@ export async function pdfToModel(data, opts = {}) {
       const rendered = await renderPage(page, scale);
       const png = ArrayBuffer.isView(rendered) ? rendered : rendered.png;
       const pixels = ArrayBuffer.isView(rendered) ? null : rendered.pixels || null;
-      const src = await b.asset(png, "png");
+      const ext = ArrayBuffer.isView(rendered) ? "png" : rendered.ext || "png";
+      imageBytes += png.length;
+      const src = await b.asset(png, ext);
       b.image(src, `Page ${n}`, {
         placement: { mode: "fixed", page: n - 1, x: 0, y: 0, w: pageW, h: pageH },
         provenance: { generatedBy: "pdfjs", source: sourceName },
@@ -280,19 +365,23 @@ export async function pdfToModel(data, opts = {}) {
         ? (x, y, w, h) => dominantTextColor(pixels, { x: x * k, y: y * k, w: w * k, h: h * k })
         : null;
       const frags = fragmentsFromTextContent(content, viewport, { getFont, links, sampleColor });
-      const lines = buildLines(frags);
-      assignAlignment(lines, viewport.width);
-      assignParagraphs(lines);
-      pageText.push({ number: n, lines });
+      const blocks = pageBlocks(frags, viewport.width, viewport.height);
+      pageText.push({ number: n, blocks });
 
       page.cleanup?.();
+      imported = n;
       opts.onProgress?.(n, total);
+      if (imageBytes > maxBytes && n < total) {
+        notes.push(`This PDF is very large: stopped after page ${n} of ${total} to keep memory in check.`);
+        break;
+      }
     }
+    if (dpi < PDF_RASTER_DPI) notes.push(`Long document: pages are shown at ${dpi} dpi to keep memory in check.`);
 
-    const hasText = pageText.some((p) => p.lines.length);
+    const hasText = pageText.some((p) => p.blocks.length);
     b.opts.meta = {
       import: {
-        kind: "pdf-facsimile", pages: total, source: sourceName, dpi: PDF_RASTER_DPI,
+        kind: "pdf-facsimile", pages: imported, source: sourceName, dpi,
         ...(hasText ? { layout: "positioned-text" } : {}),
       },
     };
@@ -311,15 +400,17 @@ export async function pdfToModel(data, opts = {}) {
       };
       for (const page of pageText) {
         const pageIndex = page.number - 1;
-        for (const block of groupParagraphs(page.lines)) {
+        for (const { rot, box, block } of page.blocks) {
           b.push({
             type: "paragraph",
             content: block.runs,
             style: styleFor(block.font),
-            placement: { mode: "fixed", page: pageIndex, x: block.x, y: block.y, w: block.w, h: block.h },
+            placement: { mode: "fixed", page: pageIndex, x: box.x, y: box.y, w: box.w, h: box.h },
             provenance: { generatedBy: "pdfjs", source: sourceName },
             pdf: {
-              para: `${pageIndex}.${block.para}`,
+              para: `${pageIndex}.${rot ? `r${rot}.` : ""}${block.para}`,
+              ...(rot ? { rot } : {}),
+              ...(block.font.generic && block.font.generic !== "sans-serif" ? { generic: block.font.generic } : {}),
               ...(block.align ? { align: block.align } : {}),
               lines: block.lines,
             },
@@ -329,9 +420,9 @@ export async function pdfToModel(data, opts = {}) {
     }
 
     const model = b.build({ title, language: meta?.info?.Language || "en" });
-    if (!hasText) {
-      model.warnings = ["No selectable text was found (scanned or image-only PDF). The pages are shown as images; text cannot be edited."];
-    }
+    const warnings = [...notes];
+    if (!hasText) warnings.unshift("No selectable text was found (scanned or image-only PDF). The pages are shown as images; text cannot be edited.");
+    if (warnings.length) model.warnings = warnings;
     return model;
   } finally {
     try { await pdf.destroy(); } catch { /* ignore */ }

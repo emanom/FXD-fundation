@@ -10,7 +10,7 @@ readers to produce `.fxd`; FXD adds typed tables, enforced IDs, content-addresse
 and SHA-256 integrity on top.
 
 ```bash
-npm test                  # 217 tests across all JS modules
+npm test                  # 223 tests across all JS modules
 npm run build:reader-libs # rebuild reader/fxd-convert.js + reader/vendor/ (in-browser converters)
 npm run app               # desktop app (Electron; see app/README.md)
 npm run validate          # validate sample against schema
@@ -122,16 +122,39 @@ faster over `http://`.
 **PDF fidelity vs Poppler:** pdf.js does not expose text colour, so the browser path samples it
 from the rendered page pixels (per text item; light-on-dark text works, near-black is kept as
 plain black). Colour is per pdf.js text item, so two colours inside one item become one run
-(the item's dominant colour). Bold/italic are inferred from font names/flags; rotated or
-vertical text is not editable (it stays in the page raster). The page image is always the
-faithful rendering; pages above ~16 megapixels at 150 dpi (posters) are rasterised at a lower
-scale to stay within browser canvas limits. Scanned (image-only) PDFs open as images with a
-note that there is no text layer.
+(the item's dominant colour). Bold/italic are inferred from font names/flags.
+
+Text turned by exactly a quarter (axis labels, margin stamps, "CONFIDENTIAL" bands) is imported
+as editable too: the paragraph's lines are laid out in a frame turned 90° or 270° and the node
+carries `pdf.rot` (clockwise degrees; 90 reads top-to-bottom, 270 bottom-to-top). `placement` is
+the on-page footprint; the line geometry is in the turned frame. Diagonal text (watermarks) and
+vertical writing modes stay in the raster. The Poppler/API path does not produce rotated
+paragraphs.
+
+Fonts are substitutes, chosen from the PDF's font name and, when the name means nothing to the
+reader, from the serif/monospace flag pdf.js reports (`pdf.generic`). Edited text is also
+letter-spaced so a substitute font matches the original line width. Embedding the PDF's own
+fonts is deliberately not done: PDF fonts are usually subsets (any newly typed glyph would be
+missing) and their licences often forbid re-distribution.
+
+The page image is always the faithful rendering. Limits on import size, since the whole
+document is held in browser memory: pages above ~16 megapixels are rasterised at a lower scale;
+long documents use a lower resolution (150 dpi up to 40 pages, then 120, 96 and 72 dpi from
+120 / 300 pages); photo-heavy pages are stored as JPEG; and an import stops, with a note, after
+500 pages or once the page images reach ~250 MB. Scanned (image-only) PDFs open as images with
+a note that there is no text layer. OCR is not built in: a usable engine (Tesseract WASM plus
+language data) is 10+ MB, heavy to run in a tab and needs a decision on language packs and
+hosting. The place to add one is `pdfToModel` (`renderPage` already hands back the page pixels).
 
 **Word (.docx) in the browser** keeps code blocks (Word "Source Code" / "Code" / "Preformatted
 Text" paragraph styles) and inline code ("Verbatim Char" / "Code Char" / "HTML Code"), underline
-and strikethrough. Mammoth warnings that are not actionable ("Unrecognised paragraph style")
-are dropped; the rest (e.g. unsupported image types) are shown after the file opens.
+and strikethrough. Run colour is kept (mammoth drops it, so runs are tagged with a synthetic
+character style before mammoth runs; needs `JSZip`, which the reader already loads). Comments are
+appended as a "Comments" section with `[JD1]` tags at the commented text; tracked changes read
+as accepted (insertions kept, deletions dropped); text boxes are kept as paragraphs. Mammoth
+warnings that are not actionable ("Unrecognised paragraph style") are dropped; the rest (e.g.
+unsupported image types) are shown after the file opens. Not carried over: headers/footers,
+equations, text highlighting, theme (non-RGB) colours and comment author/date.
 Conversion notes (scanned PDF, Word warnings) appear in the "Converted and opened" toast, and
 opening a second file while one is still converting is refused instead of racing it.
 
@@ -484,12 +507,13 @@ is no longer laid out a second time and list items split across pages like parag
 
 **PDF fidelity**
 - The page image is faithful; the editable text on top is approximate: fonts are substituted
-  (common names such as Arial/Helvetica/Times/Courier map to sensible stacks), so edited lines
-  can look different from the original.
+  (not embedded, see above), so edited lines can look somewhat different from the original.
 - Text colour is sampled from the page raster; a single colour per pdf.js text item, and text
   over photos or gradients can pick up the wrong colour.
-- Rotated or vertical text is not editable. There is no OCR, so scanned PDFs have no editable
-  text (the reader says so when it opens one).
+- Quarter-turn rotated text is editable; diagonal text and vertical (CJK) writing modes are not.
+- No OCR (parked, see above): scanned PDFs have no editable text, and the reader says so.
+- Very long PDFs are imported at a reduced resolution and cut off at 500 pages / ~250 MB of page
+  images (with a note); there is no streaming or lazy per-page import yet.
 
 **Other**
 - Page view does not yet paint from cached layout boxes.
@@ -515,12 +539,12 @@ is no longer laid out a second time and list items split across pages like parag
 | `layout/` | 17 |
 | `writer/` | 19 (includes `index-derive`) |
 | `editor/` | 17 |
-| `reader/` (incl. `pdf-edit`) | 80 |
+| `reader/` (incl. `pdf-edit`) | 81 |
 | `reader/` parity (inlined engine/layout vs `engine/`, `layout/`) | 3 |
 | `pandoc/` (JS) | 12 |
 | `conversion/` (Pandoc/Poppler API) | 12 |
-| `conversion/browser` (in-browser converters, reader wiring, bundle) | 32 |
+| `conversion/browser` (in-browser converters, reader wiring, bundle) | 37 |
 | `app/` (desktop file-open and node-shim helpers) | 4 |
-| **Total (JS)** | **217** |
+| **Total (JS)** | **223** |
 
 Haskell `pandoc-fxd`: `cd pandoc-fxd && cabal test` (12 round-trip tests; requires corpus).

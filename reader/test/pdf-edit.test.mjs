@@ -10,7 +10,10 @@ import { TextEncoder, TextDecoder } from "node:util";
 import { webcrypto } from "node:crypto";
 import { JSDOM, VirtualConsole } from "jsdom";
 import JSZipNode from "jszip";
+import { createRequire } from "node:module";
 import { convertFileToFxdAsync, hasCommand } from "../../conversion/convert.mjs";
+import { pdfToModel } from "../../conversion/browser/pdf.mjs";
+import { modelToFxd } from "../../conversion/browser/pack-node.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -48,7 +51,7 @@ async function bootWith(buffer) {
   const scriptBody = html.match(/<script>([\s\S]*?)<\/script>/)[1]
     .replace(/\/\/ ---- try to auto-load[\s\S]*$/, "")
     + "\nwindow.__loadFxd=loadFxd;window.__setEditing=setEditing;window.__packFxd=packFxd;window.__DOC=()=>DOC;window.__setView=v=>{VIEW=v;render();};window.__undo=()=>$('#fmtUndo').click();window.__addBlock=addBlock;window.__lift=liftPdfParagraph;"
-      + "window.__t={pdfFontFamily,shapeBBox,hitTestShapes,applyAffine,findFreeSpot,newOccupancy,occupyRect,gridGeometry,placedBoundsPt,shapeGroupIdx,sel:()=>DRAW_SEL,pop:()=>DRAW_POP,setTool:t=>{DRAW_TOOL=t;},drawActive:()=>DRAW_ACTIVE};";
+      + "window.__t={toHTML,pdfFontFamily,pdfLetterSpacingPt,shapeBBox,hitTestShapes,applyAffine,findFreeSpot,newOccupancy,occupyRect,gridGeometry,placedBoundsPt,shapeGroupIdx,sel:()=>DRAW_SEL,pop:()=>DRAW_POP,setTool:t=>{DRAW_TOOL=t;},drawActive:()=>DRAW_ACTIVE};";
   const domHtml = html.replace(/<script>[\s\S]*?<\/script>/, "");
   const vc = new VirtualConsole();
   const dom = new JSDOM(domHtml, {
@@ -367,5 +370,62 @@ test("pdf font names map to readable CSS stacks with the right generic family", 
   assert.ok(f("Georgia").endsWith(", serif"));
   assert.match(f("ComicSansMS"), /^"Comic Sans MS", /);
   assert.equal(f(""), "sans-serif");
+  // the PDF's own serif/monospace flag decides when the name is meaningless
+  assert.equal(f("Gandhi", "serif"), '"Gandhi", serif');
+  assert.equal(f("Zorp", "monospace"), '"Zorp", monospace');
+  assert.equal(f("Oxygen", "serif"), '"Oxygen", serif', "hint beats the sans default");
+  assert.ok(f("ArialMT", "serif").endsWith(", sans-serif"), "a recognised name beats the hint");
   assert.ok(!/[;']/.test(f("Evil';}body{x:y")), "no CSS injection through font names");
+});
+
+// ---- quarter-turn rotated PDF text (browser conversion path, no Poppler) ----
+const pdfjs = (() => { const log = console.log, warn = console.warn; console.log = console.warn = () => {}; try { return createRequire(import.meta.url)("pdfjs-dist/legacy/build/pdf.js"); } finally { console.log = log; console.warn = warn; } })();
+const PNG_1x1 = new Uint8Array(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
+
+function rotatedPdfBytes() {
+  const stream = "BT /F1 12 Tf 1 0 0 1 72 700 Tm (Normal heading) Tj ET\nBT /F1 10 Tf 0 1 -1 0 40 300 Tm (Axis label going up) Tj ET\nBT /F1 10 Tf 0 -1 1 0 560 600 Tm (Stamp reading down) Tj ET\n";
+  const objs = [
+    "1 0 obj<< /Type /Catalog /Pages 2 0 R >>endobj\n",
+    "2 0 obj<< /Type /Pages /Kids [3 0 R] /Count 1 >>endobj\n",
+    "3 0 obj<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources<< /Font<< /F1 5 0 R >> >> >>endobj\n",
+    `4 0 obj<< /Length ${Buffer.byteLength(stream)} >>stream\n${stream}endstream\nendobj\n`,
+    "5 0 obj<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>endobj\n",
+  ];
+  let body = "%PDF-1.4\n"; const off = [0];
+  for (const o of objs) { off.push(Buffer.byteLength(body)); body += o; }
+  const xs = Buffer.byteLength(body);
+  let xref = `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n`;
+  for (let i = 1; i <= objs.length; i++) xref += `${String(off[i]).padStart(10, "0")} 00000 n \n`;
+  body += xref + `trailer<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xs}\n%%EOF\n`;
+  return new Uint8Array(Buffer.from(body));
+}
+
+test("rotated PDF text renders in a turned frame, lifts for editing, and exports rotated", async () => {
+  const model = await pdfToModel(rotatedPdfBytes(), { pdfjs, filename: "rot.pdf", renderPage: async () => PNG_1x1 });
+  const { window, d } = await bootWith(await modelToFxd(model));
+  const nodes = window.__DOC().nodes.filter((n) => n.pdf);
+  const up = nodes.find((n) => n.pdf.rot === 270), down = nodes.find((n) => n.pdf.rot === 90);
+  assert.ok(up && down, "both rotated paragraphs imported");
+
+  const wrapOf = (n) => d.querySelector(`[data-grid-id="${n.id}"] .pdf-rot`);
+  const upWrap = wrapOf(up);
+  assert.ok(upWrap, "rotated frame rendered");
+  assert.match(upWrap.getAttribute("style"), /rotate\(270deg\)/);
+  assert.match(wrapOf(down).getAttribute("style"), /rotate\(90deg\)/);
+  // the frame is the box turned a quarter: as wide as the box is tall
+  const px = (re) => parseFloat(upWrap.getAttribute("style").match(re)[1]);
+  const scale = parseFloat(d.querySelector(`[data-grid-id="${up.id}"]`).style.width) / up.placement.w;
+  assert.ok(Math.abs(px(/[; ]width:([\d.]+)px/) - up.placement.h * scale) < 0.5);
+  assert.ok(Math.abs(px(/[; ]height:([\d.]+)px/) - up.placement.w * scale) < 0.5);
+  assert.equal(d.querySelectorAll(`[data-grid-id="${nodes.find((n) => !n.pdf.rot).id}"] .pdf-rot`).length, 0, "horizontal text is not wrapped");
+
+  window.__setEditing(true);
+  await tick();
+  const item = d.querySelector(`[data-grid-id="${up.id}"]`);
+  const lifted = window.__lift(item, 3);
+  assert.ok(lifted.querySelector(".pdf-rot .pdf-line.is-edited[contenteditable]"), "lifted block stays inside the rotated frame");
+
+  const html = window.__t.toHTML({ forPrint: true });
+  assert.match(html, /transform:rotate\(270deg\)/);
+  assert.match(html, /transform:rotate\(90deg\)/);
 });
