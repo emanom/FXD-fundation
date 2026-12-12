@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-rsK97am2M06Fxmb0f9GCgQvqCwuJXinUmlbr/11P1BQ='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-zAH1PN3GrgjlFrS4Lg6gKzb/VXtiDVvHwkd+jCOayE0='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -1122,6 +1122,11 @@
     font: inherit; font-size: 13px; cursor: pointer; color: var(--ink);
   }
   .sign-pop button:hover { background: #f2f4f6; }
+  .sign-pop .ctx-label {
+    font-size: 11px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase;
+    color: var(--ink-soft); padding: 6px 10px 2px; pointer-events: none;
+  }
+  .sign-pop .sep { height: 1px; background: #e6e9ec; margin: 4px 6px; }
   .ink-pad-modal {
     position: fixed; inset: 0; z-index: 120; background: #00000055; display: flex; align-items: center; justify-content: center;
   }
@@ -1385,6 +1390,18 @@
   <button type="button" data-form-add="checkbox" role="menuitem">Checkbox</button>
   <button type="button" data-form-add="choice" role="menuitem">Dropdown</button>
 </div>
+<div class="sign-pop" id="pageCtxMenu" hidden role="menu" aria-label="Page context menu">
+  <div class="ctx-label" id="pageCtxFormLabel">Add form field</div>
+  <button type="button" data-ctx="form-text" class="ctx-pdf-only" role="menuitem">Text field</button>
+  <button type="button" data-ctx="form-checkbox" class="ctx-pdf-only" role="menuitem">Checkbox</button>
+  <button type="button" data-ctx="form-choice" class="ctx-pdf-only" role="menuitem">Dropdown</button>
+  <div class="sep ctx-pdf-only" id="pageCtxFormSep"></div>
+  <button type="button" data-ctx="paragraph" role="menuitem">Text</button>
+  <button type="button" data-ctx="drawing" role="menuitem">Drawing</button>
+  <div class="sep ctx-form-only" hidden></div>
+  <button type="button" data-ctx="edit-form" class="ctx-form-only" hidden role="menuitem">Rename field…</button>
+  <button type="button" data-ctx="delete-form" class="ctx-form-only" hidden role="menuitem">Delete field</button>
+</div>
 <div class="ink-pad-modal" id="inkPadModal" hidden>
   <div class="ink-pad-dialog" role="dialog" aria-modal="true" aria-labelledby="inkPadTitle">
     <h3 id="inkPadTitle">Draw your signature</h3>
@@ -1489,13 +1506,13 @@
   <button data-add="form-choice" class="add-pdf-only" hidden>Dropdown</button>
 </div>
 <div class="grid-add-menu" id="gridAddMenu" hidden>
+  <button data-grid-add="form-text" class="grid-add-pdf-only" hidden>Text field</button>
+  <button data-grid-add="form-checkbox" class="grid-add-pdf-only" hidden>Checkbox</button>
+  <button data-grid-add="form-choice" class="grid-add-pdf-only" hidden>Dropdown</button>
   <button data-grid-add="paragraph">Text</button>
   <button data-grid-add="heading">Heading</button>
   <button data-grid-add="list">List</button>
   <button data-grid-add="drawing">Drawing</button>
-  <button data-grid-add="form-text" class="grid-add-pdf-only" hidden>Text field</button>
-  <button data-grid-add="form-checkbox" class="grid-add-pdf-only" hidden>Checkbox</button>
-  <button data-grid-add="form-choice" class="grid-add-pdf-only" hidden>Dropdown</button>
 </div>
 <div class="tablemenu" id="tableMenu" hidden>
   <button data-act="add-row-above">Add row above</button>
@@ -5114,6 +5131,75 @@ stage.addEventListener("mousedown", e => {
   }
   openGridAddMenuAt(e, page);
 });
+
+// Right-click context menu: add form fields (and text/drawing) at the pointer.
+let PAGE_CTX = null; // { page, x, y, formId? }
+function hidePageCtxMenu() {
+  const m = $("#pageCtxMenu");
+  if (m) m.hidden = true;
+  PAGE_CTX = null;
+}
+function showPageCtxMenu(clientX, clientY, opts = {}) {
+  const m = $("#pageCtxMenu");
+  if (!m) return;
+  const pdf = isPdfFacsimile();
+  const onForm = !!opts.formId;
+  m.querySelectorAll(".ctx-pdf-only").forEach(el => { el.hidden = !pdf || onForm; });
+  m.querySelectorAll(".ctx-form-only").forEach(el => { el.hidden = !onForm; });
+  const formLabel = $("#pageCtxFormLabel");
+  if (formLabel) formLabel.hidden = !pdf || onForm;
+  hideGridAddMenu();
+  hideSignPop();
+  hideFormPop();
+  m.hidden = false;
+  const w = Math.min(200, window.innerWidth - 16);
+  m.style.left = Math.max(8, Math.min(clientX, window.innerWidth - w - 8)) + "px";
+  m.style.top = Math.max(8, Math.min(clientY, window.innerHeight - 220)) + "px";
+}
+stage.addEventListener("contextmenu", e => {
+  if (!EDITING || VIEW !== "page" || !DOC) return;
+  const page = e.target.closest(".page");
+  if (!page) return;
+  if (e.target.closest(".fmtbar, #gridAddMenu, #addMenu, #signPop, #formPop, #inkPadModal, .draw-toolbar-float")) return;
+  e.preventDefault();
+  const formItem = e.target.closest(".pdf-form-item");
+  if (formItem) {
+    PAGE_CTX = { formId: formItem.dataset.gridId };
+    showPageCtxMenu(e.clientX, e.clientY, { formId: formItem.dataset.gridId });
+    return;
+  }
+  const pt = pagePt(page, e.clientX, e.clientY);
+  PAGE_CTX = { page: pageIndexOf(page), x: pt.x, y: pt.y };
+  showPageCtxMenu(e.clientX, e.clientY);
+}, { capture: true });
+$("#pageCtxMenu")?.addEventListener("click", e => {
+  const btn = e.target.closest("[data-ctx]");
+  if (!btn || !PAGE_CTX) return;
+  e.stopPropagation();
+  const act = btn.dataset.ctx;
+  const ctx = PAGE_CTX;
+  hidePageCtxMenu();
+  if (act === "edit-form" && ctx.formId) { editPdfFormMeta(ctx.formId); return; }
+  if (act === "delete-form" && ctx.formId) { deleteGridNode(ctx.formId); return; }
+  if (String(act).startsWith("form-")) {
+    gridAddFormAt(act.slice(5), ctx.page, { x: ctx.x, y: ctx.y });
+    return;
+  }
+  if (act === "drawing") {
+    if (isPdfFacsimile()) gridAddElementFree("drawing", ctx.page, { x: ctx.x, y: ctx.y });
+    else addBlock("drawing", flowAnchorAtPagePoint(ctx.page, { x: ctx.x, y: ctx.y }));
+    return;
+  }
+  if (act === "paragraph") {
+    if (isPdfFacsimile()) gridAddElementAt("paragraph", ctx.page, { x: ctx.x, y: ctx.y });
+    else addBlock("paragraph", flowAnchorAtPagePoint(ctx.page, { x: ctx.x, y: ctx.y }));
+  }
+});
+document.addEventListener("mousedown", e => {
+  if (e.target.closest("#pageCtxMenu")) return;
+  hidePageCtxMenu();
+});
+
 stage.addEventListener("dblclick", e => {
   if (!EDITING || VIEW !== "page" || !DOC) return;
   const activeDraw = e.target.closest(".flow-draw.is-drawing, .grid-item.is-drawing");
@@ -7272,7 +7358,7 @@ function syncEditHint() {
   const hint = $("#editHint");
   if (!hint) return;
   if (DOC && isPdfFacsimile()) {
-    hint.textContent = "Editing PDF — use Form to add a text field, checkbox, or dropdown; Sign to place a signature; Redact to black out text. Or click empty page space. Save burns changes into the page image.";
+    hint.textContent = "Editing PDF — Form (toolbar) or right-click the page to add a text field, checkbox, or dropdown. Sign / Redact as needed. Save burns changes into the page image.";
   } else {
     hint.textContent = "Editing — click any text to change it, or click empty page space to place text or a drawing anywhere on the grid. Click a drawing to edit it. Double-click blank page space to start or stop editing. Save when done.";
   }
