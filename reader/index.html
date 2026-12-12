@@ -358,6 +358,9 @@
     background: var(--chrome-2); color: #cdd2d8; font-size: 12px; padding: 8px 16px;
     border-radius: 20px; border: 1px solid var(--chrome-line); display: none; z-index: 50; }
   body.editing .edit-hint { display: block; }
+  .recover-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 18px; background: #2b3a2f; color: #e6efe8; font-size: 13px; border-bottom: 1px solid var(--chrome-line); }
+  .recover-bar[hidden] { display: none; }
+  .recover-bar .recover-msg { flex: 1 1 260px; }
   .saved-toast { position: fixed; top: 64px; left: 50%; transform: translateX(-50%);
     background: var(--signal); color: var(--chrome); font-size: 13px; font-weight: 600;
     padding: 9px 18px; border-radius: var(--radius); z-index: 60; opacity: 0;
@@ -1232,6 +1235,7 @@
 
   <input type="file" id="file" accept=".fxd,.zip,.md,.markdown,.html,.htm,.docx,.tex,.latex,.rst,.org,.odt,.epub,.txt,.pdf" hidden>
 </header>
+<div class="recover-bar" id="recoverBar" role="region" aria-label="Recover unsaved changes" hidden></div>
 
 <div class="fmtbar" id="fmtbar" hidden>
   <div class="fmtbar-inner">
@@ -1348,7 +1352,7 @@
   </main>
 </div>
 <div class="edit-hint" id="editHint">Editing — click any text to change it, or click empty page space to place text or a drawing anywhere on the grid. Click a drawing to edit it. Double-click blank page space to start or stop editing. Save when done.</div>
-<div class="saved-toast" id="savedToast">Saved</div>
+<div class="saved-toast" id="savedToast" role="status" aria-live="polite">Saved</div>
 <div class="addmenu" id="addMenu" hidden>
   <button data-add="heading">Heading</button>
   <button data-add="paragraph">Paragraph</button>
@@ -1741,7 +1745,7 @@ function restore(snap) {
   DOC.nodes = s.nodes; DATASETS = s.datasets; DOC.meta = s.meta;
   if (s.page !== undefined) DOC.page = s.page;
 }
-function pushUndo() { CACHED_LAYOUT = null; undoStack.push(snapshot()); if (undoStack.length > 200) undoStack.shift(); redoStack.length = 0; updateHistoryButtons(); }
+function pushUndo() { scheduleDraft(); CACHED_LAYOUT = null; undoStack.push(snapshot()); if (undoStack.length > 200) undoStack.shift(); redoStack.length = 0; updateHistoryButtons(); }
 function updateHistoryButtons() {
   const noUndo = undoStack.length === 0, noRedo = redoStack.length === 0;
   const fu = $("#fmtUndo"), fr = $("#fmtRedo");
@@ -1941,6 +1945,7 @@ function finishDocumentLoad() {
   reindex();
   renderSidebar();
   render();
+  markClean();
 }
 
 const RECENT_MAX = 5;
@@ -2025,6 +2030,125 @@ async function getRecentBuffer(id) {
     return null;
   }
 }
+// ---- unsaved-work protection: dirty tracking, auto-saved drafts, recovery ----
+// A draft is a full .fxd of the open document kept in this browser's IndexedDB (never uploaded)
+// a couple of seconds after each change. It is deleted when the document is saved, or when the
+// user discards it. It is NOT baked: it can still contain text you replaced in a PDF, which is what
+// lets undo survive a recovery. Save is what makes an edit permanent.
+const DRAFT_DELAY_MS = 2500;
+const DRAFT_MAX_BYTES = 100 * 1024 * 1024;
+const DRAFT_MAX_AGE_MS = 30 * 24 * 3600 * 1000;
+let CLEAN_SNAP = null, DIRTY = false, DRAFT_TIMER = 0, DRAFT_BUSY = false, DRAFT_AGAIN = false, DRAFT_WARNED = false;
+let DOC_KEY = null; // file name the open document came from; keys its draft
+let draftDbPromise = null;
+
+const docKey = () => DOC_KEY || `doc:${DOC?.meta?.title || "untitled"}`;
+function markClean() { CLEAN_SNAP = DOC ? snapshot() : null; DIRTY = false; }
+function checkDirty() {
+  DIRTY = !!(DOC && DOC_READY && CLEAN_SNAP !== null && snapshot() !== CLEAN_SNAP);
+  return DIRTY;
+}
+function draftDb() {
+  if (!draftDbPromise) {
+    draftDbPromise = new Promise((resolve, reject) => {
+      if (typeof indexedDB === "undefined") return reject(new Error("IndexedDB is unavailable"));
+      const req = indexedDB.open("fxd-drafts", 1);
+      req.onupgradeneeded = () => req.result.createObjectStore("drafts", { keyPath: "key" });
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    draftDbPromise.catch(() => { draftDbPromise = null; });
+  }
+  return draftDbPromise;
+}
+async function draftStore(mode) { return (await draftDb()).transaction("drafts", mode).objectStore("drafts"); }
+const putDraft = async row => idbRequest((await draftStore("readwrite")).put(row));
+const getDraft = async key => idbRequest((await draftStore("readonly")).get(key));
+const deleteDraft = async key => idbRequest((await draftStore("readwrite")).delete(key));
+const listDrafts = async () => idbRequest((await draftStore("readonly")).getAll());
+
+function scheduleDraft() {
+  if (!DOC_READY) return;
+  clearTimeout(DRAFT_TIMER);
+  DRAFT_TIMER = setTimeout(saveDraftNow, DRAFT_DELAY_MS);
+}
+async function saveDraftNow() {
+  clearTimeout(DRAFT_TIMER);
+  if (!DOC || !DOC_READY) return;
+  if (DRAFT_BUSY) { DRAFT_AGAIN = true; return; }
+  DRAFT_BUSY = true;
+  const key = docKey();
+  try {
+    if (!checkDirty()) { await deleteDraft(key).catch(() => {}); return; }
+    const blob = await packFxd(null);
+    if (blob.size > DRAFT_MAX_BYTES) {
+      if (!DRAFT_WARNED) { DRAFT_WARNED = true; showToast("This document is too large to auto-save. Save it as a file to keep your changes.", 6000); }
+      return;
+    }
+    await putDraft({ key, name: DOC_KEY || DOC.meta?.title || "Untitled", title: DOC.meta?.title || "", savedAt: Date.now(), size: blob.size, buffer: await blob.arrayBuffer() });
+  } catch (e) {
+    if (!DRAFT_WARNED) { DRAFT_WARNED = true; showToast(`Auto-save is not available (${e && e.name === "QuotaExceededError" ? "browser storage is full" : e && e.message || e}). Save the file to keep your changes.`, 7000); }
+  } finally {
+    DRAFT_BUSY = false;
+    if (DRAFT_AGAIN) { DRAFT_AGAIN = false; scheduleDraft(); }
+  }
+}
+function confirmDiscardChanges() {
+  return !checkDirty() || confirm("This document has unsaved changes. Open something else and discard them?\n\n(An auto-saved copy stays available to recover on your next visit.)");
+}
+document.addEventListener("input", scheduleDraft, true);
+document.addEventListener("focusout", () => setTimeout(scheduleDraft, 0), true);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") saveDraftNow(); });
+window.addEventListener("pagehide", () => { saveDraftNow(); });
+window.addEventListener("beforeunload", e => {
+  if (!checkDirty()) return;
+  e.preventDefault();
+  e.returnValue = "";
+});
+
+async function offerRecovery() {
+  const bar = $("#recoverBar");
+  if (!bar) return;
+  let drafts = [];
+  try { drafts = await listDrafts(); } catch { return; }
+  const now = Date.now();
+  for (const d of drafts) if (now - d.savedAt > DRAFT_MAX_AGE_MS) deleteDraft(d.key).catch(() => {});
+  drafts = drafts.filter(d => now - d.savedAt <= DRAFT_MAX_AGE_MS && d.key !== (DIRTY ? docKey() : null))
+    .sort((a, b) => b.savedAt - a.savedAt);
+  if (!drafts.length) { bar.hidden = true; bar.textContent = ""; return; }
+  const d = drafts[0];
+  bar.textContent = "";
+  const msg = document.createElement("span");
+  msg.className = "recover-msg";
+  msg.textContent = `Unsaved changes to "${d.title || d.name}" were auto-saved ${formatRecentTime(d.savedAt).toLowerCase()}${drafts.length > 1 ? ` (${drafts.length - 1} more)` : ""}.`;
+  const restore = document.createElement("button");
+  restore.type = "button"; restore.className = "iconbtn"; restore.textContent = "Restore";
+  const discard = document.createElement("button");
+  discard.type = "button"; discard.className = "iconbtn"; discard.textContent = "Discard";
+  bar.append(msg, restore, discard);
+  bar.hidden = false;
+  restore.addEventListener("click", async () => {
+    if (!confirmDiscardChanges()) return;
+    const row = await getDraft(d.key).catch(() => null);
+    if (!row) { await offerRecovery(); return; }
+    try {
+      INTEGRITY_OVERRIDE = false;
+      const ok = await loadFxd(row.buffer);
+      if (!ok) return;
+      DOC_KEY = d.key.startsWith("doc:") ? null : d.key;
+      CLEAN_SNAP = ""; // not saved yet: counts as unsaved until Save
+      DIRTY = true;
+      showToast("Restored your unsaved changes", 2500);
+      await offerRecovery();
+    } catch (e) { showToast(e.message || "Could not restore the draft", 5000); }
+  });
+  discard.addEventListener("click", async () => {
+    if (!confirm(`Discard the auto-saved changes to "${d.title || d.name}"? This cannot be undone.`)) return;
+    await deleteDraft(d.key).catch(() => {});
+    await offerRecovery();
+  });
+}
+
 async function renderRecentMenu() {
   const panel = $("#recentMenuPanel");
   if (!panel) return;
@@ -2194,6 +2318,7 @@ async function openFile(file) {
     showToast("Still opening the previous file — try again in a moment.", 3000);
     return;
   }
+  if (!confirmDiscardChanges()) { $("#file").value = ""; return; }
   OPENING_FILE = Date.now();
   recentMenuSuppressed = true;
   hideRecentMenu();
@@ -2217,6 +2342,7 @@ async function openFile(file) {
         ? `Converted and opened — ${notes[0]}${notes.length > 1 ? ` (+${notes.length - 1} more)` : ""}`
         : "Converted and opened", notes.length ? 8000 : 2000);
     }
+    DOC_KEY = file.name;
     if (LAST_FXD_BUFFER) await addRecentDoc(file.name, LAST_FXD_BUFFER);
   } catch (e) {
     $("#savedToast").classList.remove("show");
@@ -2235,6 +2361,7 @@ async function openFile(file) {
 
 async function loadFxd(buffer, opts = {}) {
   LAST_FXD_BUFFER = buffer;
+  DOC_KEY = null;
   CACHED_LAYOUT = null;
   let zip;
   try {
@@ -2345,6 +2472,7 @@ function newDocument() {
   reindex();
   renderSidebar();
   VIEW = "reflow"; syncToggle();
+  DOC_KEY = null; markClean();
   setEditing(true);
   // focus the title heading for immediate editing
   const focusTitle = () => {
@@ -2402,6 +2530,7 @@ function newBlankPage() {
   renderSidebar();
   VIEW = "page";
   syncToggle();
+  DOC_KEY = null; markClean();
   setEditing(true);
 }
 
@@ -5805,6 +5934,7 @@ if (recentMenu) {
     recentMenuSuppressed = true;
     hideRecentMenu();
     $("#openBtn")?.blur();
+    if (!confirmDiscardChanges()) { recentMenuSuppressed = false; return; }
     const buf = await getRecentBuffer(btn.dataset.recentId);
     if (!buf) {
       recentMenuSuppressed = false;
@@ -5883,11 +6013,11 @@ function setEditing(on) {
 $("#editBtn").addEventListener("click", () => setEditing(!EDITING));
 
 // ---- new / blank document ----
-$("#newBtn").addEventListener("click", () => newDocument());
+$("#newBtn").addEventListener("click", () => { if (confirmDiscardChanges()) newDocument(); });
 const newDocLink = $("#newDocLink");
-if (newDocLink) newDocLink.addEventListener("click", e => { e.preventDefault(); newDocument(); });
+if (newDocLink) newDocLink.addEventListener("click", e => { e.preventDefault(); if (confirmDiscardChanges()) newDocument(); });
 const newBlankPageLink = $("#newBlankPageLink");
-if (newBlankPageLink) newBlankPageLink.addEventListener("click", e => { e.preventDefault(); newBlankPage(); });
+if (newBlankPageLink) newBlankPageLink.addEventListener("click", e => { e.preventDefault(); if (confirmDiscardChanges()) newBlankPage(); });
 $("#docTitle").addEventListener("click", () => beginTitleEdit());
 $("#docTitle").addEventListener("keydown", e => {
   if (!TITLE_EDITING) return;
@@ -6929,6 +7059,7 @@ $("#saveBtn").addEventListener("click", async () => {
   a.href = URL.createObjectURL(blob); a.download = name;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  markClean(); deleteDraft(docKey()).catch(() => {});
   toastText(view ? `Saved · ${view.paragraphs} PDF edit${view.paragraphs === 1 ? "" : "s"} applied to the page image` : "Saved", view ? 2600 : 1400);
 });
 
@@ -7384,6 +7515,7 @@ window.FXD_READY = (async () => {
         const buf = await r.arrayBuffer();
         if (DOC) return;
         await loadFxd(buf);
+        DOC_KEY = "sample.fxd";
         await addRecentDoc("sample.fxd", buf);
         return;
       }
@@ -7404,6 +7536,7 @@ window.FXD_READY = (async () => {
       : "no sample found — open a file or start a blank document";
   }
 })();
+window.FXD_READY.then(offerRecovery, offerRecovery);
 
 // ---- sidebar collapse (desktop) ----
 const sidebarEl = $("#sidebar");
