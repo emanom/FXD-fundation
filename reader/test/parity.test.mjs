@@ -7,35 +7,21 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { TextEncoder, TextDecoder, isDeepStrictEqual } from "node:util";
-import { webcrypto } from "node:crypto";
-import { JSDOM, VirtualConsole } from "jsdom";
-import JSZipNode from "jszip";
+import { isDeepStrictEqual } from "node:util";
 import { Workbook as CanonWorkbook } from "../../engine/fxd-formula-engine.mjs";
 import { layoutDocument as canonLayout } from "../../layout/fxd-layout.mjs";
 import { openFxd } from "../../writer/fxd-writer.mjs";
+import { stripSectionNumber as canonStrip, deriveHeadingIndexTerms as canonDerive, indexTermsForNode as canonIndex } from "../../writer/index-derive.mjs";
+import { bootReader } from "./boot-reader.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "../..");
 
 async function bootInlined() {
-  const html = readFileSync(join(root, "reader/index.html"), "utf8");
-  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1]
-    .replace(/\/\/ ---- try to auto-load[\s\S]*$/, "")
-    + "\nwindow.__p = { Workbook, layoutDocument };";
-  const dom = new JSDOM(html.replace(/<script>[\s\S]*?<\/script>/, "").replace(/<script src="[^"]*"><\/script>/g, ""), {
-    runScripts: "dangerously", virtualConsole: new VirtualConsole(),
-    beforeParse(w) {
-      w.JSZip = JSZipNode; w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder;
-      w.requestAnimationFrame = (cb) => { cb(0); return 0; };
-      w.CSS = { escape: (s) => String(s) };
-      try { Object.defineProperty(w, "crypto", { value: webcrypto, configurable: true }); } catch {}
-    },
+  const { window } = await bootReader({
+    extra: "\nwindow.__p = { Workbook, layoutDocument, stripSectionNumber, deriveHeadingIndexTerms, indexTermsForNode };",
   });
-  const s = dom.window.document.createElement("script");
-  s.textContent = script;
-  dom.window.document.body.appendChild(s);
-  return dom.window.__p;
+  return window.__p;
 }
 
 const col = (id) => ({ id, label: id, type: "number" });
@@ -139,6 +125,34 @@ function stressDocument(pageSpec) {
     datasets: { big: { columns: cols, rows: rows(140) }, small: { columns: cols.slice(0, 1), rows: rows(5) } },
   };
 }
+
+test("parity: inlined index helpers match writer/index-derive.mjs", async () => {
+  const { stripSectionNumber, deriveHeadingIndexTerms, indexTermsForNode } = await bootInlined();
+  const titles = [
+    "",
+    "1. Executive Summary",
+    "2.1 Genuine Strengths",
+    "3.2.1 Nested heading",
+    "Option A — FXD as a Pandoc Custom Writer",
+    "Option B – alternate dash",
+    "Title: subtitle after colon",
+    "No split here",
+    "1. Already numbered: with a subtitle",
+  ];
+  // JSON round trip: the reader returns arrays from the jsdom realm.
+  const json = (v) => JSON.parse(JSON.stringify(v));
+  for (const title of titles) {
+    assert.equal(stripSectionNumber(title), canonStrip(title), title);
+    assert.deepEqual(json(deriveHeadingIndexTerms(title)), canonDerive(title), title);
+  }
+  const explicit = { type: "heading", index: ["revenue", "report"] };
+  const heading = { type: "heading" };
+  const emptyIndex = { type: "heading", index: [] };
+  const paragraph = { type: "paragraph" };
+  for (const [node, title] of [[explicit, "Ignored"], [heading, "1. Executive Summary"], [emptyIndex, "Hello"], [paragraph, "1. Executive Summary"]]) {
+    assert.deepEqual(json(indexTermsForNode(node, title)), canonIndex(node, title));
+  }
+});
 
 test("parity: inlined layout engine matches layout/ on a long synthetic document (all block kinds, several page sizes)", async () => {
   const { layoutDocument } = await bootInlined();

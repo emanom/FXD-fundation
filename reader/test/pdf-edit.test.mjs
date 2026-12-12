@@ -6,10 +6,8 @@ import { readFileSync, writeFileSync, mkdtempSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
-import { TextEncoder, TextDecoder } from "node:util";
-import { webcrypto } from "node:crypto";
-import { JSDOM, VirtualConsole } from "jsdom";
 import JSZipNode from "jszip";
+import { bootReader, tick } from "./boot-reader.mjs";
 import { createRequire } from "node:module";
 import { convertFileToFxdAsync, hasCommand } from "../../conversion/convert.mjs";
 import { pdfToModel } from "../../conversion/browser/pdf.mjs";
@@ -18,9 +16,6 @@ import { modelToFxd } from "../../conversion/browser/pack-node.mjs";
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
 const popplerOk = ["pdfinfo", "pdftoppm", "pdftotext", "pdftohtml"].every(hasCommand);
-
-const cssShim = { escape: (s) => String(s).replace(/[^a-zA-Z0-9_\u00A0-\uFFFF-]/g, (c) => "\\" + c) };
-const tick = () => new Promise((r) => setTimeout(r, 0));
 
 // A one-page Letter PDF: a 24pt heading, a 12pt body line, and (optionally) a wrapped
 // three-line 11pt paragraph.
@@ -46,31 +41,12 @@ function makePdf(dir, extra = "") {
   return pdf;
 }
 
-async function bootWith(buffer) {
-  const html = readFileSync(join(root, "index.html"), "utf8");
-  const scriptBody = html.match(/<script>([\s\S]*?)<\/script>/)[1]
-    .replace(/\/\/ ---- try to auto-load[\s\S]*$/, "")
-    + "\nwindow.__loadFxd=loadFxd;window.__setEditing=setEditing;window.__packFxd=packFxd;window.__DOC=()=>DOC;window.__setView=v=>{VIEW=v;render();};window.__undo=()=>$('#fmtUndo').click();window.__addBlock=addBlock;window.__lift=liftPdfParagraph;"
-      + "window.__t={setRedactions,setRedactMode,deleteBlock,pdfSafeView,PDF_RASTER,toHTML,pdfFontFamily,pdfLetterSpacingPt,shapeBBox,hitTestShapes,applyAffine,findFreeSpot,newOccupancy,occupyRect,gridGeometry,placedBoundsPt,shapeGroupIdx,sel:()=>DRAW_SEL,pop:()=>DRAW_POP,setTool:t=>{DRAW_TOOL=t;},drawActive:()=>DRAW_ACTIVE};";
-  const domHtml = html.replace(/<script>[\s\S]*?<\/script>/, "");
-  const vc = new VirtualConsole();
-  const dom = new JSDOM(domHtml, {
-    runScripts: "dangerously", virtualConsole: vc,
-    beforeParse(w) {
-      w.JSZip = JSZipNode; w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder;
-      w.requestAnimationFrame = (cb) => { cb(0); return 0; };
-      w.CSS = cssShim;
-      Object.defineProperty(w.HTMLImageElement.prototype, "complete", { get: () => true, configurable: true });
-      try { Object.defineProperty(w, "crypto", { value: webcrypto, configurable: true }); } catch {}
-      let i = 0; w.URL.createObjectURL = () => "blob:fake/" + (i++); w.URL.revokeObjectURL = () => {};
-    },
+function bootWith(buffer) {
+  return bootReader({
+    extra: "\nwindow.__loadFxd=loadFxd;window.__setEditing=setEditing;window.__packFxd=packFxd;window.__DOC=()=>DOC;window.__setView=v=>{VIEW=v;render();};window.__undo=()=>$('#fmtUndo').click();window.__addBlock=addBlock;window.__lift=liftPdfParagraph;"
+      + "window.__t={setRedactions,setRedactMode,deleteBlock,pdfSafeView,PDF_RASTER,toHTML,pdfFontFamily,pdfLetterSpacingPt,shapeBBox,hitTestShapes,applyAffine,findFreeSpot,newOccupancy,occupyRect,gridGeometry,placedBoundsPt,shapeGroupIdx,sel:()=>DRAW_SEL,pop:()=>DRAW_POP,setTool:t=>{DRAW_TOOL=t;},drawActive:()=>DRAW_ACTIVE};",
+    buffer,
   });
-  const s = dom.window.document.createElement("script");
-  s.textContent = scriptBody;
-  dom.window.document.body.appendChild(s);
-  await dom.window.__loadFxd(buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength));
-  await tick();
-  return { window: dom.window, d: dom.window.document };
 }
 
 async function openPdf(extra = "") {

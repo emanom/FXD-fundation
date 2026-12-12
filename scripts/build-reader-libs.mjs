@@ -2,7 +2,7 @@
 // Build the assets the single-file reader loads for in-browser conversion:
 //
 //   reader/fxd-convert.js                    bundle of conversion/browser/* (classic script, no deps)
-//   reader/fxd-doclang.js                    FXD → DocLang Phase A exporter (uses page JSZip)
+//   reader/fxd-doclang.js                    FXD ↔ DocLang export and import (uses page JSZip)
 //   reader/vendor/mammoth.browser.min.js     DOCX -> HTML   (mammoth, BSD-2-Clause)
 //   reader/vendor/pdf.min.js                 PDF parsing    (pdf.js 3.x classic build, Apache-2.0)
 //   reader/vendor/pdf.worker.min.js          pdf.js worker
