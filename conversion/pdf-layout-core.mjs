@@ -14,6 +14,56 @@ export function cleanFontFamily(family) {
     .replace(/(PS)?MT$/, "");
 }
 
+/**
+ * Text colour of a rectangle of a rendered page, taken from the pixels (pdf.js does not expose
+ * the fill colour of text). The background is the most common colour in the box; the text colour
+ * is the mean of the pixels furthest from it (anti-aliased edge pixels blend towards the
+ * background, so the strongest ones are the closest to the true colour).
+ *
+ * @param {{ data: Uint8ClampedArray|Uint8Array, width: number, height: number }} pixels RGBA
+ * @param {{ x:number, y:number, w:number, h:number }} rect  in pixels
+ * @returns {string|null} "#rrggbb", or null when the box has no distinguishable text pixels
+ */
+export function dominantTextColor(pixels, rect) {
+  const { data, width, height } = pixels;
+  const x0 = Math.max(0, Math.floor(rect.x)), y0 = Math.max(0, Math.floor(rect.y));
+  const x1 = Math.min(width, Math.ceil(rect.x + rect.w)), y1 = Math.min(height, Math.ceil(rect.y + rect.h));
+  if (x1 - x0 < 1 || y1 - y0 < 1) return null;
+
+  // background = most common colour (4 bits per channel buckets)
+  const buckets = new Map();
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const i = (y * width + x) * 4;
+      const key = ((data[i] >> 4) << 8) | ((data[i + 1] >> 4) << 4) | (data[i + 2] >> 4);
+      buckets.set(key, (buckets.get(key) || 0) + 1);
+    }
+  }
+  let bgKey = 0, bgCount = -1;
+  for (const [k, n] of buckets) if (n > bgCount) { bgKey = k; bgCount = n; }
+  const bg = [((bgKey >> 8) & 15) * 17, ((bgKey >> 4) & 15) * 17, (bgKey & 15) * 17];
+
+  const px = [];
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const i = (y * width + x) * 4;
+      const dr = data[i] - bg[0], dg = data[i + 1] - bg[1], db = data[i + 2] - bg[2];
+      const d = dr * dr + dg * dg + db * db;
+      if (d > 60 * 60) px.push([d, data[i], data[i + 1], data[i + 2]]);
+    }
+  }
+  if (px.length < 3) return null;
+  px.sort((a, b) => b[0] - a[0]);
+  const take = Math.max(3, Math.ceil(px.length * 0.2));
+  let r = 0, g = 0, b = 0;
+  for (let i = 0; i < take; i++) { r += px[i][1]; g += px[i][2]; b += px[i][3]; }
+  r = Math.round(r / take); g = Math.round(g / take); b = Math.round(b / take);
+  // near-black stays plain black (noise from anti-aliasing must not tint ordinary text)
+  if (r < 0x40 && g < 0x40 && b < 0x40 && Math.max(r, g, b) - Math.min(r, g, b) < 0x20) return "#000000";
+  const hex = (v) => v.toString(16).padStart(2, "0");
+  return `#${hex(r)}${hex(g)}${hex(b)}`;
+}
+
 const r2 = (n) => Math.round(n * 100) / 100;
 const styleKeyOf = (f) => `${f.font.family}|${Math.round(f.font.size * 10) / 10}`;
 

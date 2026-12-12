@@ -13,13 +13,13 @@
 //   pdftohtml -> page.getTextContent() converted to line fragments, then the very same
 //                pure grouping code (pdf-layout-core.mjs) turns fragments into paragraphs.
 //
-// Known gaps vs Poppler: pdf.js does not expose text colour (edited text defaults to the
-// document colour), bold/italic come from the font name/flags, rotated and vertical text
-// is kept in the raster but not offered for editing.
+// Known gaps vs Poppler: pdf.js does not expose text colour, so it is sampled from the rendered
+// page pixels (dominantTextColor); bold/italic come from the font name/flags; rotated and
+// vertical text is kept in the raster but not offered for editing.
 
 import { ModelBuilder, plainText } from "./model.mjs";
 import {
-  buildLines, assignAlignment, assignParagraphs, groupParagraphs, cleanFontFamily, round2,
+  buildLines, assignAlignment, assignParagraphs, groupParagraphs, cleanFontFamily, round2, dominantTextColor,
 } from "../pdf-layout-core.mjs";
 
 export const PDF_RASTER_DPI = 150;
@@ -65,7 +65,9 @@ export function describeFont(fontId, styles, getFont) {
  *
  * @param {{ items: object[], styles: object }} content   page.getTextContent() result
  * @param {{ transform:number[], width:number, height:number }} viewport  scale-1 viewport
- * @param {{ getFont?:Function, links?:Array<{rect:number[], url:string}> }} [env]
+ * @param {{ getFont?:Function, sampleColor?:(x:number,y:number,w:number,h:number)=>string|null,
+ *           links?:Array<{rect:number[], url:string}> }} [env]
+ *        sampleColor reads the text colour from the rendered page (points, origin top-left)
  *        links[].rect is already in viewport (top-left, points) coordinates: [x0,y0,x1,y1]
  */
 export function fragmentsFromTextContent(content, viewport, env = {}) {
@@ -96,12 +98,15 @@ export function fragmentsFromTextContent(content, viewport, env = {}) {
     const y = baseline - ascent * size;
     const h = (ascent - descent) * size;
     const href = linkAt(x, y, w, h);
+    // whitespace-only items carry no ink: they take the colour of their neighbour
+    const color = env.sampleColor && item.str.trim() ? env.sampleColor(x, y, w, h) : null;
 
     const mergeable = prev
       && Math.abs(prev.baseline - baseline) <= 0.5
       && Math.abs(prev.size - size) <= 0.1
       && prev.fontKey === `${f.family}|${f.bold}|${f.italic}`
       && prev.href === href
+      && (!color || !prev.color || color === prev.color)
       && x >= prev.x + prev.w - size * 0.3
       && x - (prev.x + prev.w) < size * 3;
 
@@ -110,6 +115,7 @@ export function fragmentsFromTextContent(content, viewport, env = {}) {
       const needsSpace = gap > size * 0.18 && !/\s$/.test(prev.text) && !/^\s/.test(item.str);
       prev.text += (needsSpace ? " " : "") + item.str;
       prev.w = x + w - prev.x;
+      if (color && !prev.color) prev.color = color;
       continue;
     }
 
@@ -117,6 +123,7 @@ export function fragmentsFromTextContent(content, viewport, env = {}) {
       x, y, w, h, size, baseline, text: item.str, href,
       fontKey: `${f.family}|${f.bold}|${f.italic}`,
       font: { size, family: f.family, color: "#000000" },
+      color,
       bold: f.bold, italic: f.italic,
     };
     frags.push(prev);
@@ -134,7 +141,7 @@ export function fragmentsFromTextContent(content, viewport, env = {}) {
     const w = Math.max(1, fr.w - (lead + trail) * spaceW);
     out.push({
       x, y: fr.y, w, h: fr.h,
-      font: { size: fr.font.size, family: fr.font.family, color: fr.font.color },
+      font: { size: fr.font.size, family: fr.font.family, color: fr.color || fr.font.color },
       runs: [{ text: text.replace(/[\ufb00-\ufb06]/g, (c) => LIGATURES[c] || c).replace(/\u00a0/g, " "), bold: fr.bold, italic: fr.italic, href: fr.href }],
     });
   }
@@ -145,22 +152,45 @@ const LIGATURES = {
   "\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl", "\ufb05": "st", "\ufb06": "st",
 };
 
-/** Default rasteriser: render a page into a canvas and return PNG bytes. Browser only. */
-export async function renderPageToPng(page, scale) {
-  const viewport = page.getViewport({ scale });
+/** Largest canvas (in pixels) we render a page into; Safari refuses canvases above ~16.7M. */
+export const MAX_RASTER_PIXELS = 16_000_000;
+
+/** Reduce `scale` so a page of `w` x `h` points stays within the canvas budget. */
+export function clampRasterScale(scale, w, h, maxPixels = MAX_RASTER_PIXELS) {
+  const area = Math.max(1, w * h);
+  return Math.min(scale, Math.sqrt(maxPixels / area));
+}
+
+/**
+ * Default rasteriser: render a page into a canvas and return the PNG bytes plus the RGBA pixels
+ * (used to read text colours). Browser only. Oversized pages are rendered at a lower scale.
+ */
+export async function renderPageWithPixels(page, scale) {
+  const base = page.getViewport({ scale: 1 });
+  const viewport = page.getViewport({ scale: clampRasterScale(scale, base.width, base.height) });
   const canvas = globalThis.document.createElement("canvas");
   canvas.width = Math.ceil(viewport.width);
   canvas.height = Math.ceil(viewport.height);
-  const ctx = canvas.getContext("2d", { alpha: false });
+  const ctx = canvas.getContext("2d", { alpha: false, willReadFrequently: true });
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, canvas.width, canvas.height);
   await page.render({ canvasContext: ctx, viewport }).promise;
   const blob = await new Promise((resolve, reject) => {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("canvas.toBlob failed"))), "image/png");
   });
-  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const png = new Uint8Array(await blob.arrayBuffer());
+  let pixels = null;
+  try {
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    pixels = { data: img.data, width: img.width, height: img.height };
+  } catch { /* colours stay default */ }
   canvas.width = canvas.height = 0; // release the bitmap
-  return bytes;
+  return { png, pixels };
+}
+
+/** PNG-only rasteriser (kept for callers that do not need colours). */
+export async function renderPageToPng(page, scale) {
+  return (await renderPageWithPixels(page, scale)).png;
 }
 
 function viewportRect(viewport, rect) {
@@ -187,7 +217,7 @@ function viewportRect(viewport, rect) {
 export async function pdfToModel(data, opts = {}) {
   const pdfjs = opts.pdfjs || globalThis.pdfjsLib;
   if (!pdfjs) throw new Error("pdfToModel needs pdf.js (opts.pdfjs or globalThis.pdfjsLib)");
-  const renderPage = opts.renderPage || renderPageToPng;
+  const renderPage = opts.renderPage || renderPageWithPixels;
   const bytes = data instanceof Uint8Array ? data : new Uint8Array(data);
 
   const task = pdfjs.getDocument({ data: bytes.slice(), verbosity: 0, isEvalSupported: false });
@@ -222,7 +252,10 @@ export async function pdfToModel(data, opts = {}) {
       const page = n === 1 ? first : await pdf.getPage(n);
       const viewport = page.getViewport({ scale: 1 });
 
-      const png = await renderPage(page, scale);
+      // a renderer returns PNG bytes, or { png, pixels } when it can also supply the RGBA pixels
+      const rendered = await renderPage(page, scale);
+      const png = ArrayBuffer.isView(rendered) ? rendered : rendered.png;
+      const pixels = ArrayBuffer.isView(rendered) ? null : rendered.pixels || null;
       const src = await b.asset(png, "png");
       b.image(src, `Page ${n}`, {
         placement: { mode: "fixed", page: n - 1, x: 0, y: 0, w: pageW, h: pageH },
@@ -242,7 +275,11 @@ export async function pdfToModel(data, opts = {}) {
       const getFont = (id) => {
         try { return page.commonObjs.has(id) ? page.commonObjs.get(id) : null; } catch { return null; }
       };
-      const frags = fragmentsFromTextContent(content, viewport, { getFont, links });
+      const k = pixels ? pixels.width / viewport.width : 0;
+      const sampleColor = pixels
+        ? (x, y, w, h) => dominantTextColor(pixels, { x: x * k, y: y * k, w: w * k, h: h * k })
+        : null;
+      const frags = fragmentsFromTextContent(content, viewport, { getFont, links, sampleColor });
       const lines = buildLines(frags);
       assignAlignment(lines, viewport.width);
       assignParagraphs(lines);
@@ -292,6 +329,9 @@ export async function pdfToModel(data, opts = {}) {
     }
 
     const model = b.build({ title, language: meta?.info?.Language || "en" });
+    if (!hasText) {
+      model.warnings = ["No selectable text was found (scanned or image-only PDF). The pages are shown as images; text cannot be edited."];
+    }
     return model;
   } finally {
     try { await pdf.destroy(); } catch { /* ignore */ }

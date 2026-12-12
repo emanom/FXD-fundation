@@ -48,7 +48,7 @@ async function bootWith(buffer) {
   const scriptBody = html.match(/<script>([\s\S]*?)<\/script>/)[1]
     .replace(/\/\/ ---- try to auto-load[\s\S]*$/, "")
     + "\nwindow.__loadFxd=loadFxd;window.__setEditing=setEditing;window.__packFxd=packFxd;window.__DOC=()=>DOC;window.__setView=v=>{VIEW=v;render();};window.__undo=()=>$('#fmtUndo').click();window.__addBlock=addBlock;window.__lift=liftPdfParagraph;"
-      + "window.__t={shapeBBox,hitTestShapes,applyAffine,findFreeSpot,newOccupancy,occupyRect,gridGeometry,placedBoundsPt,shapeGroupIdx,sel:()=>DRAW_SEL,pop:()=>DRAW_POP,setTool:t=>{DRAW_TOOL=t;},drawActive:()=>DRAW_ACTIVE};";
+      + "window.__t={pdfFontFamily,shapeBBox,hitTestShapes,applyAffine,findFreeSpot,newOccupancy,occupyRect,gridGeometry,placedBoundsPt,shapeGroupIdx,sel:()=>DRAW_SEL,pop:()=>DRAW_POP,setTool:t=>{DRAW_TOOL=t;},drawActive:()=>DRAW_ACTIVE};";
   const domHtml = html.replace(/<script>[\s\S]*?<\/script>/, "");
   const vc = new VirtualConsole();
   const dom = new JSDOM(domHtml, {
@@ -353,4 +353,19 @@ test("reflow view lists the extracted text read-only", { skip }, async () => {
   assert.match(text, /Big Title/);
   assert.match(text, /Body line one/);
   assert.equal(d.querySelectorAll(".pdf-reflow [contenteditable]").length, 0);
+});
+
+test("pdf font names map to readable CSS stacks with the right generic family", async () => {
+  const { window } = await bootWith(readFileSync(join(root, "test/fixtures/test-fixture.fxd")));
+  const f = window.__t.pdfFontFamily;
+  const times = f("ABCDEF+TimesNewRomanPS-BoldMT");
+  assert.ok(times.startsWith('"Times New Roman", '), times);
+  assert.ok(times.endsWith(", serif"), times);
+  assert.match(f("ArialMT"), /^"Arial", .*"Helvetica".*, sans-serif$/);
+  assert.equal(f("Oxygen"), '"Oxygen", sans-serif');
+  assert.ok(f("CourierNewPSMT").endsWith(", monospace"));
+  assert.ok(f("Georgia").endsWith(", serif"));
+  assert.match(f("ComicSansMS"), /^"Comic Sans MS", /);
+  assert.equal(f(""), "sans-serif");
+  assert.ok(!/[;']/.test(f("Evil';}body{x:y")), "no CSS injection through font names");
 });

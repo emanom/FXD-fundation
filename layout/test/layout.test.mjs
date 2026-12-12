@@ -169,3 +169,15 @@ test("layout cache round-trips through pages.bin encoding", async () => {
   assert.equal(decoded.layout.pageCount, L.pageCount);
   assert.equal(LAYOUT_CACHE_PATH, "layout/pages.bin");
 });
+
+test("figure content is laid out once, inside the figure; section children are part of the flow", () => {
+  const datasets = { d: { columns: [{ id: "k", name: "K", type: "text" }], rows: [{ k: { value: "a" } }] } };
+  const fig = { id: "fig", type: "figure", label: "Table 1", caption: [{ type: "text", text: "Cap" }], content: { id: "inner_tbl", type: "table", dataset: "d" } };
+  const sec = { ...heading("h", 1, "Section"), children: [para("child", "Nested paragraph."), fig] };
+  const L = layoutDocument(doc([sec]), datasets);
+  const boxes = L.pages.flatMap((p) => p.boxes);
+  assert.ok(boxes.some((b) => b.nodeId === "child"), "heading children are laid out");
+  assert.equal(boxes.filter((b) => b.nodeId === "fig").length, 1);
+  assert.equal(boxes.filter((b) => b.nodeId === "inner_tbl").length, 0, "the figure's table is not placed a second time");
+  assert.equal(boxes.find((b) => b.nodeId === "fig").inner.type, "table");
+});

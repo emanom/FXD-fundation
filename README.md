@@ -10,7 +10,7 @@ readers to produce `.fxd`; FXD adds typed tables, enforced IDs, content-addresse
 and SHA-256 integrity on top.
 
 ```bash
-npm test                  # 206 tests across all JS modules
+npm test                  # 217 tests across all JS modules
 npm run build:reader-libs # rebuild reader/fxd-convert.js + reader/vendor/ (in-browser converters)
 npm run app               # desktop app (Electron; see app/README.md)
 npm run validate          # validate sample against schema
@@ -119,9 +119,21 @@ bundle is stale). A classic script (not an ES module) is used so the reader also
 `file://`; PDF import works there too via pdf.js's fake-worker fallback, though it is
 faster over `http://`.
 
-**PDF fidelity vs Poppler:** text colour is not extracted (default black); bold/italic are
-inferred from font names/flags; rotated or vertical text is not editable (it stays in the
-page raster). The page image is always the faithful rendering.
+**PDF fidelity vs Poppler:** pdf.js does not expose text colour, so the browser path samples it
+from the rendered page pixels (per text item; light-on-dark text works, near-black is kept as
+plain black). Colour is per pdf.js text item, so two colours inside one item become one run
+(the item's dominant colour). Bold/italic are inferred from font names/flags; rotated or
+vertical text is not editable (it stays in the page raster). The page image is always the
+faithful rendering; pages above ~16 megapixels at 150 dpi (posters) are rasterised at a lower
+scale to stay within browser canvas limits. Scanned (image-only) PDFs open as images with a
+note that there is no text layer.
+
+**Word (.docx) in the browser** keeps code blocks (Word "Source Code" / "Code" / "Preformatted
+Text" paragraph styles) and inline code ("Verbatim Char" / "Code Char" / "HTML Code"), underline
+and strikethrough. Mammoth warnings that are not actionable ("Unrecognised paragraph style")
+are dropped; the rest (e.g. unsupported image types) are shown after the file opens.
+Conversion notes (scanned PDF, Word warnings) appear in the "Converted and opened" toast, and
+opening a second file while one is still converting is refused instead of racing it.
 
 **Word / ODT import:** `promote-headings.lua` runs automatically for `docx` and `odt`.
 It promotes Word Title/Subtitle custom styles, numbered section lines (`1. Executive Summary`),
@@ -419,9 +431,11 @@ are collected at the document end rather than per-page.
 `openFxd(buffer, { strictIntegrity: true })` throws on tampered containers (used by
 conversion API and strict tooling). The editor hydrates binary assets on round-trip.
 
-**Not yet done:** automated parity tests between the reader's inlined formula/layout
-code and the canonical `engine/` + `layout/` modules (logic is duplicated today for the
-single-file reader).
+**Inlined engines:** the single-file reader carries copies of the formula and layout engines.
+`reader/test/parity.test.mjs` runs both copies against `engine/` and `layout/` (an operator /
+function / error-path formula matrix, the corpus and samples, and a long synthetic document at
+three page sizes) and fails on any drift. The layout cache version is `0.1.1`: figure content
+is no longer laid out a second time and list items split across pages like paragraphs do.
 
 ## Handoff: roadmap
 
@@ -448,7 +462,7 @@ single-file reader).
 
 ## Known gaps / remaining work
 
-**Desktop app (`app/`)**
+**Desktop app (`app/`)** — *parked for now; the web reader is the focus. The code is kept as-is.*
 - Only a macOS arm64 `dist:dir` build has been run and checked (launch with a file argument,
   `open -a`, second-instance open, in-window conversions, `.tex` through the bundled server).
   `npm run dist` (dmg / nsis / AppImage) and Windows/Linux are untested.
@@ -469,13 +483,15 @@ single-file reader).
   first line is a long sentence is therefore not detected as a cover.
 
 **PDF fidelity**
-- The page image is faithful; the editable text on top is approximate: font families are
-  approximated, so edited lines can look different from the original.
-- Text colour is not extracted in the browser path (black). Rotated or vertical text is not
-  editable. There is no OCR, so scanned PDFs have no editable text.
+- The page image is faithful; the editable text on top is approximate: fonts are substituted
+  (common names such as Arial/Helvetica/Times/Courier map to sensible stacks), so edited lines
+  can look different from the original.
+- Text colour is sampled from the page raster; a single colour per pdf.js text item, and text
+  over photos or gradients can pick up the wrong colour.
+- Rotated or vertical text is not editable. There is no OCR, so scanned PDFs have no editable
+  text (the reader says so when it opens one).
 
 **Other**
-- Reader's inlined engine/layout code is not parity-tested against `engine/` and `layout/`.
 - Page view does not yet paint from cached layout boxes.
 - Not started: hosted conversion API, digital signatures, CBOR encoding, audio/video
   (`FXD-Media`), CJK/bidi layout, formal spec publication, Phase 3/4 integrations.
@@ -496,14 +512,15 @@ single-file reader).
 | Module | Tests |
 |--------|------:|
 | `engine/` | 21 |
-| `layout/` | 16 |
+| `layout/` | 17 |
 | `writer/` | 19 (includes `index-derive`) |
 | `editor/` | 17 |
-| `reader/` (incl. `pdf-edit`) | 79 |
+| `reader/` (incl. `pdf-edit`) | 80 |
+| `reader/` parity (inlined engine/layout vs `engine/`, `layout/`) | 3 |
 | `pandoc/` (JS) | 12 |
 | `conversion/` (Pandoc/Poppler API) | 12 |
-| `conversion/browser` (in-browser converters, reader wiring, bundle) | 26 |
+| `conversion/browser` (in-browser converters, reader wiring, bundle) | 32 |
 | `app/` (desktop file-open and node-shim helpers) | 4 |
-| **Total (JS)** | **206** |
+| **Total (JS)** | **217** |
 
 Haskell `pandoc-fxd`: `cd pandoc-fxd && cabal test` (12 round-trip tests; requires corpus).

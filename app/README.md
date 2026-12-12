@@ -1,5 +1,8 @@
 # FXD Reader — desktop app
 
+> **Status: parked.** Development focus is the web reader; this wrapper is kept working as-is
+> (see "Status and known gaps" below) but is not being extended.
+
 A thin Electron shell around the web reader. It starts the local server
 (`api/server.mjs`) on a random loopback port and shows the reader in a window.
 

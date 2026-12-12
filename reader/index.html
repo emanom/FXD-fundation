@@ -1436,7 +1436,7 @@ class Workbook{
 //  character-width table (never the browser's font metrics) so output is identical
 //  on every machine — the "looks the same forever" guarantee.
 // ============================================================================
-const LAYOUT_ENGINE_VERSION = "0.1.0";
+const LAYOUT_ENGINE_VERSION = "0.1.1";
 const TO_PT = { pt: 1, px: 0.75, mm: 2.83465, in: 72 };
 const lToPt = (v, u) => v * (TO_PT[u] || 1);
 const AVG_ADVANCE = { serif: 0.50, sans: 0.52, mono: 0.60 };
@@ -1531,6 +1531,11 @@ function lMeasureBlock(n, datasets, cw) {
   if (n.type === "vector") { let h = 120; if (n.viewBox) { const p = n.viewBox.split(/\s+/).map(Number); if (p.length === 4 && p[2]) h = cw * (p[3] / p[2]); } return { kind: "vector", node: n, style: LTYPE.body, before: 8, after: 10, height: Math.min(h, 400), breakable: false, keepWithNext: false, align: "center" }; }
   return { kind: "skip", node: n, before: 0, after: 0, height: 0, breakable: false, keepWithNext: false };
 }
+function lSerializeInner(inner) {
+  if (!inner) return null;
+  if (inner.kind === "table") return { type: "table", nodeId: inner.node.id, rows: inner.bodyRows, headerH: inner.headerH, rowH: inner.rowH, footH: inner.footH, columns: inner.columns?.map(c => ({ id: c.id, name: c.name, type: c.type })) };
+  return { type: inner.kind, nodeId: inner.node.id, height: inner.height };
+}
 function lMeasureTable(n, datasets, cw) { const ds = datasets[n.dataset]; const st = LTYPE.body; const rowH = st.size * 1.6 + 6; const headerH = rowH;
   if (!ds) return { kind: "table", node: n, style: st, before: 8, after: 12, rowH, headerH, bodyRows: 0, footH: 0, height: rowH, breakable: true, keepWithNext: false, align: "left", repeatHeader: true };
   const hasAgg = ds.columns.some(c => c.aggregate); const footH = hasAgg ? rowH : 0; const height = headerH + ds.rows.length * rowH + footH;
@@ -1543,7 +1548,8 @@ function layoutDocument(doc, datasets = {}) {
   const contentWidth = W - mLeft - mRight, contentTop = mTop, contentBottom = H - mBottom, contentHeight = contentBottom - contentTop;
   // Placed (grid/fixed) nodes never take part in the flow: they are positioned on
   // their target page directly and must not consume vertical flow space.
-  const bodyNodes = doc.nodes.filter(n => n.type !== "footnote" && !isPlacedNode(n)); const footnotes = doc.nodes.filter(n => n.type === "footnote");
+  const flow = []; const addFlow = list => { for (const n of list || []) { flow.push(n); if (n.type === "heading" && Array.isArray(n.children)) addFlow(n.children); } }; addFlow(doc.nodes); // section children are part of the flow; figure content is not (it is measured with the figure)
+  const bodyNodes = flow.filter(n => n.type !== "footnote" && !isPlacedNode(n)); const footnotes = flow.filter(n => n.type === "footnote");
   const frags = bodyNodes.map(n => lMeasureBlock(n, datasets, contentWidth));
   const pages = []; let page = { index: 0, boxes: [] }; let y = contentTop;
   const pushPage = () => { pages.push(page); page = { index: pages.length, boxes: [] }; y = contentTop; };
@@ -1553,12 +1559,16 @@ function layoutDocument(doc, datasets = {}) {
     const before = page.boxes.length === 0 ? 0 : f.before;
     if (f.keepWithNext && fi + 1 < frags.length) { const next = frags[fi + 1]; const need = before + f.height + (next.before || 0) + firstChunkH(next); if (need > room() && room() < contentHeight) pushPage(); }
     if (!f.breakable) { const need = (page.boxes.length === 0 ? 0 : f.before) + f.height; if (need > room() && page.boxes.length > 0) pushPage(); y += (page.boxes.length === 0 ? 0 : f.before);
-      if (f.kind === "figure") { place({ type: "figure", nodeId: f.node.id, x: mLeft, y, w: contentWidth, height: f.height, caption: f.caption.lines.length ? { lines: f.caption.lines, fontSize: f.caption.style.size, lineHeight: f.caption.style.size * f.caption.style.lh } : null, inner: f.inner.kind }); }
+      if (f.kind === "figure") { place({ type: "figure", nodeId: f.node.id, x: mLeft, y, w: contentWidth, height: f.height, caption: f.caption.lines.length ? { lines: f.caption.lines, fontSize: f.caption.style.size, lineHeight: f.caption.style.size * f.caption.style.lh } : null, inner: lSerializeInner(f.inner) }); }
       else place({ type: f.kind, nodeId: f.node.id, x: mLeft, y, w: contentWidth, height: f.height });
       y += f.height + f.after; continue; }
     y += before;
     if (f.kind === "text") { let i = 0; while (i < f.lines.length) { if (room() < f.lineHeight && page.boxes.length > 0) pushPage(); const fit = Math.max(1, Math.floor(room() / f.lineHeight)); const slice = f.lines.slice(i, i + fit); place({ type: "text", nodeId: f.node.id, x: mLeft, y, w: contentWidth, fontSize: f.style.size, lineHeight: f.lineHeight, align: f.align, lines: slice, startLine: i }); y += slice.length * f.lineHeight; i += slice.length; if (i < f.lines.length) pushPage(); } }
-    else if (f.kind === "list") { for (let idx = 0; idx < f.items.length; idx++) { const it = f.items[idx]; if (it.height > room() && page.boxes.length > 0) pushPage(); place({ type: "listitem", nodeId: f.node.id, item: idx, x: mLeft + f.indent, y, w: contentWidth - f.indent, fontSize: f.style.size, lineHeight: f.lineHeight, lines: it.lines }); y += it.height; } }
+    else if (f.kind === "list") { for (let idx = 0; idx < f.items.length; idx++) { const it = f.items[idx];
+      if (it.height > room() && it.lines.length > 1) { // split the item's lines across pages
+        let li = 0;
+        while (li < it.lines.length) { if (room() < f.lineHeight && page.boxes.length > 0) pushPage(); const fit = Math.max(1, Math.floor(room() / f.lineHeight)); const slice = it.lines.slice(li, li + fit); place({ type: "listitem", nodeId: f.node.id, item: idx, x: mLeft + f.indent, y, w: contentWidth - f.indent, fontSize: f.style.size, lineHeight: f.lineHeight, lines: slice }); y += slice.length * f.lineHeight; li += slice.length; if (li < it.lines.length) pushPage(); }
+      } else { if (it.height > room() && page.boxes.length > 0) pushPage(); place({ type: "listitem", nodeId: f.node.id, item: idx, x: mLeft + f.indent, y, w: contentWidth - f.indent, fontSize: f.style.size, lineHeight: f.lineHeight, lines: it.lines }); y += it.height; } } }
     else if (f.kind === "table") { let row = 0, first = true; while (true) { if (room() < f.headerH + f.rowH && page.boxes.length > 0) pushPage(); const avail = room() - f.headerH; let rowsFit = Math.max(1, Math.floor(avail / f.rowH)); const remaining = f.bodyRows - row; const willFinish = rowsFit >= remaining; let usable = rowsFit; if (willFinish && f.footH && (f.headerH + remaining * f.rowH + f.footH) > room()) usable = Math.max(1, Math.floor((avail - f.footH) / f.rowH)); const take = Math.min(usable, remaining); const isLast = (row + take) >= f.bodyRows; place({ type: "table", nodeId: f.node.id, x: mLeft, y, w: contentWidth, headerH: f.headerH, rowH: f.rowH, rowStart: row, rowCount: take, showHeader: f.repeatHeader || first, showFooter: isLast && f.footH > 0, footH: f.footH, columns: f.columns ? f.columns.map(c => ({ id: c.id, name: c.name, type: c.type, aggregate: c.aggregate, format: c.format })) : [] }); y += f.headerH + take * f.rowH + (isLast && f.footH ? f.footH : 0); row += take; first = false; if (row >= f.bodyRows) break; pushPage(); } }
     y += f.after;
   }
@@ -2104,14 +2114,19 @@ function canConvertInBrowser(name) {
   return !!(window.FxdConvert && window.FxdConvert.canConvert(name));
 }
 
+// Things the user should know about the last conversion (e.g. "scanned PDF: no text layer").
+let CONVERT_NOTES = [];
+
 async function convertInBrowser(file) {
   const model = await window.FxdConvert.convertToModel(file, {
     onProgress: (done, total) => { if (total > 1) showToast(`Converting PDF… page ${done}/${total}`, 60000); },
   });
+  CONVERT_NOTES = Array.isArray(model.warnings) ? model.warnings.filter(Boolean) : [];
   return packConvertedModel(model);
 }
 
 async function convertToFxd(file) {
+  CONVERT_NOTES = [];
   let browserError = null;
   if (canConvertInBrowser(file.name)) {
     try {
@@ -2162,12 +2177,19 @@ async function convertViaApi(file) {
   return res.arrayBuffer();
 }
 
+let OPENING_FILE = 0; // start time (ms) of the open in progress, 0 when idle
+const OPEN_WATCHDOG_MS = 5 * 60 * 1000; // a stuck converter must not block opening forever
 async function openFile(file) {
   if (!file) return;
   if (!isSupportedImport(file.name)) {
     showToast(`Unsupported format — try: ${[...IMPORT_EXTENSIONS].join(", ")}`, 4000);
     return;
   }
+  if (OPENING_FILE && Date.now() - OPENING_FILE < OPEN_WATCHDOG_MS) {
+    showToast("Still opening the previous file — try again in a moment.", 3000);
+    return;
+  }
+  OPENING_FILE = Date.now();
   recentMenuSuppressed = true;
   hideRecentMenu();
   $("#openBtn")?.blur();
@@ -2185,7 +2207,10 @@ async function openFile(file) {
       const buf = await convertToFxd(file);
       $("#savedToast").classList.remove("show");
       await loadFxd(buf);
-      showToast("Converted and opened", 2000);
+      const notes = CONVERT_NOTES;
+      showToast(notes.length
+        ? `Converted and opened — ${notes[0]}${notes.length > 1 ? ` (+${notes.length - 1} more)` : ""}`
+        : "Converted and opened", notes.length ? 8000 : 2000);
     }
     if (LAST_FXD_BUFFER) await addRecentDoc(file.name, LAST_FXD_BUFFER);
   } catch (e) {
@@ -2196,6 +2221,7 @@ async function openFile(file) {
     }
     showToast(e.message || "Failed to open file", 6000);
   } finally {
+    OPENING_FILE = 0;
     recentMenuSuppressed = false;
     hideRecentMenu();
     $("#file").value = "";
@@ -2919,12 +2945,34 @@ function isPdfFacsimile() {
 function isPdfTextNode(n) {
   return n?.type === "paragraph" && !!n.pdf && n.placement?.mode === "fixed";
 }
+// Font substitutes for the PDF fonts people actually meet, in the order a browser should try them.
+const PDF_FONT_STACKS = [
+  [/helvetica|arial/i, ['"Helvetica Neue"', "Helvetica", "Arial", '"Liberation Sans"'], "sans-serif"],
+  [/times/i, ['"Times New Roman"', "Times", '"Liberation Serif"'], "serif"],
+  [/courier/i, ['"Courier New"', "Courier", '"Liberation Mono"'], "monospace"],
+  [/calibri/i, ["Calibri", "Carlito"], "sans-serif"],
+  [/cambria/i, ["Cambria", "Caladea"], "serif"],
+  [/verdana|tahoma|trebuchet|segoe/i, [], "sans-serif"],
+];
+/** CSS font-family for a PDF font name such as "ABCDEF+TimesNewRomanPS-BoldMT". */
 function pdfFontFamily(name) {
-  const f = String(name || "").replace(/["';]/g, "");
-  const generic = /mono|courier|consolas|menlo/i.test(f) ? "monospace"
-    : /times|serif|georgia|garamond|palatino|minion|cambria|book/i.test(f) && !/sans/i.test(f) ? "serif"
-    : "sans-serif";
-  return `${f ? `"${f}", ` : ""}${generic}`;
+  const raw = String(name || "").replace(/["';]/g, "").replace(/^[A-Z]{6}\+/, "").trim();
+  const base = raw
+    .replace(/[-,]?(Bold|Italic|Oblique|Regular|Roman|Medium|Light|Semibold|Black)+(MT)?$/i, "")
+    .replace(/(PS)?MT$/, "")
+    .replace(/PS$/, "");
+  const spaced = base.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[-_]+/g, " ").trim();
+  const stack = [];
+  let generic = null;
+  for (const [re, fonts, g] of PDF_FONT_STACKS) {
+    if (re.test(raw)) { stack.push(...fonts.map(n => n.startsWith('"') ? n : `"${n}"`)); generic = g; break; }
+  }
+  const names = [...new Set([spaced, base, raw].filter(Boolean))].map(n => `"${n}"`);
+  generic = generic
+    || (/mono|courier|consolas|menlo/i.test(raw) ? "monospace"
+      : /times|serif|georgia|garamond|palatino|minion|cambria|book/i.test(raw) && !/sans/i.test(raw) ? "serif"
+      : "sans-serif");
+  return [...new Set([...names, ...stack, generic])].join(", ");
 }
 function pdfFontCss(n, pxPerPt) {
   const st = DOC?.styles?.typeScale?.[n.style] || {};

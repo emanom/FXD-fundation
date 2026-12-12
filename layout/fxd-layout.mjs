@@ -2,7 +2,6 @@
 // Scoped claim: byte-identical pagination for Latin scripts using the built-in width
 // table. CJK, bidirectional, and complex scripts are not yet in the supported set.
 
-import { flattenNodes } from "../writer/node-utils.mjs";
 // The deterministic layout engine. Pure function of (semanticModel, engineVersion)
 // that produces a fixed, paginated layout layer with absolute coordinates.
 //
@@ -19,7 +18,7 @@ import { flattenNodes } from "../writer/node-utils.mjs";
 // what a future tagged-PDF exporter would consume. It never replaces the semantic
 // model — it is derived from it and cached alongside it.
 
-export const LAYOUT_ENGINE_VERSION = "0.1.0";
+export const LAYOUT_ENGINE_VERSION = "0.1.1";
 
 // ---------------------------------------------------------------------------
 // Unit conversion -> points (the engine's internal unit)
@@ -249,6 +248,18 @@ function measureTable(n, datasets, contentWidth) {
 // ---------------------------------------------------------------------------
 // Pagination: flow measured fragments into pages
 // ---------------------------------------------------------------------------
+function flowNodes(nodes) {
+  const out = [];
+  const walk = (list) => {
+    for (const n of list || []) {
+      out.push(n);
+      if (n.type === "heading" && Array.isArray(n.children)) walk(n.children);
+    }
+  };
+  walk(nodes);
+  return out;
+}
+
 export function layoutDocument(doc, datasets = {}, opts = {}) {
   const pg = doc.page || { width: 612, height: 792, unit: "pt", margins: {} };
   const unit = pg.unit || "pt";
@@ -265,8 +276,11 @@ export function layoutDocument(doc, datasets = {}, opts = {}) {
   // measure all body blocks (footnotes handled separately)
   // Placed (grid/fixed) nodes sit at explicit coordinates and never take part in flow.
   const isPlaced = n => n?.placement?.mode === "grid" || n?.placement?.mode === "fixed";
-  const bodyNodes = flattenNodes(doc.nodes).filter(n => n.type !== "footnote" && !isPlaced(n));
-  const footnotes = flattenNodes(doc.nodes).filter(n => n.type === "footnote");
+  // Section children are part of the flow; a figure's content is measured as part of the figure
+  // itself, so it must not be laid out a second time.
+  const flow = flowNodes(doc.nodes);
+  const bodyNodes = flow.filter(n => n.type !== "footnote" && !isPlaced(n));
+  const footnotes = flow.filter(n => n.type === "footnote");
   const frags = bodyNodes.map(n => measureBlock(n, datasets, contentWidth));
 
   const pages = [];

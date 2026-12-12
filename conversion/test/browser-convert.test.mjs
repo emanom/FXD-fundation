@@ -19,7 +19,8 @@ import mammoth from "mammoth";
 import { markdownToModel } from "../browser/markdown.mjs";
 import { htmlToModel } from "../browser/html.mjs";
 import { docxToModel, promoteHeadings, levelFromNumbered, isCoverCandidate } from "../browser/docx.mjs";
-import { pdfToModel, fragmentsFromTextContent } from "../browser/pdf.mjs";
+import { pdfToModel, fragmentsFromTextContent, clampRasterScale } from "../browser/pdf.mjs";
+import { dominantTextColor } from "../pdf-layout-core.mjs";
 import { pandocIdentifier, decodeDataUri, tableFromGrid } from "../browser/model.mjs";
 import { modelToFxd } from "../browser/pack-node.mjs";
 import { openFxd } from "../../writer/fxd-writer.mjs";
@@ -294,6 +295,24 @@ test("docx: cover lines and numbered sections become headings; tables, lists, fo
   }
 });
 
+test("docx: Word code blocks, inline code and strikethrough survive; style-name noise is not reported", { skip: !pandocOk && "pandoc not installed" }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), "fxd-bdocx-code-"));
+  try {
+    const docx = makeDocx(dir, "# Guide\n\nRun `npm test` now and ~~never~~ always.\n\n```python\nprint(\"hi\")\nx = 1\n```\n\nAfter.\n");
+    const model = await docxToModel(docx, { mammoth, DOMParser, filename: "in.docx" });
+    const { document } = await roundTrip(model);
+    const code = document.nodes.find((n) => n.type === "codeblock");
+    assert.ok(code, "a code block");
+    assert.equal(code.text, 'print("hi")\nx = 1');
+    const para = document.nodes.find((n) => n.type === "paragraph");
+    assert.ok(para.content.some((r) => r.text === "npm test" && r.code), JSON.stringify(para.content));
+    assert.ok(para.content.some((r) => r.text === "never" && r.strike));
+    assert.deepEqual(model.warnings.filter((w) => /Unrecognised/.test(w)), []);
+  } finally {
+    rmSync(dir, { recursive: true });
+  }
+});
+
 test("docx: images become assets and bad files fail clearly", { skip: !pandocOk && "pandoc not installed" }, async () => {
   const dir = mkdtempSync(join(tmpdir(), "fxd-bdocx-img-"));
   try {
@@ -398,10 +417,74 @@ test("pdf: fragmentsFromTextContent merges words, adds spaces, skips rotated tex
   assert.equal(frags[1].runs[0].href, null);
 });
 
+function makePixels(w, h, bg = [255, 255, 255]) {
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) { data[i * 4] = bg[0]; data[i * 4 + 1] = bg[1]; data[i * 4 + 2] = bg[2]; data[i * 4 + 3] = 255; }
+  return { data, width: w, height: h };
+}
+/** Sparse "ink" (about a third of the pixels) in a box, like anti-aliased text strokes. */
+function ink(px, box, rgb) {
+  for (let y = box.y; y < box.y + box.h; y++) {
+    for (let x = box.x; x < box.x + box.w; x++) {
+      if ((x + y) % 3 !== 0) continue;
+      const i = (y * px.width + x) * 4;
+      px.data[i] = rgb[0]; px.data[i + 1] = rgb[1]; px.data[i + 2] = rgb[2];
+    }
+  }
+}
+
+test("pdf: dominantTextColor reads text colour off rendered pixels", () => {
+  const box = { x: 10, y: 10, w: 60, h: 14 };
+  const red = makePixels(100, 40); ink(red, box, [220, 20, 30]);
+  assert.equal(dominantTextColor(red, box), "#dc141e");
+  const dark = makePixels(100, 40); ink(dark, box, [10, 10, 12]);
+  assert.equal(dominantTextColor(dark, box), "#000000", "near-black is plain black");
+  const white = makePixels(100, 40, [20, 40, 120]); ink(white, box, [255, 255, 255]);
+  assert.equal(dominantTextColor(white, box), "#ffffff", "light text on a dark background");
+  assert.equal(dominantTextColor(makePixels(100, 40), box), null, "blank area has no colour");
+  assert.equal(dominantTextColor(red, { x: 500, y: 500, w: 5, h: 5 }), null, "outside the page");
+});
+
+test("pdf: text colour is sampled per item and split into runs", () => {
+  const viewport = { transform: [1, 0, 0, -1, 0, 792], width: 612, height: 792 };
+  const content = {
+    styles: { f1: { fontFamily: "sans-serif", ascent: 0.9, descent: -0.2 } },
+    items: [
+      { str: "Plain", transform: [12, 0, 0, 12, 72, 700], width: 30, fontName: "f1" },
+      { str: " ", transform: [12, 0, 0, 12, 102, 700], width: 3, fontName: "f1" },
+      { str: "Red", transform: [12, 0, 0, 12, 106, 700], width: 20, fontName: "f1" },
+    ],
+  };
+  const sampleColor = (x) => (x < 100 ? "#000000" : "#cc0000");
+  const frags = fragmentsFromTextContent(content, viewport, { sampleColor });
+  assert.deepEqual(frags.map((f) => [f.runs[0].text, f.font.color]), [["Plain", "#000000"], ["Red", "#cc0000"]]);
+});
+
+test("pdf: coloured text ends up as run colours in the model (via page pixels)", async () => {
+  const px = makePixels(612, 792);
+  // title line: baseline 720pt, 24pt text => box roughly x 72.., y 792-720-21 = 51 .. 56
+  ink(px, { x: 72, y: 52, w: 160, h: 22 }, [0, 80, 200]);
+  const model = await pdfToModel(makePdfBytes(TINY_LINES), {
+    pdfjs, filename: "c.pdf", renderPage: async () => ({ png: PNG_1x1, pixels: px }),
+  });
+  const { document } = await roundTrip(model);
+  const paras = document.nodes.filter((n) => n.type === "paragraph");
+  assert.equal(paras[0].content[0].color, "#0050c8");
+  assert.equal(paras[1].content.some((r) => r.color), false, "other text stays default (no colour property)");
+});
+
+test("pdf: huge pages are rasterised below the canvas pixel budget", () => {
+  const s = clampRasterScale(150 / 72, 2384, 3370); // A0
+  assert.ok(s < 150 / 72);
+  assert.ok(2384 * s * 3370 * s <= 16_000_000 * 1.001);
+  assert.equal(clampRasterScale(150 / 72, 612, 792), 150 / 72, "normal pages keep 150 dpi");
+});
+
 test("pdf: image-only page gets a raster but no text layer; broken PDFs fail clearly", async () => {
   const empty = makePdfBytes([]);
   const model = await pdfToModel(empty, { pdfjs, renderPage: async () => PNG_1x1 });
   assert.equal(model.document.meta.import.layout, undefined);
+  assert.match(model.warnings[0], /No selectable text/);
   assert.equal(model.document.nodes.filter((n) => n.type === "paragraph").length, 0);
   await roundTrip(model);
   await assert.rejects(() => pdfToModel(new Uint8Array([1, 2, 3, 4]), { pdfjs, renderPage: async () => PNG_1x1 }), /valid PDF|Could not read/i);
@@ -504,6 +587,39 @@ test("reader: a failing browser converter falls back to the API, then reports th
   });
   await assert.rejects(() => window.__t.convertToFxd(fakeFile("x.pdf", "%PDF")), /password-protected/);
   assert.equal(calls.length, 1, "API was attempted as a fallback");
+});
+
+test("reader: conversion notes are shown, and a second open during a conversion is refused", async () => {
+  let release, calls = 0;
+  const gate = new Promise((r) => { release = r; });
+  const { window } = await bootReader("", (w) => {
+    const store = new Map();
+    Object.defineProperty(w, "localStorage", { configurable: true, value: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k),
+    } });
+    w.FxdConvert = {
+      canConvert: () => true,
+      convertToModel: async (file) => {
+        calls++;
+        await gate;
+        const m = await markdownToModel("# Scan\n\nbody", { filename: file.name });
+        m.warnings = ["No selectable text was found", "second note"];
+        return m;
+      },
+    };
+  });
+  const toast = () => window.document.querySelector("#savedToast").textContent;
+  const first = window.__t.openFile(fakeFile("a.md", "x"));
+  await new Promise((r) => setTimeout(r, 20));
+  await window.__t.openFile(fakeFile("b.md", "y"));
+  assert.match(toast(), /Still opening the previous file/);
+  assert.equal(calls, 1, "the second file did not start converting");
+  release();
+  await first;
+  assert.match(toast(), /^Converted and opened — No selectable text was found \(\+1 more\)$/);
+  assert.equal(window.__t.getDoc().meta.title, "Scan");
+  await new Promise((r) => setTimeout(r, 100)); // let the post-open work (recent-docs) finish
+  window.close(); // clears the toast timers that would keep the test process alive
 });
 
 test("reader: dropping a file anywhere on the page opens it", async () => {

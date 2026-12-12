@@ -174,7 +174,10 @@ class HtmlConverter {
         const code = el.querySelector("code");
         const cls = (code?.getAttribute("class") || el.getAttribute("class") || "");
         const lm = /(?:language|lang)-([\w+#-]+)/.exec(cls);
-        this.b.codeblock((el.textContent || "").replace(/^\n/, ""), lm ? lm[1] : "");
+        // Word code blocks arrive as <pre>line<br>line</pre>: keep the line breaks
+        const flat = el.cloneNode(true);
+        for (const br of flat.querySelectorAll("br")) br.replaceWith(flat.ownerDocument.createTextNode("\n"));
+        this.b.codeblock((flat.textContent || "").replace(/^\n/, ""), lm ? lm[1] : "");
         return;
       }
       case "TABLE": this.table(el); return;

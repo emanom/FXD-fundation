@@ -13,6 +13,17 @@ const STYLE_MAP = [
   "p[style-name='Title'] => h1:fresh",
   "p[style-name='Subtitle'] => h2:fresh",
   "p[style-name='Quote'] => p:fresh",
+  // code: Word/pandoc "Source Code" paragraphs become one code block, "Verbatim Char" inline code
+  "p[style-name='Source Code'] => pre:separator('\n')",
+  "p[style-name='Code'] => pre:separator('\n')",
+  "p[style-name='Preformatted Text'] => pre:separator('\n')",
+  "p[style-name='HTML Preformatted'] => pre:separator('\n')",
+  "p[style-name='Macro Text'] => pre:separator('\n')",
+  "r[style-name='Verbatim Char'] => code",
+  "r[style-name='Code Char'] => code",
+  "r[style-name='HTML Code'] => code",
+  "r[style-name='Source Code Char'] => code",
+  "u => u",
 ];
 
 const collapse = (s) => String(s || "").replace(/\s+/g, " ").trim();
@@ -134,6 +145,9 @@ export async function docxToModel(data, opts = {}) {
     autoHeadingIds: true,
     generator: "fxd-browser-docx/0.1",
   });
-  model.warnings = (result.messages || []).map((m) => m.message);
+  // style-name noise ("Unrecognised paragraph style: ...") is not actionable; keep real losses
+  // such as images in formats browsers cannot show.
+  model.warnings = [...new Set((result.messages || []).map((m) => m.message))]
+    .filter((m) => !/^Unrecognised (paragraph|run|table) style/i.test(m));
   return model;
 }
