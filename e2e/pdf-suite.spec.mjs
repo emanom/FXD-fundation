@@ -139,11 +139,12 @@ test.describe("PDF suite baselines (forms + signing)", () => {
 
     await openPdf(page, await makePdf());
     await page.click("#editBtn");
-    await expect(page.locator("#formBtn")).toBeVisible();
+    await expect(page.locator("#addBtn")).toBeVisible();
+    await expect(page.locator("#addBtn")).toHaveText("Insert");
 
-    // Toolbar Form → Text field creates immediately (no name prompt).
-    await page.click("#formBtn");
-    await page.locator("#formPop").locator("[data-form-add='text']").click();
+    // Toolbar Insert → Text field creates immediately (no name prompt).
+    await page.click("#addBtn");
+    await page.locator("#addMenu").locator("[data-add='form-text']").click();
     await expect(page.locator(".pdf-form-item")).toHaveCount(1);
     const textItem = page.locator(".pdf-form-item").first();
     await expect(textItem).toBeVisible();
@@ -156,8 +157,8 @@ test.describe("PDF suite baselines (forms + signing)", () => {
     expect(box1?.height || 0).toBeGreaterThan(10);
 
     // A second text field gets a unique default name (Field 2).
-    await page.click("#formBtn");
-    await page.locator("#formPop").locator("[data-form-add='text']").click();
+    await page.click("#addBtn");
+    await page.locator("#addMenu").locator("[data-add='form-text']").click();
     await expect(page.locator(".pdf-form-item")).toHaveCount(2);
     const names = await page.evaluate(() =>
       DOC.nodes.filter(n => n.pdf?.form?.kind === "text").map(n => n.pdf.form.name));
@@ -218,9 +219,40 @@ test.describe("PDF suite baselines (forms + signing)", () => {
     await page.click("#editBtn");
     // Simulate browsers / embeds that suppress window.prompt (returns null).
     await page.evaluate(() => { window.prompt = () => null; });
-    await page.click("#formBtn");
-    await page.locator("#formPop").locator("[data-form-add='text']").click();
+    await page.click("#addBtn");
+    await page.locator("#addMenu").locator("[data-add='form-text']").click();
     await expect(page.locator(".pdf-form-item")).toHaveCount(1);
     await expect(page.locator(".pdf-form-item input[type='text']")).toBeVisible();
+  });
+
+  test("Insert and place-here menus share Form / Content hierarchy", async ({ page }) => {
+    await openPdf(page, await makePdf());
+    await page.click("#editBtn");
+
+    await page.click("#addBtn");
+    const insert = page.locator("#addMenu");
+    await expect(insert).toBeVisible();
+    await expect(insert.locator(".menu-label").filter({ hasText: "Form" })).toBeVisible();
+    await expect(insert.locator(".menu-label").filter({ hasText: "Content" })).toBeVisible();
+    await expect(insert.locator("[data-add='form-text']")).toBeVisible();
+    await expect(insert.locator("[data-add='tabs']")).toBeHidden();
+    await page.keyboard.press("Escape").catch(() => {});
+    await page.mouse.click(8, 8); // dismiss
+
+    await page.evaluate(() => {
+      const pageEl = document.querySelector(".page");
+      pageEl.scrollIntoView({ block: "center" });
+      const r = pageEl.getBoundingClientRect();
+      pageEl.dispatchEvent(new MouseEvent("contextmenu", {
+        bubbles: true, cancelable: true,
+        clientX: r.left + r.width * 0.4, clientY: r.top + r.height * 0.4, button: 2,
+      }));
+    });
+    const ctx = page.locator("#pageCtxMenu");
+    await expect(ctx).toBeVisible();
+    await expect(ctx.locator(".menu-label").filter({ hasText: "Form" })).toBeVisible();
+    await expect(ctx.locator(".menu-label").filter({ hasText: "Content" })).toBeVisible();
+    await expect(ctx.locator("[data-ctx='heading']")).toBeVisible();
+    await expect(ctx.locator("[data-ctx='list']")).toBeVisible();
   });
 });

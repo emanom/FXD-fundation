@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-58i2uF5N9kh25+1MYP9pQSETunCLi2nWjN8SDUxjWiU='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-Pjc2BncghoqqILP+Tpe25SXBCqjchWKA3LUDlNhFy+I='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -310,8 +310,30 @@
   }
   .dropdown-item:hover { background: var(--field); color: #fff; }
   .dropdown-item:focus-visible { outline: 2px solid var(--signal); outline-offset: -2px; }
+  .dropdown-sep { height: 1px; background: var(--chrome-line); margin: 4px 6px; }
   .chevron { flex-shrink: 0; transition: transform .15s; }
   .dropdown.open > .dropdown-toggle .chevron { transform: rotate(180deg); }
+
+  /* Shared dark popover for Insert / place-here / Sign */
+  .app-menu {
+    position: fixed; z-index: 320; background: var(--chrome-2); border: 1px solid var(--chrome-line);
+    border-radius: var(--radius); padding: 5px; min-width: 168px;
+    box-shadow: 0 8px 24px -6px #000a; display: flex; flex-direction: column; gap: 1px;
+  }
+  .app-menu[hidden] { display: none !important; }
+  .app-menu [hidden] { display: none !important; }
+  .app-menu button {
+    appearance: none; display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+    font: inherit; font-size: 13px; color: #cdd2d8; background: none; border: 0;
+    padding: 8px 12px; border-radius: 5px; cursor: pointer;
+  }
+  .app-menu button:hover { background: var(--field); color: #fff; }
+  .app-menu button:focus-visible { outline: 2px solid var(--signal); outline-offset: -2px; }
+  .app-menu .menu-label {
+    font-size: 10.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase;
+    color: #6b737c; padding: 8px 12px 3px; pointer-events: none; font-family: var(--mono);
+  }
+  .app-menu .sep { height: 1px; background: var(--chrome-line); margin: 4px 8px; }
 
   /* view toggle — the signature control */
   .viewtoggle { display: flex; background: var(--field); border-radius: var(--radius); padding: 3px; gap: 2px; }
@@ -372,12 +394,7 @@
     padding: 9px 18px; border-radius: var(--radius); z-index: 60; opacity: 0;
     transition: opacity .2s, transform .2s; pointer-events: none; }
   .saved-toast.show { opacity: 1; transform: translateX(-50%) translateY(-4px); }
-  .addmenu { position: absolute; top: 52px; right: 130px; z-index: 70; background: var(--chrome-2);
-    border: 1px solid var(--chrome-line); border-radius: var(--radius); padding: 5px; min-width: 150px;
-    box-shadow: 0 8px 24px -6px #000a; }
-  .addmenu button { display: block; width: 100%; text-align: left; font: inherit; font-size: 13px;
-    color: #cdd2d8; background: none; border: 0; padding: 8px 12px; border-radius: 5px; cursor: pointer; }
-  .addmenu button:hover { background: var(--field); color: #fff; }
+  .addmenu.app-menu { position: absolute; z-index: 70; }
   .tablemenu {
     position: fixed; z-index: 220; background: var(--chrome-2); border: 1px solid var(--chrome-line);
     border-radius: var(--radius); padding: 5px; min-width: 180px; box-shadow: 0 8px 24px -6px #000a;
@@ -894,16 +911,6 @@
     position: absolute; z-index: 30; pointer-events: auto;
   }
   /* click-to-add chooser */
-  .grid-add-menu {
-    position: fixed; z-index: 320; background: var(--chrome-2); border: 1px solid var(--chrome-line);
-    border-radius: var(--radius); padding: 5px; min-width: 132px; box-shadow: 0 8px 24px -6px #000a;
-  }
-  .grid-add-menu[hidden] { display: none !important; }
-  .grid-add-menu button {
-    display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; font: inherit; font-size: 13px;
-    color: #cdd2d8; background: none; border: 0; padding: 8px 12px; border-radius: 5px; cursor: pointer;
-  }
-  .grid-add-menu button:hover { background: var(--field); color: #fff; }
   .grid-add-menu .hint-row {
     font-size: 10.5px; color: #6b737c; padding: 4px 12px 5px; font-family: var(--mono);
   }
@@ -1113,21 +1120,7 @@
   body.signing .grid-layer .grid-item.pdf-form-item,
   body.signing .grid-layer .grid-item.is-facsimile { pointer-events: none; }
   body.redacting .grid-layer .grid-item.pdf-form-item { pointer-events: none; }
-  .sign-pop {
-    position: absolute; z-index: 80; background: #fff; border: 1px solid #d5d9de; border-radius: 8px;
-    box-shadow: 0 8px 24px #00000022; padding: 6px; display: flex; flex-direction: column; gap: 4px; min-width: 160px;
-  }
-  .sign-pop[hidden] { display: none !important; }
-  .sign-pop button {
-    appearance: none; border: 0; background: transparent; text-align: left; padding: 8px 10px; border-radius: 6px;
-    font: inherit; font-size: 13px; cursor: pointer; color: var(--ink);
-  }
-  .sign-pop button:hover { background: #f2f4f6; }
-  .sign-pop .ctx-label {
-    font-size: 11px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase;
-    color: var(--ink-soft); padding: 6px 10px 2px; pointer-events: none;
-  }
-  .sign-pop .sep { height: 1px; background: #e6e9ec; margin: 4px 6px; }
+  .sign-pop.app-menu { z-index: 80; }
   .ink-pad-modal {
     position: fixed; inset: 0; z-index: 120; background: #00000055; display: flex; align-items: center; justify-content: center;
   }
@@ -1266,21 +1259,22 @@
             Export <svg class="chevron" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4l3 3 3-3"/></svg>
           </button>
           <div class="dropdown-menu" id="exportMenu" hidden role="menu">
-            <button class="dropdown-item" id="exportHtmlBtn" role="menuitem">
+            <button class="dropdown-item" id="exportHtmlBtn" role="menuitem" title="Download as a self-contained HTML page">
               <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2" width="11" height="10" rx="1.5"/><path d="M4.5 5.5L3 7l1.5 1.5M9.5 5.5L11 7l-1.5 1.5M6.5 9l1-4"/></svg>
-              Export HTML
+              HTML
             </button>
-            <button class="dropdown-item" id="exportPdfBtn" role="menuitem" title="Download a PDF file">
+            <button class="dropdown-item" id="exportPdfBtn" role="menuitem" title="Download a PDF with edits burned in">
               <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="1.5" width="11" height="11" rx="1.5"/><path d="M4 5h3.5a1.5 1.5 0 0 1 0 3H4V5zM4 8h2M9.5 5v6"/></svg>
-              <span id="exportPdfLabel">Export PDF</span>
+              <span id="exportPdfLabel">PDF</span>
             </button>
+            <button class="dropdown-item" id="exportDoclangBtn" role="menuitem" title="Download a DocLang .dclx archive">
+              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5h5l3 3V12a.5.5 0 0 1-.5.5h-7A.5.5 0 0 1 3 12V2.5z"/><path d="M8 2.5V5.5h3M5 8h4M5 10h3"/></svg>
+              DocLang
+            </button>
+            <div class="dropdown-sep" role="separator"></div>
             <button class="dropdown-item" id="exportPrintBtn" role="menuitem" title="Open the browser print dialog">
               <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5V1.5h6V5M4 10H2V5h10v5h-2M4 8.5h6v4H4z"/></svg>
               Print…
-            </button>
-            <button class="dropdown-item" id="exportDoclangBtn" role="menuitem" title="Export DocLang .dclx archive (v0.11)">
-              <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 2.5h5l3 3V12a.5.5 0 0 1-.5.5h-7A.5.5 0 0 1 3 12V2.5z"/><path d="M8 2.5V5.5h3M5 8h4M5 10h3"/></svg>
-              Export DocLang
             </button>
           </div>
         </div>
@@ -1374,34 +1368,33 @@
     <span class="fmt-sep fmt-redact-sep" hidden></span>
     <button type="button" class="fmt-redact" id="redactBtn" hidden aria-pressed="false"
       title="Draw a black box over text to remove. Saving burns it into the page image.">Redact</button>
-    <button type="button" class="fmt-redact" id="signBtn" hidden aria-pressed="false"
+    <button type="button" class="fmt-redact" id="signBtn" hidden aria-pressed="false" aria-haspopup="menu" aria-expanded="false"
       title="Place a typed or drawn signature. Saving burns it into the page image.">Sign</button>
-    <button type="button" class="fmt-redact" id="formBtn" hidden aria-expanded="false"
-      title="Add a fillable text field, checkbox, or dropdown on this PDF page.">Form</button>
     </div>
-    <button class="fmt-add" id="addBtn" title="Add a new block">+ Add element</button>
+    <button class="fmt-add" id="addBtn" type="button" aria-haspopup="menu" aria-expanded="false"
+      title="Insert content on this page">Insert</button>
   </div>
 </div>
-<div class="sign-pop" id="signPop" hidden role="menu" aria-label="Signature style">
-  <button type="button" data-sign-kind="typed" role="menuitem">Type name…</button>
-  <button type="button" data-sign-kind="ink" role="menuitem">Draw signature…</button>
+<div class="app-menu sign-pop" id="signPop" hidden role="menu" aria-label="Signature">
+  <div class="menu-label">Signature</div>
+  <button type="button" data-sign-kind="typed" role="menuitem">Type name</button>
+  <button type="button" data-sign-kind="ink" role="menuitem">Draw</button>
 </div>
-<div class="sign-pop" id="formPop" hidden role="menu" aria-label="Add form field">
-  <button type="button" data-form-add="text" role="menuitem">Text field</button>
-  <button type="button" data-form-add="checkbox" role="menuitem">Checkbox</button>
-  <button type="button" data-form-add="choice" role="menuitem">Dropdown</button>
-</div>
-<div class="sign-pop" id="pageCtxMenu" hidden role="menu" aria-label="Page context menu">
-  <div class="ctx-label" id="pageCtxFormLabel">Add form field</div>
+<div class="app-menu sign-pop" id="pageCtxMenu" hidden role="menu" aria-label="Place on page">
+  <div class="menu-label ctx-pdf-only" id="pageCtxFormLabel">Form</div>
   <button type="button" data-ctx="form-text" class="ctx-pdf-only" role="menuitem">Text field</button>
   <button type="button" data-ctx="form-checkbox" class="ctx-pdf-only" role="menuitem">Checkbox</button>
   <button type="button" data-ctx="form-choice" class="ctx-pdf-only" role="menuitem">Dropdown</button>
   <div class="sep ctx-pdf-only" id="pageCtxFormSep"></div>
-  <button type="button" data-ctx="paragraph" role="menuitem">Text</button>
-  <button type="button" data-ctx="drawing" role="menuitem">Drawing</button>
+  <div class="menu-label ctx-place-only" id="pageCtxContentLabel">Content</div>
+  <button type="button" data-ctx="paragraph" class="ctx-place-only" role="menuitem">Text</button>
+  <button type="button" data-ctx="heading" class="ctx-place-only" role="menuitem">Heading</button>
+  <button type="button" data-ctx="list" class="ctx-place-only" role="menuitem">List</button>
+  <button type="button" data-ctx="drawing" class="ctx-place-only" role="menuitem">Drawing</button>
   <div class="sep ctx-form-only" hidden></div>
-  <button type="button" data-ctx="edit-form" class="ctx-form-only" hidden role="menuitem">Rename field…</button>
-  <button type="button" data-ctx="delete-form" class="ctx-form-only" hidden role="menuitem">Delete field</button>
+  <div class="menu-label ctx-form-only" hidden>Field</div>
+  <button type="button" data-ctx="edit-form" class="ctx-form-only" hidden role="menuitem">Rename</button>
+  <button type="button" data-ctx="delete-form" class="ctx-form-only" hidden role="menuitem">Delete</button>
 </div>
 <div class="ink-pad-modal" id="inkPadModal" hidden>
   <div class="ink-pad-dialog" role="dialog" aria-modal="true" aria-labelledby="inkPadTitle">
@@ -1492,28 +1485,36 @@
 </div>
 <div class="edit-hint" id="editHint" role="status">Editing — click any text to change it, or click empty page space to place text or a drawing anywhere on the grid. Click a drawing to edit it. Double-click blank page space to start or stop editing. Save when done.</div>
 <div class="saved-toast" id="savedToast" role="status" aria-live="polite">Saved</div>
-<div class="addmenu" id="addMenu" hidden>
-  <button data-add="heading">Heading</button>
-  <button data-add="paragraph">Paragraph</button>
-  <button data-add="list">List</button>
-  <button data-add="tabs">Tabs</button>
-  <button data-add="accordion">Accordion</button>
-  <button data-add="table">Table</button>
-  <button data-add="image">Image</button>
-  <button data-add="drawing">Drawing</button>
-  <button data-add="footnote">Footnote</button>
-  <button data-add="form-text" class="add-pdf-only" hidden>Text field</button>
-  <button data-add="form-checkbox" class="add-pdf-only" hidden>Checkbox</button>
-  <button data-add="form-choice" class="add-pdf-only" hidden>Dropdown</button>
+<div class="app-menu addmenu" id="addMenu" hidden role="menu" aria-label="Insert">
+  <div class="menu-label add-pdf-only" hidden>Form</div>
+  <button type="button" data-add="form-text" class="add-pdf-only" hidden role="menuitem">Text field</button>
+  <button type="button" data-add="form-checkbox" class="add-pdf-only" hidden role="menuitem">Checkbox</button>
+  <button type="button" data-add="form-choice" class="add-pdf-only" hidden role="menuitem">Dropdown</button>
+  <div class="sep add-pdf-only" hidden></div>
+  <div class="menu-label">Content</div>
+  <button type="button" data-add="paragraph" role="menuitem">Text</button>
+  <button type="button" data-add="heading" role="menuitem">Heading</button>
+  <button type="button" data-add="list" role="menuitem">List</button>
+  <button type="button" data-add="drawing" role="menuitem">Drawing</button>
+  <button type="button" data-add="image" role="menuitem">Image</button>
+  <div class="sep add-flow-only"></div>
+  <div class="menu-label add-flow-only">Blocks</div>
+  <button type="button" data-add="tabs" class="add-flow-only" role="menuitem">Tabs</button>
+  <button type="button" data-add="accordion" class="add-flow-only" role="menuitem">Accordion</button>
+  <button type="button" data-add="table" class="add-flow-only" role="menuitem">Table</button>
+  <button type="button" data-add="footnote" class="add-flow-only" role="menuitem">Footnote</button>
 </div>
-<div class="grid-add-menu" id="gridAddMenu" hidden>
-  <button data-grid-add="form-text" class="grid-add-pdf-only" hidden>Text field</button>
-  <button data-grid-add="form-checkbox" class="grid-add-pdf-only" hidden>Checkbox</button>
-  <button data-grid-add="form-choice" class="grid-add-pdf-only" hidden>Dropdown</button>
-  <button data-grid-add="paragraph">Text</button>
-  <button data-grid-add="heading">Heading</button>
-  <button data-grid-add="list">List</button>
-  <button data-grid-add="drawing">Drawing</button>
+<div class="app-menu grid-add-menu" id="gridAddMenu" hidden role="menu" aria-label="Place on page">
+  <div class="menu-label grid-add-pdf-only" hidden>Form</div>
+  <button type="button" data-grid-add="form-text" class="grid-add-pdf-only" hidden role="menuitem">Text field</button>
+  <button type="button" data-grid-add="form-checkbox" class="grid-add-pdf-only" hidden role="menuitem">Checkbox</button>
+  <button type="button" data-grid-add="form-choice" class="grid-add-pdf-only" hidden role="menuitem">Dropdown</button>
+  <div class="sep grid-add-pdf-only" hidden></div>
+  <div class="menu-label">Content</div>
+  <button type="button" data-grid-add="paragraph" role="menuitem">Text</button>
+  <button type="button" data-grid-add="heading" role="menuitem">Heading</button>
+  <button type="button" data-grid-add="list" role="menuitem">List</button>
+  <button type="button" data-grid-add="drawing" role="menuitem">Drawing</button>
 </div>
 <div class="tablemenu" id="tableMenu" hidden>
   <button data-act="add-row-above">Add row above</button>
@@ -4450,7 +4451,7 @@ function renderGridLayer(pageIdx, drawPageW, drawPageH, pxPerPt, displayScale, p
   const guides = EDITING ? gridGuidesSvg(g) : "";
   const hint = EDITING && pageIsEmpty && !items
     ? `<div class="grid-empty-hint">${isPdfFacsimile()
-      ? "Click Form in the toolbar to add a field, or click here for text / a drawing"
+      ? "Click here or use Insert to add a field, text, or drawing"
       : "Click anywhere to add text or a drawing"}</div>` : "";
   const redacts = renderRedactionOverlays(pageIdx, pxPerPt);
   return `<div class="grid-layer${EDITING ? " editing" : ""}" data-grid-page="${pageIdx}" style="width:${drawPageW}px;height:${drawPageH}px">${guides}${hint}${items}${redacts}<div class="grid-ghost" hidden></div></div>`;
@@ -4519,7 +4520,7 @@ function hideGridAddMenu(clearPending = true) {
 }
 // New elements on an imported PDF page start wider (the page has no margins to fill).
 function gridDefaultSpan(g, col) { return Math.min(isPdfFacsimile() ? 3 : 2, g.cols - col); }
-// A spot on the page the user is currently looking at (for the toolbar "+ Add element").
+// A spot on the page the user is currently looking at (for toolbar Insert).
 function visiblePagePoint() {
   const g = gridGeometry();
   const pages = [...stage.querySelectorAll(".page")];
@@ -4550,10 +4551,30 @@ function openGridAddMenuAt(e, pageEl) {
   }
   const m = $("#gridAddMenu");
   const pdfOnly = isPdfFacsimile();
-  m.querySelectorAll(".grid-add-pdf-only").forEach(b => { b.hidden = !pdfOnly; });
+  m.querySelectorAll(".grid-add-pdf-only").forEach(el => { el.hidden = !pdfOnly; });
+  hideInsertMenu();
+  hideSignPop();
+  hidePageCtxMenu();
   m.hidden = false;
-  m.style.left = Math.min(e.clientX + 2, window.innerWidth - 150) + "px";
-  m.style.top = Math.min(e.clientY + 2, window.innerHeight - 220) + "px";
+  positionAppMenu(m, e.clientX + 2, e.clientY + 2);
+}
+// Keep popovers fully on-screen (flip above the pointer when near the bottom).
+function positionAppMenu(m, clientX, clientY) {
+  if (!m) return;
+  m.style.left = "0px";
+  m.style.top = "0px";
+  const mw = Math.max(m.offsetWidth || 168, 168);
+  const mh = Math.max(m.offsetHeight || 200, 40);
+  const pad = 8;
+  let left = clientX;
+  let top = clientY;
+  if (left + mw > window.innerWidth - pad) left = window.innerWidth - mw - pad;
+  if (left < pad) left = pad;
+  if (top + mh > window.innerHeight - pad) top = clientY - mh;
+  if (top < pad) top = pad;
+  if (top + mh > window.innerHeight - pad) top = Math.max(pad, window.innerHeight - mh - pad);
+  m.style.left = left + "px";
+  m.style.top = top + "px";
 }
 // ---- free-space placement ------------------------------------------------------
 // New elements must not land on top of existing content. We build a coarse occupancy
@@ -4772,7 +4793,7 @@ function gridAddFormAt(kind, page, pt, opts = {}) {
   GRID_ADD_PENDING = null;
   hideGridAddMenu();
   hidePageCtxMenu();
-  hideFormPop();
+  hideInsertMenu();
   scheduleDraft();
   reindex(); renderSidebar(); render();
   toastText(`Added “${name}” — type to fill; right-click or double-click to rename`, 2400);
@@ -5165,22 +5186,19 @@ function showPageCtxMenu(clientX, clientY, opts = {}) {
   const pdf = isPdfFacsimile();
   const onForm = !!opts.formId;
   m.querySelectorAll(".ctx-pdf-only").forEach(el => { el.hidden = !pdf || onForm; });
+  m.querySelectorAll(".ctx-place-only").forEach(el => { el.hidden = onForm; });
   m.querySelectorAll(".ctx-form-only").forEach(el => { el.hidden = !onForm; });
-  const formLabel = $("#pageCtxFormLabel");
-  if (formLabel) formLabel.hidden = !pdf || onForm;
   hideGridAddMenu();
   hideSignPop();
-  hideFormPop();
+  hideInsertMenu();
   m.hidden = false;
-  const w = Math.min(200, window.innerWidth - 16);
-  m.style.left = Math.max(8, Math.min(clientX, window.innerWidth - w - 8)) + "px";
-  m.style.top = Math.max(8, Math.min(clientY, window.innerHeight - 220)) + "px";
+  positionAppMenu(m, clientX, clientY);
 }
 stage.addEventListener("contextmenu", e => {
   if (!EDITING || VIEW !== "page" || !DOC) return;
   const page = e.target.closest(".page");
   if (!page) return;
-  if (e.target.closest(".fmtbar, #gridAddMenu, #addMenu, #signPop, #formPop, #inkPadModal, .draw-toolbar-float")) return;
+  if (e.target.closest(".fmtbar, #gridAddMenu, #addMenu, #signPop, #inkPadModal, .draw-toolbar-float")) return;
   e.preventDefault();
   const formItem = e.target.closest(".pdf-form-item");
   if (formItem) {
@@ -5192,6 +5210,14 @@ stage.addEventListener("contextmenu", e => {
   PAGE_CTX = { page: pageIndexOf(page), x: pt.x, y: pt.y };
   showPageCtxMenu(e.clientX, e.clientY);
 }, { capture: true });
+function placeCtxContent(kind, ctx) {
+  if (isPdfFacsimile()) {
+    if (kind === "drawing") gridAddElementFree(kind, ctx.page, { x: ctx.x, y: ctx.y });
+    else gridAddElementAt(kind, ctx.page, { x: ctx.x, y: ctx.y });
+  } else {
+    addBlock(kind, flowAnchorAtPagePoint(ctx.page, { x: ctx.x, y: ctx.y }));
+  }
+}
 $("#pageCtxMenu")?.addEventListener("click", e => {
   const btn = e.target.closest("[data-ctx]");
   if (!btn || !PAGE_CTX) return;
@@ -5205,14 +5231,8 @@ $("#pageCtxMenu")?.addEventListener("click", e => {
     gridAddFormAt(act.slice(5), ctx.page, { x: ctx.x, y: ctx.y });
     return;
   }
-  if (act === "drawing") {
-    if (isPdfFacsimile()) gridAddElementFree("drawing", ctx.page, { x: ctx.x, y: ctx.y });
-    else addBlock("drawing", flowAnchorAtPagePoint(ctx.page, { x: ctx.x, y: ctx.y }));
-    return;
-  }
-  if (act === "paragraph") {
-    if (isPdfFacsimile()) gridAddElementAt("paragraph", ctx.page, { x: ctx.x, y: ctx.y });
-    else addBlock("paragraph", flowAnchorAtPagePoint(ctx.page, { x: ctx.x, y: ctx.y }));
+  if (act === "paragraph" || act === "heading" || act === "list" || act === "drawing") {
+    placeCtxContent(act, ctx);
   }
 });
 document.addEventListener("mousedown", e => {
@@ -6520,11 +6540,13 @@ function setEditing(on) {
   syncToggle();
   document.body.classList.toggle("editing", on);
   $("#editBtn").setAttribute("aria-pressed", on ? "true" : "false");
-  $("#editBtn").textContent = on ? "Done editing" : "Edit";
+  $("#editBtn").textContent = on ? "Done" : "Edit";
   $("#fmtbar").hidden = !(on && DOC);
   if (!on) {
-    $("#addMenu").hidden = true;
+    hideInsertMenu();
     hideGridAddMenu();
+    hidePageCtxMenu();
+    hideSignPop();
     GRID_SELECTED = null;
     DRAW_ACTIVE = null;
     DRAW_TEXT_EDIT = null;
@@ -6550,7 +6572,7 @@ $("#signBtn").addEventListener("click", () => {
   if (SIGN_MODE) { setSignMode(false); return; }
   const pop = $("#signPop");
   if (pop && !pop.hidden) { hideSignPop(); return; }
-  hideFormPop();
+  hideInsertMenu();
   showSignPop();
 });
 $("#signPop")?.addEventListener("click", e => {
@@ -6560,25 +6582,9 @@ $("#signPop")?.addEventListener("click", e => {
   if (btn.dataset.signKind === "ink") openInkPad();
   else setSignMode(true, { kind: "typed" });
 });
-$("#formBtn")?.addEventListener("click", () => {
-  if (!isPdfFacsimile()) return;
-  if (!EDITING) { setEditing(true); }
-  const pop = $("#formPop");
-  if (pop && !pop.hidden) { hideFormPop(); return; }
-  hideSignPop();
-  showFormPop();
-});
-$("#formPop")?.addEventListener("click", e => {
-  const btn = e.target.closest("[data-form-add]");
-  if (!btn) return;
-  hideFormPop();
-  addFormFieldFromToolbar(btn.dataset.formAdd);
-});
 document.addEventListener("mousedown", e => {
   if (e.target.closest("#signPop, #signBtn, #inkPadModal")) return;
   hideSignPop();
-  if (e.target.closest("#formPop, #formBtn")) return;
-  hideFormPop();
 });
 function openInkPad() {
   const modal = $("#inkPadModal"), canvas = $("#inkPadCanvas");
@@ -6987,44 +6993,52 @@ function selectBlock(id, scroll) {
   if (el) { el.classList.add("selected"); if (scroll && el.scrollIntoView) el.scrollIntoView({ behavior: "smooth", block: "center" }); }
 }
 
-// open the Add menu positioned near a given element
+// Insert menu (toolbar) — one place for form fields + content (+ flow blocks off-PDF).
 let addMenuAnchor = null;
+function hideInsertMenu() {
+  const m = $("#addMenu");
+  if (m) m.hidden = true;
+  const btn = $("#addBtn");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+  addMenuAnchor = null;
+}
 function openAddMenuAt(anchorEl) {
   const m = $("#addMenu");
+  if (!m) return;
   addMenuAnchor = anchorEl;
-  // imported PDF pages only show freely placed elements, so hide flow-only blocks there
-  const flowOnly = new Set(["tabs", "accordion", "table", "footnote"]);
   const pdf = isPdfFacsimile();
-  m.querySelectorAll("[data-add]").forEach(b => {
-    if (b.classList.contains("add-pdf-only")) b.hidden = !pdf;
-    else b.hidden = pdf && flowOnly.has(b.dataset.add);
-  });
+  m.querySelectorAll(".add-pdf-only").forEach(el => { el.hidden = !pdf; });
+  m.querySelectorAll(".add-flow-only").forEach(el => { el.hidden = !!pdf; });
+  hideSignPop();
+  hidePageCtxMenu();
+  hideGridAddMenu(false);
   if (anchorEl) {
     const r = anchorEl.getBoundingClientRect();
     m.style.top = (r.bottom + 4) + "px";
-    m.style.left = Math.min(r.left, window.innerWidth - 170) + "px";
+    m.style.left = Math.min(r.left, window.innerWidth - 190) + "px";
     m.style.right = "auto";
   } else {
     m.style.top = "52px"; m.style.right = "130px"; m.style.left = "auto";
   }
   m.hidden = false;
+  const btn = $("#addBtn");
+  if (btn && anchorEl === btn) btn.setAttribute("aria-expanded", "true");
 }
 
 $("#addBtn").addEventListener("click", e => {
   e.stopPropagation();
   const m = $("#addMenu");
-  if (m.hidden) openAddMenuAt(e.currentTarget); else m.hidden = true;
+  if (!m.hidden) { hideInsertMenu(); return; }
+  openAddMenuAt(e.currentTarget);
 });
 document.addEventListener("click", e => {
   if (!e.target.closest("#addMenu") && !e.target.closest("#addBtn") && !e.target.closest("[data-insert]")) {
-    $("#addMenu").hidden = true;
-    addMenuAnchor = null;
+    hideInsertMenu();
   }
 });
 $("#addMenu").addEventListener("click", e => {
   const btn = e.target.closest("[data-add]"); if (!btn) return;
-  $("#addMenu").hidden = true;
-  addMenuAnchor = null;
+  hideInsertMenu();
   const kind = btn.dataset.add;
   if (String(kind).startsWith("form-")) {
     addFormFieldFromToolbar(kind.slice(5));
@@ -7361,13 +7375,12 @@ function setRedactions(list) {
 }
 function syncRedactChrome() {
   const on = !!(DOC && isPdfFacsimile());
-  const btn = $("#redactBtn"), sign = $("#signBtn"), form = $("#formBtn");
+  const btn = $("#redactBtn"), sign = $("#signBtn");
   const sep = document.querySelector(".fmt-redact-sep");
   if (btn) { btn.hidden = !on; if (!on) btn.setAttribute("aria-pressed", "false"); }
-  if (sign) { sign.hidden = !on; if (!on) sign.setAttribute("aria-pressed", "false"); }
-  if (form) {
-    form.hidden = !on;
-    if (!on) { form.setAttribute("aria-expanded", "false"); hideFormPop(); }
+  if (sign) {
+    sign.hidden = !on;
+    if (!on) { sign.setAttribute("aria-pressed", "false"); sign.setAttribute("aria-expanded", "false"); hideSignPop(); }
   }
   if (sep) sep.hidden = !on;
   if (!on && REDACT_MODE) setRedactMode(false);
@@ -7378,26 +7391,10 @@ function syncEditHint() {
   const hint = $("#editHint");
   if (!hint) return;
   if (DOC && isPdfFacsimile()) {
-    hint.textContent = "Editing PDF — Form adds a field instantly (no dialog). Right-click the page to place one, or double-click a field to rename. Sign / Redact as needed.";
+    hint.textContent = "Editing PDF — Insert adds a field or content. Click or right-click the page to place at the pointer. Sign / Redact as needed.";
   } else {
-    hint.textContent = "Editing — click any text to change it, or click empty page space to place text or a drawing anywhere on the grid. Click a drawing to edit it. Double-click blank page space to start or stop editing. Save when done.";
+    hint.textContent = "Editing — click text to change it, or Insert / click empty space to place content. Double-click blank space to finish. Save when done.";
   }
-}
-function hideFormPop() {
-  const pop = $("#formPop");
-  if (pop) pop.hidden = true;
-  const btn = $("#formBtn");
-  if (btn) btn.setAttribute("aria-expanded", "false");
-}
-function showFormPop() {
-  const btn = $("#formBtn"), pop = $("#formPop");
-  if (!btn || !pop || !EDITING || !isPdfFacsimile()) return;
-  hideSignPop();
-  const r = btn.getBoundingClientRect();
-  pop.hidden = false;
-  btn.setAttribute("aria-expanded", "true");
-  pop.style.left = Math.max(8, Math.min(window.innerWidth - 180, r.left)) + "px";
-  pop.style.top = (r.bottom + 6) + "px";
 }
 function addFormFieldFromToolbar(kind) {
   if (!EDITING || !isPdfFacsimile()) {
@@ -7441,12 +7438,15 @@ function setRedactMode(on) {
 function hideSignPop() {
   const pop = $("#signPop");
   if (pop) pop.hidden = true;
+  const btn = $("#signBtn");
+  if (btn) btn.setAttribute("aria-expanded", "false");
 }
 function showSignPop() {
   const btn = $("#signBtn"), pop = $("#signPop");
   if (!btn || !pop) return;
   const r = btn.getBoundingClientRect();
   pop.hidden = false;
+  btn.setAttribute("aria-expanded", "true");
   pop.style.left = Math.max(8, Math.min(window.innerWidth - 180, r.left)) + "px";
   pop.style.top = (r.bottom + 6) + "px";
 }

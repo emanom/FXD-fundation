@@ -80,7 +80,7 @@ test.describe("PDF edit safety", () => {
     await replaceParagraph(page, "CONFIDENTIAL", REPLACEMENT);
     const info = await editedParagraph(page);
     await page.click("#exportToggleBtn");
-    await expect(page.locator("#exportPdfLabel")).toHaveText("Export PDF");
+    await expect(page.locator("#exportPdfLabel")).toHaveText("PDF");
     const { bytes, name } = await download(page, () => page.click("#exportPdfBtn"));
     expect(name).toMatch(/\.pdf$/);
     expect(Buffer.from(bytes).subarray(0, 5).toString()).toBe("%PDF-");
