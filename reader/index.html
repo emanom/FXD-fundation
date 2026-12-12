@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-zAH1PN3GrgjlFrS4Lg6gKzb/VXtiDVvHwkd+jCOayE0='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-58i2uF5N9kh25+1MYP9pQSETunCLi2nWjN8SDUxjWiU='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -1088,13 +1088,14 @@
   body.redacting .grid-layer .grid-item.pdf-text-item { pointer-events: none; }
   body.redacting .grid-layer .grid-item.is-facsimile { pointer-events: none; }
   .grid-item.pdf-form-item {
-    z-index: 4; background: #fffce8cc; border: 1px solid #c9a227aa; border-radius: 2px;
-    padding: 0; overflow: hidden;
+    z-index: 4; background: #fff8d6; border: 1.5px solid #b8860b; border-radius: 3px;
+    padding: 0; overflow: visible; box-shadow: 0 1px 3px #00000022;
   }
   .grid-item.pdf-form-item input, .grid-item.pdf-form-item select {
     width: 100%; height: 100%; border: 0; background: transparent; padding: 1px 4px;
     font: 12px/1.2 "Helvetica Neue", Helvetica, Arial, sans-serif; box-sizing: border-box;
   }
+  .grid-item.pdf-form-item input::placeholder { color: #8a7040; opacity: .85; }
   .grid-item.pdf-form-item input[type="checkbox"] {
     width: auto; height: auto; margin: 2px; accent-color: #0b6a61;
   }
@@ -4458,6 +4459,7 @@ function renderGridLayer(pageIdx, drawPageW, drawPageH, pxPerPt, displayScale, p
 // ---- grid layer interactions --------------------------------------------------
 let GRID_PENDING_FOCUS = null; // node id to focus after the next page render
 let GRID_PENDING_SCROLL = null; // node id to scroll into view after the next page render
+let GRID_PENDING_FORM_FOCUS = null; // form control to focus after create
 
 function pageIndexOf(pageEl) {
   return [...stage.querySelectorAll(".page")].indexOf(pageEl);
@@ -4726,7 +4728,7 @@ function gridAddElementAt(kind, page, pt) {
 function makeFormNode(kind, page, box, name, options) {
   const formKind = kind === "checkbox" ? "checkbox" : kind === "choice" ? "choice" : "text";
   const form = { kind: formKind, name: name || (formKind === "checkbox" ? "Check" : formKind === "choice" ? "Choice" : "Field"), value: formKind === "checkbox" ? false : "" };
-  if (formKind === "choice") form.options = (options && options.length ? options : ["Option 1", "Option 2", "Option 3"]);
+  if (formKind === "choice") form.options = (options && options.length ? options : ["Yes", "No", "Maybe"]);
   const label = formKind === "checkbox" ? "No" : "";
   return {
     id: newId("form"),
@@ -4736,36 +4738,44 @@ function makeFormNode(kind, page, box, name, options) {
     pdf: { form },
   };
 }
-function gridAddFormAt(kind, page, pt) {
+// Unique default labels so adding Field / Check / Choice never needs a blocking prompt.
+function nextFormName(formKind) {
+  const base = formKind === "checkbox" ? "Check" : formKind === "choice" ? "Choice" : "Field";
+  const used = new Set((DOC?.nodes || []).filter(isPdfFormNode).map(n => String(n.pdf?.form?.name || "")));
+  if (!used.has(base)) return base;
+  for (let i = 2; i < 1000; i++) {
+    const cand = `${base} ${i}`;
+    if (!used.has(cand)) return cand;
+  }
+  return `${base} ${Date.now()}`;
+}
+// Instant create — no window.prompt. Rename later via right-click or double-click.
+function gridAddFormAt(kind, page, pt, opts = {}) {
   const g = gridGeometry();
   const formKind = kind === "checkbox" ? "checkbox" : kind === "choice" ? "choice" : "text";
-  let name = formKind === "checkbox" ? "Check" : formKind === "choice" ? "Choice" : "Field";
-  let options = null;
-  const asked = prompt(formKind === "choice"
-    ? "Field name and options (name: opt1, opt2, …):"
-    : "Field name:", formKind === "choice" ? "Choice: Yes, No, Maybe" : name);
-  if (asked == null) return;
-  if (formKind === "choice") {
-    const parts = String(asked).split(":");
-    name = (parts[0] || "Choice").trim().slice(0, 80) || "Choice";
-    options = (parts.slice(1).join(":") || "Yes, No, Maybe").split(",").map(s => s.trim()).filter(Boolean);
-    if (!options.length) options = ["Option 1", "Option 2"];
-  } else {
-    name = String(asked).trim().slice(0, 80) || name;
-  }
+  const name = (opts.name && String(opts.name).trim().slice(0, 80)) || nextFormName(formKind);
+  const options = formKind === "choice"
+    ? (opts.options && opts.options.length ? opts.options : ["Yes", "No", "Maybe"])
+    : null;
   const w = formKind === "checkbox" ? 88 : 160;
   const h = formKind === "checkbox" ? 18 : 22;
+  // Keep toolbar-created fields below the sticky chrome; context-menu uses the pointer.
+  const yFloor = opts.fromToolbar ? Math.max(FREE_EDGE, 56) : FREE_EDGE;
   const x = Math.max(0, Math.min(pt.x, g.pageW - w));
-  const y = Math.max(0, Math.min(pt.y, g.pageH - h));
+  const y = Math.max(yFloor, Math.min(pt.y, g.pageH - h));
   pushUndo();
   const node = makeFormNode(formKind, page, { x, y, w, h }, name, options);
   DOC.nodes.push(node);
   GRID_SELECTED = node.id;
+  GRID_PENDING_SCROLL = node.id;
+  GRID_PENDING_FORM_FOCUS = node.id;
   GRID_ADD_PENDING = null;
   hideGridAddMenu();
+  hidePageCtxMenu();
+  hideFormPop();
   scheduleDraft();
   reindex(); renderSidebar(); render();
-  toastText("Form field added — fill it in Edit mode; Save burns the value into the page", 2400);
+  toastText(`Added “${name}” — type to fill; right-click or double-click to rename`, 2400);
 }
 function editPdfFormMeta(id) {
   const n = DOC.nodes.find(x => x.id === id && isPdfFormNode(x));
@@ -4857,6 +4867,16 @@ function wireGridLayers() {
     requestAnimationFrame(() => {
       const el = stage.querySelector(`.grid-item [data-edit="${CSS.escape(id)}"], .grid-item li[data-list="${CSS.escape(id)}"]`);
       if (el) { el.focus(); placeCaretEnd(el); }
+    });
+  }
+  if (GRID_PENDING_FORM_FOCUS) {
+    const id = GRID_PENDING_FORM_FOCUS;
+    GRID_PENDING_FORM_FOCUS = null;
+    requestAnimationFrame(() => {
+      const el = stage.querySelector(`[data-form-id="${CSS.escape(id)}"]`);
+      if (!el) return;
+      el.focus();
+      if (typeof el.select === "function" && el.type === "text") el.select();
     });
   }
 }
@@ -7358,7 +7378,7 @@ function syncEditHint() {
   const hint = $("#editHint");
   if (!hint) return;
   if (DOC && isPdfFacsimile()) {
-    hint.textContent = "Editing PDF — Form (toolbar) or right-click the page to add a text field, checkbox, or dropdown. Sign / Redact as needed. Save burns changes into the page image.";
+    hint.textContent = "Editing PDF — Form adds a field instantly (no dialog). Right-click the page to place one, or double-click a field to rename. Sign / Redact as needed.";
   } else {
     hint.textContent = "Editing — click any text to change it, or click empty page space to place text or a drawing anywhere on the grid. Click a drawing to edit it. Double-click blank page space to start or stop editing. Save when done.";
   }
@@ -7389,11 +7409,19 @@ function addFormFieldFromToolbar(kind) {
   const formKind = kind === "checkbox" ? "checkbox" : kind === "choice" ? "choice" : "text";
   const w = formKind === "checkbox" ? 88 : 160;
   const h = formKind === "checkbox" ? 18 : 22;
-  const free = findFreeSpot(pageOccupancy(pref.page), g, w, h, pref, 1);
-  const pt = free
-    ? { x: free.x, y: free.y }
-    : { x: Math.max(FREE_EDGE, Math.min(pref.x, g.pageW - w - FREE_EDGE)), y: Math.max(FREE_EDGE, Math.min(pref.y + 80, g.pageH - h - FREE_EDGE)) };
-  gridAddFormAt(kind, pref.page, pt);
+  // Prefer a free gap near the visible viewport; never park under the sticky toolbar.
+  const prefer = { x: pref.x, y: Math.max(pref.y, 72) };
+  const free = findFreeSpot(pageOccupancy(pref.page), g, w, h, prefer, 1);
+  let pt;
+  if (free) {
+    pt = { x: free.x, y: Math.max(free.y, 56) };
+  } else {
+    pt = {
+      x: Math.max(FREE_EDGE, Math.min(prefer.x, g.pageW - w - FREE_EDGE)),
+      y: Math.max(56, Math.min(prefer.y + 40, g.pageH - h - FREE_EDGE)),
+    };
+  }
+  gridAddFormAt(kind, pref.page, pt, { fromToolbar: true });
 }
 function setRedactMode(on) {
   const next = !!(on && EDITING && isPdfFacsimile());
