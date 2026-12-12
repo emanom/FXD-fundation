@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-2QYeeATcsgjKdZczm3YtqrSJOCRf4Jr80c2H8PhkRXI='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-fZNMK2ZgPRu89cGSaIgjZXzlgmIKQpIN45xh2WQMcI4='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -1105,9 +1105,50 @@
     position: absolute; color: #1a1a6a; font: italic 700 18px "Segoe Script", "Brush Script MT", "Apple Chancery", cursive, serif;
     white-space: nowrap; line-height: 1; text-shadow: 0 0 1px #fff;
   }
+  .pdf-sign-mark.pdf-sign-ink { color: transparent; text-shadow: none; }
+  .pdf-sign-mark.pdf-sign-ink svg { display: block; width: 100%; height: 100%; overflow: visible; }
   body.signing .grid-layer { cursor: crosshair; pointer-events: auto; touch-action: none; }
-  body.signing .grid-layer .grid-item.pdf-text-item { pointer-events: none; }
+  body.signing .grid-layer .grid-item.pdf-text-item,
+  body.signing .grid-layer .grid-item.pdf-form-item,
   body.signing .grid-layer .grid-item.is-facsimile { pointer-events: none; }
+  body.redacting .grid-layer .grid-item.pdf-form-item { pointer-events: none; }
+  .sign-pop {
+    position: absolute; z-index: 80; background: #fff; border: 1px solid #d5d9de; border-radius: 8px;
+    box-shadow: 0 8px 24px #00000022; padding: 6px; display: flex; flex-direction: column; gap: 4px; min-width: 160px;
+  }
+  .sign-pop[hidden] { display: none !important; }
+  .sign-pop button {
+    appearance: none; border: 0; background: transparent; text-align: left; padding: 8px 10px; border-radius: 6px;
+    font: inherit; font-size: 13px; cursor: pointer; color: var(--ink);
+  }
+  .sign-pop button:hover { background: #f2f4f6; }
+  .ink-pad-modal {
+    position: fixed; inset: 0; z-index: 120; background: #00000055; display: flex; align-items: center; justify-content: center;
+  }
+  .ink-pad-modal[hidden] { display: none !important; }
+  .ink-pad-dialog {
+    background: #fff; border-radius: 12px; padding: 18px 20px 16px; width: min(440px, calc(100vw - 32px));
+    box-shadow: 0 16px 48px #00000033;
+  }
+  .ink-pad-dialog h3 { margin: 0 0 6px; font-size: 16px; }
+  .ink-pad-dialog p { margin: 0 0 12px; font-size: 12.5px; color: var(--ink-soft); }
+  .ink-pad-dialog canvas {
+    display: block; width: 100%; height: auto; border: 1px solid #d5d9de; border-radius: 8px;
+    background: #fafbfc; touch-action: none; cursor: crosshair;
+  }
+  .ink-pad-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+  .ink-pad-actions button {
+    appearance: none; border: 1px solid #d5d9de; background: #fff; border-radius: 6px;
+    padding: 7px 12px; font: inherit; font-size: 13px; cursor: pointer;
+  }
+  .ink-pad-actions button.primary { background: var(--signal); color: #fff; border-color: var(--signal); font-weight: 600; }
+  .grid-item.pdf-form-item.is-selected { outline: 1.5px solid var(--signal); outline-offset: 2px; }
+  .grid-item.pdf-form-item .grid-item-grip,
+  .grid-item.pdf-form-item .grid-item-delete,
+  .grid-item.pdf-form-item .grid-handle { display: none; }
+  .grid-item.pdf-form-item.is-selected .grid-item-grip,
+  .grid-item.pdf-form-item.is-selected .grid-item-delete,
+  .grid-item.pdf-form-item.is-selected .grid-handle { display: flex; }
 
   .pdf-redact-layer { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
   .pdf-redact-mark {
@@ -1328,9 +1369,25 @@
     <button type="button" class="fmt-redact" id="redactBtn" hidden aria-pressed="false"
       title="Draw a black box over text to remove. Saving burns it into the page image.">Redact</button>
     <button type="button" class="fmt-redact" id="signBtn" hidden aria-pressed="false"
-      title="Click the page to place a typed signature. Saving burns it into the page image.">Sign</button>
+      title="Place a typed or drawn signature. Saving burns it into the page image.">Sign</button>
     </div>
     <button class="fmt-add" id="addBtn" title="Add a new block">+ Add element</button>
+  </div>
+</div>
+<div class="sign-pop" id="signPop" hidden role="menu" aria-label="Signature style">
+  <button type="button" data-sign-kind="typed" role="menuitem">Type name…</button>
+  <button type="button" data-sign-kind="ink" role="menuitem">Draw signature…</button>
+</div>
+<div class="ink-pad-modal" id="inkPadModal" hidden>
+  <div class="ink-pad-dialog" role="dialog" aria-modal="true" aria-labelledby="inkPadTitle">
+    <h3 id="inkPadTitle">Draw your signature</h3>
+    <p>Draw with the mouse or finger, then place it on the page.</p>
+    <canvas id="inkPadCanvas" width="400" height="160" aria-label="Signature drawing pad"></canvas>
+    <div class="ink-pad-actions">
+      <button type="button" id="inkPadClear">Clear</button>
+      <button type="button" id="inkPadCancel">Cancel</button>
+      <button type="button" class="primary" id="inkPadUse">Use signature</button>
+    </div>
   </div>
 </div>
 
@@ -1426,6 +1483,9 @@
   <button data-grid-add="heading">Heading</button>
   <button data-grid-add="list">List</button>
   <button data-grid-add="drawing">Drawing</button>
+  <button data-grid-add="form-text" class="grid-add-pdf-only" hidden>Text field</button>
+  <button data-grid-add="form-checkbox" class="grid-add-pdf-only" hidden>Checkbox</button>
+  <button data-grid-add="form-choice" class="grid-add-pdf-only" hidden>Dropdown</button>
 </div>
 <div class="tablemenu" id="tableMenu" hidden>
   <button data-act="add-row-above">Add row above</button>
@@ -2134,10 +2194,13 @@ const DRAFT_DELAY_MS = 2500;
 const DRAFT_MAX_BYTES = 100 * 1024 * 1024;
 const DRAFT_MAX_AGE_MS = 30 * 24 * 3600 * 1000;
 let PDF_REDACTIONS = []; // pending marks; burned on save/export (see pdfSafeView)
-let PDF_SIGNATURES = []; // pending typed signatures; burned on save/export
+let PDF_SIGNATURES = []; // pending typed/ink signatures; burned on save/export
 let REDACT_MODE = false;
 let SIGN_MODE = false;
 let SIGN_NAME = "";
+let SIGN_KIND = "typed"; // "typed" | "ink"
+let SIGN_INK = null; // { strokes: [{ points:[{x,y}], width }], aspect }
+let INK_PAD = null; // live drawing state for the pad modal
 let REDACT_DRAG = null; // { page, x0, y0, el }
 let CLEAN_SNAP = null, DIRTY = false, DRAFT_TIMER = 0, DRAFT_BUSY = false, DRAFT_AGAIN = false, DRAFT_WARNED = false;
 let DOC_KEY = null; // file name the open document came from; keys its draft
@@ -3647,8 +3710,24 @@ function placedBoundsPt(n, g) {
   return { x: p.x || 0, y: p.y || 0, w: p.w || 100, h: p.h != null ? p.h : 100, col: null, span: null };
 }
 // Snap a node into the column grid. Legacy fixed nodes migrate to grid placement
-// the first time they are moved or resized.
+// the first time they are moved or resized — except AcroForm fields, which stay fixed.
+function commitFixedPlacement(node, page, x, y, w, h) {
+  node.placement = {
+    mode: "fixed",
+    page,
+    x: Math.round(x * 100) / 100,
+    y: Math.round(y * 100) / 100,
+    w: Math.round(Math.max(8, w) * 100) / 100,
+    h: Math.round(Math.max(10, h) * 100) / 100,
+  };
+}
 function commitGridPlacement(node, g, page, col, span, y, h) {
+  if (isPdfFormNode(node)) {
+    const x = gridColX(g, col);
+    const w = gridSpanW(g, span);
+    commitFixedPlacement(node, page, x, y, w, h != null ? h : (node.placement?.h || 22));
+    return;
+  }
   col = Math.max(0, Math.min(col, g.cols - 1));
   span = Math.max(1, Math.min(span, g.cols - col));
   const placement = { mode: "grid", page, col, colSpan: span, y: Math.round(y * 100) / 100 };
@@ -4311,7 +4390,8 @@ function renderGridItem(n, g, pxPerPt, displayScale, opts = {}) {
     } else {
       control = `<input type="text" data-form-id="${esc(n.id)}" value="${esc(f.value ?? "")}" placeholder="${esc(f.name || "")}" ${EDITING ? "" : "readonly"}>`;
     }
-    return `<div class="grid-item pdf-form-item" data-grid-id="${esc(n.id)}" style="left:${left}px;top:${top}px;width:${w}px;height:${h}px">${control}</div>`;
+    const chrome = EDITING ? gridItemChrome({ ...n, type: "vector" }) : "";
+    return `<div class="grid-item pdf-form-item${selected}" data-grid-id="${esc(n.id)}" style="left:${left}px;top:${top}px;width:${w}px;height:${h}px">${control}${chrome}</div>`;
   }
   if (isPdfTextNode(n)) {
     const t = renderPdfTextItem(n, pxPerPt, !!opts.lifted);
@@ -4438,9 +4518,11 @@ function openGridAddMenuAt(e, pageEl) {
     showGridGhost(layer, g, gridColX(g, col), Math.min(pt.y, g.pageH - 60), gridSpanW(g, span), 48);
   }
   const m = $("#gridAddMenu");
+  const pdfOnly = isPdfFacsimile();
+  m.querySelectorAll(".grid-add-pdf-only").forEach(b => { b.hidden = !pdfOnly; });
   m.hidden = false;
   m.style.left = Math.min(e.clientX + 2, window.innerWidth - 150) + "px";
-  m.style.top = Math.min(e.clientY + 2, window.innerHeight - 190) + "px";
+  m.style.top = Math.min(e.clientY + 2, window.innerHeight - 220) + "px";
 }
 // ---- free-space placement ------------------------------------------------------
 // New elements must not land on top of existing content. We build a coarse occupancy
@@ -4601,12 +4683,83 @@ function commitGridNode(kind, node) {
 }
 // Add an element exactly where the user pointed (text elements; the click chose the spot).
 function gridAddElementAt(kind, page, pt) {
+  if (String(kind).startsWith("form-")) {
+    gridAddFormAt(kind.slice(5), page, pt);
+    return;
+  }
   const g = gridGeometry();
   const col = gridColFromX(g, pt.x);
   const span = gridDefaultSpan(g, col);
   const y = Math.max(0, Math.min(pt.y, g.pageH - 48));
   pushUndo();
   commitGridNode(kind, makeGridNode(kind, g, { page, col, span, y, h: kind === "drawing" ? 180 : null }));
+}
+function makeFormNode(kind, page, box, name, options) {
+  const formKind = kind === "checkbox" ? "checkbox" : kind === "choice" ? "choice" : "text";
+  const form = { kind: formKind, name: name || (formKind === "checkbox" ? "Check" : formKind === "choice" ? "Choice" : "Field"), value: formKind === "checkbox" ? false : "" };
+  if (formKind === "choice") form.options = (options && options.length ? options : ["Option 1", "Option 2", "Option 3"]);
+  const label = formKind === "checkbox" ? "No" : "";
+  return {
+    id: newId("form"),
+    type: "paragraph",
+    content: [{ type: "text", text: label }],
+    placement: { mode: "fixed", page, x: box.x, y: box.y, w: box.w, h: box.h },
+    pdf: { form },
+  };
+}
+function gridAddFormAt(kind, page, pt) {
+  const g = gridGeometry();
+  const formKind = kind === "checkbox" ? "checkbox" : kind === "choice" ? "choice" : "text";
+  let name = formKind === "checkbox" ? "Check" : formKind === "choice" ? "Choice" : "Field";
+  let options = null;
+  const asked = prompt(formKind === "choice"
+    ? "Field name and options (name: opt1, opt2, …):"
+    : "Field name:", formKind === "choice" ? "Choice: Yes, No, Maybe" : name);
+  if (asked == null) return;
+  if (formKind === "choice") {
+    const parts = String(asked).split(":");
+    name = (parts[0] || "Choice").trim().slice(0, 80) || "Choice";
+    options = (parts.slice(1).join(":") || "Yes, No, Maybe").split(",").map(s => s.trim()).filter(Boolean);
+    if (!options.length) options = ["Option 1", "Option 2"];
+  } else {
+    name = String(asked).trim().slice(0, 80) || name;
+  }
+  const w = formKind === "checkbox" ? 88 : 160;
+  const h = formKind === "checkbox" ? 18 : 22;
+  const x = Math.max(0, Math.min(pt.x, g.pageW - w));
+  const y = Math.max(0, Math.min(pt.y, g.pageH - h));
+  pushUndo();
+  const node = makeFormNode(formKind, page, { x, y, w, h }, name, options);
+  DOC.nodes.push(node);
+  GRID_SELECTED = node.id;
+  GRID_ADD_PENDING = null;
+  hideGridAddMenu();
+  scheduleDraft();
+  reindex(); renderSidebar(); render();
+  toastText("Form field added — fill it in Edit mode; Save burns the value into the page", 2400);
+}
+function editPdfFormMeta(id) {
+  const n = DOC.nodes.find(x => x.id === id && isPdfFormNode(x));
+  if (!n) return;
+  const f = n.pdf.form;
+  if (f.kind === "choice") {
+    const cur = `${f.name || "Choice"}: ${(f.options || []).join(", ")}`;
+    const asked = prompt("Field name and options (name: opt1, opt2, …):", cur);
+    if (asked == null) return;
+    const parts = String(asked).split(":");
+    pushUndo();
+    f.name = (parts[0] || f.name || "Choice").trim().slice(0, 80) || "Choice";
+    const opts = (parts.slice(1).join(":") || (f.options || []).join(", ")).split(",").map(s => s.trim()).filter(Boolean);
+    if (opts.length) f.options = opts;
+    if (f.value && !f.options.includes(f.value)) f.value = "";
+  } else {
+    const asked = prompt("Field name:", f.name || (f.kind === "checkbox" ? "Check" : "Field"));
+    if (asked == null) return;
+    pushUndo();
+    f.name = String(asked).trim().slice(0, 80) || f.name;
+  }
+  scheduleDraft();
+  render();
 }
 // Add an element in the nearest free gap near `pt` so it never covers existing content.
 function gridAddElementFree(kind, page, pt) {
@@ -4745,22 +4898,33 @@ function onGridDragMove(e) {
   if (d.kind === "move") {
     const newX = d.orig.x + dx;
     d.y = Math.max(0, Math.min(d.g.pageH - 24, d.orig.y + dy));
+    d.x = Math.max(0, Math.min(d.g.pageW - 24, newX));
     d.col = Math.max(0, Math.min(d.g.cols - d.span, gridNearestCol(d.g, newX)));
     d.item.style.left = `${newX * k}px`;
     d.item.style.top = `${d.y * k}px`;
-    showGridGhost(d.layer, d.g, gridColX(d.g, d.col), d.y, gridSpanW(d.g, d.span), d.hPt, k);
+    if (isPdfFormNode(d.node)) {
+      showGridGhost(d.layer, d.g, d.x, d.y, d.orig.w, d.hPt, k);
+    } else {
+      showGridGhost(d.layer, d.g, gridColX(d.g, d.col), d.y, gridSpanW(d.g, d.span), d.hPt, k);
+    }
   } else {
     if (d.handle === "e" || d.handle === "se") {
-      const wRaw = Math.max(d.g.colW * 0.6, d.orig.w + dx);
+      const minW = isPdfFormNode(d.node) ? 16 : d.g.colW * 0.6;
+      const wRaw = Math.max(minW, d.orig.w + dx);
+      d.w = wRaw;
       d.span = Math.max(1, Math.min(d.g.cols - d.col, gridSpanFromW(d.g, wRaw)));
       d.item.style.width = `${wRaw * k}px`;
     }
     if (d.handle === "s" || d.handle === "se") {
-      d.h = Math.max(24, (d.orig.h != null ? d.orig.h : 100) + dy);
+      d.h = Math.max(isPdfFormNode(d.node) ? 12 : 24, (d.orig.h != null ? d.orig.h : 100) + dy);
       d.item.style.height = `${d.h * k}px`;
     }
     const hGhost = d.h != null ? d.h : d.item.getBoundingClientRect().height / k;
-    showGridGhost(d.layer, d.g, gridColX(d.g, d.col), d.orig.y, gridSpanW(d.g, d.span), hGhost, k);
+    if (isPdfFormNode(d.node)) {
+      showGridGhost(d.layer, d.g, d.orig.x, d.orig.y, d.w != null ? d.w : d.orig.w, hGhost, k);
+    } else {
+      showGridGhost(d.layer, d.g, gridColX(d.g, d.col), d.orig.y, gridSpanW(d.g, d.span), hGhost, k);
+    }
   }
 }
 function endGridDrag() {
@@ -4773,9 +4937,17 @@ function endGridDrag() {
   hideGridGhost();
   if (!d.moved) return; // click without drag: nothing changed, no re-render
   pushUndo();
-  const keepH = d.kind === "resize" ? d.h : (d.node.placement?.h != null ? d.node.placement.h : (d.node.type === "vector" ? d.hPt : null));
-  const y = d.kind === "move" ? d.y : d.orig.y;
-  commitGridPlacement(d.node, d.g, d.page, d.col, d.span, y, keepH);
+  if (isPdfFormNode(d.node)) {
+    const x = d.kind === "move" ? (d.x != null ? d.x : d.orig.x) : d.orig.x;
+    const y = d.kind === "move" ? d.y : d.orig.y;
+    const w = d.kind === "resize" && d.w != null ? d.w : d.orig.w;
+    const h = d.kind === "resize" && d.h != null ? d.h : (d.node.placement?.h ?? d.orig.h ?? 22);
+    commitFixedPlacement(d.node, d.page, x, y, w, h);
+  } else {
+    const keepH = d.kind === "resize" ? d.h : (d.node.placement?.h != null ? d.node.placement.h : (d.node.type === "vector" ? d.hPt : null));
+    const y = d.kind === "move" ? d.y : d.orig.y;
+    commitGridPlacement(d.node, d.g, d.page, d.col, d.span, y, keepH);
+  }
   render();
 }
 
@@ -4907,8 +5079,13 @@ stage.addEventListener("mousedown", e => {
     // click only deselect instead of opening the add chooser
     if (item.classList.contains("pdf-text-item")) { if (GRID_SELECTED) setGridSelection(null); return; }
     if (GRID_SELECTED !== id) setGridSelection(id);
-    // vector elements have no text caret: grab anywhere to move them
     const node = findPlacedNode(id);
+    // form fields: click chrome to select/move; inputs keep their own focus
+    if (isPdfFormNode(node)) {
+      if (!e.target.closest("input, select, textarea, label")) startGridMove(e, item);
+      return;
+    }
+    // vector elements have no text caret: grab anywhere to move them
     if (node?.type === "vector" && DRAW_ACTIVE !== id) { startGridMove(e, item); return; }
     return; // text elements: let the caret land in the contenteditable
   }
@@ -4936,6 +5113,11 @@ stage.addEventListener("dblclick", e => {
   const item = e.target.closest(".grid-item");
   if (item) {
     const node = findPlacedNode(item.dataset.gridId);
+    if (isPdfFormNode(node)) {
+      e.preventDefault();
+      editPdfFormMeta(node.id);
+      return;
+    }
     if (node?.type === "vector" && DRAW_ACTIVE !== node.id) {
       e.preventDefault();
       GRID_SELECTED = node.id;
@@ -6247,12 +6429,101 @@ $("#redactBtn").addEventListener("click", () => {
 });
 $("#signBtn").addEventListener("click", () => {
   if (!isPdfFacsimile()) return;
-  if (SIGN_MODE) setSignMode(false);
-  else setSignMode(true);
+  if (SIGN_MODE) { setSignMode(false); return; }
+  const pop = $("#signPop");
+  if (pop && !pop.hidden) { hideSignPop(); return; }
+  showSignPop();
+});
+$("#signPop")?.addEventListener("click", e => {
+  const btn = e.target.closest("[data-sign-kind]");
+  if (!btn) return;
+  hideSignPop();
+  if (btn.dataset.signKind === "ink") openInkPad();
+  else setSignMode(true, { kind: "typed" });
+});
+document.addEventListener("mousedown", e => {
+  if (e.target.closest("#signPop, #signBtn, #inkPadModal")) return;
+  hideSignPop();
+});
+function openInkPad() {
+  const modal = $("#inkPadModal"), canvas = $("#inkPadCanvas");
+  if (!modal || !canvas) return;
+  modal.hidden = false;
+  const ctx = canvas.getContext("2d");
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.strokeStyle = "#1a1a6a"; ctx.lineWidth = 2.2;
+  INK_PAD = { strokes: [], current: null, ctx, canvas };
+  const pos = (ev) => {
+    const r = canvas.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)),
+      y: Math.max(0, Math.min(1, (ev.clientY - r.top) / r.height)),
+    };
+  };
+  const drawSeg = (a, b) => {
+    ctx.beginPath();
+    ctx.moveTo(a.x * canvas.width, a.y * canvas.height);
+    ctx.lineTo(b.x * canvas.width, b.y * canvas.height);
+    ctx.stroke();
+  };
+  const onDown = (ev) => {
+    if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    ev.preventDefault();
+    try { canvas.setPointerCapture(ev.pointerId); } catch {}
+    const p = pos(ev);
+    INK_PAD.current = { points: [p], width: 2.2 };
+  };
+  const onMove = (ev) => {
+    if (!INK_PAD?.current) return;
+    const p = pos(ev);
+    const pts = INK_PAD.current.points;
+    const prev = pts[pts.length - 1];
+    pts.push(p);
+    drawSeg(prev, p);
+  };
+  const onUp = () => {
+    if (!INK_PAD?.current) return;
+    if (INK_PAD.current.points.length >= 2) INK_PAD.strokes.push(INK_PAD.current);
+    INK_PAD.current = null;
+  };
+  canvas.onpointerdown = onDown;
+  canvas.onpointermove = onMove;
+  canvas.onpointerup = onUp;
+  canvas.onpointercancel = onUp;
+}
+function closeInkPad() {
+  const modal = $("#inkPadModal"), canvas = $("#inkPadCanvas");
+  if (modal) modal.hidden = true;
+  if (canvas) { canvas.onpointerdown = canvas.onpointermove = canvas.onpointerup = canvas.onpointercancel = null; }
+  INK_PAD = null;
+}
+$("#inkPadClear")?.addEventListener("click", () => {
+  const canvas = $("#inkPadCanvas");
+  if (!canvas || !INK_PAD) return;
+  INK_PAD.ctx.clearRect(0, 0, canvas.width, canvas.height);
+  INK_PAD.strokes = [];
+  INK_PAD.current = null;
+});
+$("#inkPadCancel")?.addEventListener("click", () => closeInkPad());
+$("#inkPadUse")?.addEventListener("click", () => {
+  if (!INK_PAD?.strokes?.length) { showToast("Draw something first", 1800); return; }
+  const canvas = $("#inkPadCanvas");
+  SIGN_INK = {
+    strokes: INK_PAD.strokes.map(s => ({ points: s.points.slice(), width: s.width })),
+    aspect: canvas ? canvas.width / canvas.height : 2.5,
+  };
+  closeInkPad();
+  setSignMode(true, { kind: "ink" });
+});
+$("#inkPadModal")?.addEventListener("mousedown", e => {
+  if (e.target === $("#inkPadModal")) closeInkPad();
 });
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape" && (REDACT_MODE || SIGN_MODE)) {
-    setRedactMode(false); setSignMode(false); e.preventDefault();
+  if (e.key === "Escape") {
+    if ($("#inkPadModal") && !$("#inkPadModal").hidden) { closeInkPad(); e.preventDefault(); return; }
+    if (REDACT_MODE || SIGN_MODE) {
+      setRedactMode(false); setSignMode(false); e.preventDefault();
+    }
   }
 });
 
@@ -6914,9 +7185,27 @@ function normalizeRedaction(m) {
 function normalizeSignature(m) {
   if (!m || typeof m !== "object") return null;
   const page = Number(m.page), x = Number(m.x), y = Number(m.y), w = Number(m.w), h = Number(m.h);
+  if (![page, x, y, w, h].every(Number.isFinite) || page < 0 || w <= 0 || h <= 0) return null;
+  const kind = m.kind === "ink" || (Array.isArray(m.strokes) && m.strokes.length) ? "ink" : "typed";
+  if (kind === "ink") {
+    const strokes = (Array.isArray(m.strokes) ? m.strokes : [])
+      .map(s => {
+        const pts = (Array.isArray(s?.points) ? s.points : [])
+          .map(p => ({ x: Number(p.x), y: Number(p.y) }))
+          .filter(p => Number.isFinite(p.x) && Number.isFinite(p.y));
+        if (pts.length < 2) return null;
+        return { points: pts, width: Number(s.width) > 0 ? Number(s.width) : 2 };
+      })
+      .filter(Boolean);
+    if (!strokes.length) return null;
+    return { page: Math.floor(page), x, y, w, h, kind: "ink", strokes };
+  }
   const name = String(m.text || "").trim().slice(0, 80);
-  if (!name || ![page, x, y, w, h].every(Number.isFinite) || page < 0 || w <= 0 || h <= 0) return null;
-  return { page: Math.floor(page), x, y, w, h, text: name, size: Number(m.size) > 0 ? Number(m.size) : 18 };
+  if (!name) return null;
+  return { page: Math.floor(page), x, y, w, h, kind: "typed", text: name, size: Number(m.size) > 0 ? Number(m.size) : 18 };
+}
+function signatureIsDrawable(m) {
+  return m && (m.kind === "ink" ? Array.isArray(m.strokes) && m.strokes.length : !!m.text);
 }
 function isPdfFormNode(n) {
   return n?.type === "paragraph" && !!n.pdf?.form && n.placement?.mode === "fixed";
@@ -6950,47 +7239,94 @@ function setRedactMode(on) {
     REDACT_DRAG = null;
   }
 }
-function setSignMode(on) {
+function hideSignPop() {
+  const pop = $("#signPop");
+  if (pop) pop.hidden = true;
+}
+function showSignPop() {
+  const btn = $("#signBtn"), pop = $("#signPop");
+  if (!btn || !pop) return;
+  const r = btn.getBoundingClientRect();
+  pop.hidden = false;
+  pop.style.left = Math.max(8, Math.min(window.innerWidth - 180, r.left)) + "px";
+  pop.style.top = (r.bottom + 6) + "px";
+}
+function setSignMode(on, opts = {}) {
   const next = !!(on && EDITING && isPdfFacsimile());
-  if (next) {
-    setRedactMode(false);
-    if (!SIGN_NAME) {
-      const typed = prompt("Type the signature to place (name or initials):", SIGN_NAME || "");
-      if (typed == null) { SIGN_MODE = false; document.body.classList.remove("signing"); return; }
-      SIGN_NAME = String(typed).trim().slice(0, 80);
-      if (!SIGN_NAME) { showToast("Enter a signature first", 2000); return; }
-    }
+  if (!next) {
+    SIGN_MODE = false;
+    document.body.classList.remove("signing");
+    hideSignPop();
+    const btn = $("#signBtn");
+    if (btn) { btn.setAttribute("aria-pressed", "false"); btn.classList.toggle("active", false); }
+    return;
   }
-  SIGN_MODE = next;
-  document.body.classList.toggle("signing", next);
+  setRedactMode(false);
+  if (opts.kind === "typed" || (!opts.kind && !SIGN_INK && !opts.skipPrompt)) {
+    const typed = prompt("Type the signature to place (name or initials):", SIGN_NAME || "");
+    if (typed == null) { setSignMode(false); return; }
+    SIGN_NAME = String(typed).trim().slice(0, 80);
+    if (!SIGN_NAME) { showToast("Enter a signature first", 2000); setSignMode(false); return; }
+    SIGN_KIND = "typed";
+    SIGN_INK = null;
+  } else if (opts.kind === "ink") {
+    if (!SIGN_INK?.strokes?.length) { showToast("Draw a signature first", 2000); setSignMode(false); return; }
+    SIGN_KIND = "ink";
+  } else if (SIGN_KIND === "ink" && !SIGN_INK?.strokes?.length) {
+    setSignMode(false); return;
+  } else if (SIGN_KIND === "typed" && !SIGN_NAME) {
+    setSignMode(false); return;
+  }
+  SIGN_MODE = true;
+  document.body.classList.add("signing");
+  hideSignPop();
   const btn = $("#signBtn");
-  if (btn) {
-    btn.setAttribute("aria-pressed", next ? "true" : "false");
-    btn.classList.toggle("active", next);
-  }
+  if (btn) { btn.setAttribute("aria-pressed", "true"); btn.classList.toggle("active", true); }
+  toastText(SIGN_KIND === "ink" ? "Click the page to place your drawn signature" : "Click the page to place the signature", 2200);
 }
 function placeSignatureAt(pageEl, clientX, clientY) {
-  if (!SIGN_NAME) return;
   const page = pageIndexOf(pageEl);
   const pt = pagePt(pageEl, clientX, clientY);
-  const size = 18;
-  const w = Math.max(40, SIGN_NAME.length * size * 0.55), h = size * 1.35;
+  let mark = null;
+  if (SIGN_KIND === "ink" && SIGN_INK?.strokes?.length) {
+    const aspect = SIGN_INK.aspect > 0 ? SIGN_INK.aspect : 2.5;
+    const w = 140, h = w / aspect;
+    mark = { page, x: pt.x - w * 0.1, y: pt.y - h * 0.7, w, h, kind: "ink", strokes: SIGN_INK.strokes };
+  } else if (SIGN_NAME) {
+    const size = 18;
+    const w = Math.max(40, SIGN_NAME.length * size * 0.55), h = size * 1.35;
+    mark = { page, x: pt.x, y: pt.y - h * 0.75, w, h, kind: "typed", text: SIGN_NAME, size };
+  }
+  if (!mark) return;
   pushUndo();
-  PDF_SIGNATURES = PDF_SIGNATURES.concat([{ page, x: pt.x, y: pt.y - h * 0.75, w, h, text: SIGN_NAME, size }]);
+  PDF_SIGNATURES = PDF_SIGNATURES.concat([mark]);
   scheduleDraft();
   render();
   toastText("Signature placed — Save to burn it into the page", 2200);
 }
+function inkStrokesToSvg(strokes, wPx, hPx) {
+  if (!strokes?.length) return "";
+  const paths = strokes.map(s => {
+    const d = s.points.map((p, i) => `${i ? "L" : "M"}${(p.x * wPx).toFixed(2)} ${(p.y * hPx).toFixed(2)}`).join(" ");
+    const sw = Math.max(1, (s.width || 2) * (wPx / 400));
+    return `<path d="${d}" fill="none" stroke="#1a1a6a" stroke-width="${sw.toFixed(2)}" stroke-linecap="round" stroke-linejoin="round"/>`;
+  }).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${wPx}" height="${hPx}" viewBox="0 0 ${wPx} ${hPx}">${paths}</svg>`;
+}
 function renderRedactionOverlays(pageIdx, pxPerPt) {
   const marks = PDF_REDACTIONS.filter(m => m.page === pageIdx && m.w > 0 && m.h > 0);
-  const signs = PDF_SIGNATURES.filter(m => m.page === pageIdx && m.text);
+  const signs = PDF_SIGNATURES.filter(m => m.page === pageIdx && signatureIsDrawable(m));
   let html = "";
   if (marks.length) html += `<div class="pdf-redact-layer" aria-hidden="true">${marks.map(m =>
     `<div class="pdf-redact-mark" style="left:${m.x * pxPerPt}px;top:${m.y * pxPerPt}px;width:${m.w * pxPerPt}px;height:${m.h * pxPerPt}px"></div>`
   ).join("")}</div>`;
-  if (signs.length) html += `<div class="pdf-sign-layer" aria-hidden="true">${signs.map(m =>
-    `<div class="pdf-sign-mark" style="left:${m.x * pxPerPt}px;top:${m.y * pxPerPt}px;font-size:${(m.size || 18) * pxPerPt}px">${esc(m.text)}</div>`
-  ).join("")}</div>`;
+  if (signs.length) html += `<div class="pdf-sign-layer" aria-hidden="true">${signs.map(m => {
+    if (m.kind === "ink") {
+      const w = m.w * pxPerPt, h = m.h * pxPerPt;
+      return `<div class="pdf-sign-mark pdf-sign-ink" style="left:${m.x * pxPerPt}px;top:${m.y * pxPerPt}px;width:${w}px;height:${h}px">${inkStrokesToSvg(m.strokes, w, h)}</div>`;
+    }
+    return `<div class="pdf-sign-mark" style="left:${m.x * pxPerPt}px;top:${m.y * pxPerPt}px;font-size:${(m.size || 18) * pxPerPt}px">${esc(m.text)}</div>`;
+  }).join("")}</div>`;
   return html;
 }
 function beginRedactDrag(e, pageEl) {
@@ -7128,7 +7464,7 @@ async function pdfSafeView() {
   if (!isPdfFacsimile()) return null;
   const edited = DOC.nodes.filter(n => isPdfTextNode(n) && pdfIsEdited(n));
   const marks = PDF_REDACTIONS.filter(m => m.w > 0 && m.h > 0);
-  const signs = PDF_SIGNATURES.filter(m => m.text && m.w > 0 && m.h > 0);
+  const signs = PDF_SIGNATURES.filter(m => signatureIsDrawable(m) && m.w > 0 && m.h > 0);
   const forms = DOC.nodes.filter(isPdfFormNode);
   if (!edited.length && !marks.length && !signs.length && !forms.length) return null;
   const assetBytes = { ...ASSET_BYTES };
@@ -7180,12 +7516,28 @@ async function pdfSafeView() {
 
 function pdfPaintSignatures(ctx, signs, pxPerPt) {
   for (const m of signs) {
-    const size = (m.size || 18) * pxPerPt;
     ctx.save();
-    ctx.font = `italic 700 ${size}px "Segoe Script", "Brush Script MT", cursive, serif`;
-    ctx.fillStyle = "#1a1a6a";
-    ctx.textBaseline = "alphabetic";
-    ctx.fillText(m.text, m.x * pxPerPt, (m.y + (m.size || 18) * 0.85) * pxPerPt);
+    if (m.kind === "ink" && Array.isArray(m.strokes)) {
+      const ox = m.x * pxPerPt, oy = m.y * pxPerPt, bw = m.w * pxPerPt, bh = m.h * pxPerPt;
+      ctx.strokeStyle = "#1a1a6a";
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (const s of m.strokes) {
+        const pts = s.points || [];
+        if (pts.length < 2) continue;
+        ctx.lineWidth = Math.max(1, (s.width || 2) * (bw / 400));
+        ctx.beginPath();
+        ctx.moveTo(ox + pts[0].x * bw, oy + pts[0].y * bh);
+        for (let i = 1; i < pts.length; i++) ctx.lineTo(ox + pts[i].x * bw, oy + pts[i].y * bh);
+        ctx.stroke();
+      }
+    } else if (m.text) {
+      const size = (m.size || 18) * pxPerPt;
+      ctx.font = `italic 700 ${size}px "Segoe Script", "Brush Script MT", cursive, serif`;
+      ctx.fillStyle = "#1a1a6a";
+      ctx.textBaseline = "alphabetic";
+      ctx.fillText(m.text, m.x * pxPerPt, (m.y + (m.size || 18) * 0.85) * pxPerPt);
+    }
     ctx.restore();
   }
 }
@@ -7416,7 +7768,7 @@ async function exportPdfFile() {
   for (const img of pageImgs) {
     const pg = pdfPageOf(img), pw = img.placement.w, ph = img.placement.h;
     const marks = PDF_REDACTIONS.filter(m => m.page === pg && m.w > 0 && m.h > 0);
-    const signs = PDF_SIGNATURES.filter(m => m.page === pg && m.text);
+    const signs = PDF_SIGNATURES.filter(m => m.page === pg && signatureIsDrawable(m));
     const onPage = DOC.nodes.filter(n => pdfPageOf(n) === pg && n !== img && !pdfTouchesRedaction(n, marks));
     const edited = onPage.filter(n => isPdfTextNode(n) && pdfIsEdited(n));
     const forms = onPage.filter(isPdfFormNode);
