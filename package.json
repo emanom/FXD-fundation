@@ -1,7 +1,7 @@
 {
   "name": "@fxd/foundation",
   "version": "1.0.0",
-  "description": "FXD document format \u2014 reference schema, writer, reader, editor, layout engine, and Pandoc bridge",
+  "description": "FXD document format — reference schema, writer, reader, editor, layout engine, and Pandoc bridge",
   "type": "module",
   "license": "Apache-2.0",
   "exports": {
@@ -75,6 +75,7 @@
     "jszip": "^3.10.1"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.66.0",
     "esbuild": "^0.28.2",
     "jsdom": "^26.1.0",

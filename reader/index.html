@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-dSgtFYDgNccjR/Qe/1w/KiEQqfrL2ZPApWjcDcMJAAg='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-GHH4R5suxHuKiaR8sxlCB/gqUiPH1qFNRKgzzxgawPM='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -524,6 +524,9 @@
   mark { background: #9ee8de; color: #1f2c2a; border-radius: 2px; padding: 0 1px; }
 
   /* ---- stage ---- */
+  .skip-link { position: absolute; left: 8px; top: -48px; z-index: 200; background: var(--signal); color: var(--chrome); padding: 8px 14px; border-radius: var(--radius); font-weight: 600; text-decoration: none; }
+  .skip-link:focus { top: 8px; outline: 2px solid #fff; outline-offset: 2px; }
+  .stage:focus-visible { outline: 2px solid var(--signal); outline-offset: -3px; }
   .stage { flex: 1; overflow-y: auto; padding: 34px; display: flex; flex-direction: column; align-items: center; gap: 26px; }
   .stage.reflow { padding: 0; }
 
@@ -536,7 +539,7 @@
   }
   .page-num {
     position: absolute; top: 10px; right: -64px; font-family: var(--mono);
-    font-size: 11px; color: #6b737c; white-space: nowrap;
+    font-size: 11px; color: #9aa3ad; white-space: nowrap;
   }
   .page-header, .page-footer {
     position: absolute; box-sizing: border-box;
@@ -930,7 +933,7 @@
   figure.fig figcaption .lbl { font-weight: 650; color: var(--ink); }
 
   .footnotes { margin-top: 36px; padding-top: 14px; border-top: 1px solid var(--rule-strong); }
-  .footnotes h4 { font-family: var(--sans); font-size: 11px; letter-spacing: .08em;
+  .footnotes h2.notes-title { font-family: var(--sans); font-size: 11px; letter-spacing: .08em;
     text-transform: uppercase; color: var(--ink-faint); margin: 0 0 8px; }
   .footnotes li { font-family: var(--serif); font-size: 13px; color: var(--ink-soft); line-height: 1.5; }
   .fn-target:target { background: #1fb6a820; }
@@ -1139,6 +1142,7 @@
 </style>
 </head>
 <body>
+<a class="skip-link" href="#stage">Skip to document</a>
 <header>
   <div class="header-zone header-zone--left">
     <div class="brand"><span class="mark">FXD</span><span class="sub">reader</span></div>
@@ -1147,7 +1151,7 @@
   <div class="header-mid">
     <div class="header-title-group">
       <div class="header-title" id="headerTitle" hidden>
-        <span class="doc-title" id="docTitle"></span>
+        <span class="doc-title" id="docTitle" role="heading" aria-level="1"></span>
       </div>
       <span class="integrity ok" id="integrityPill" hidden title="SHA-256 manifest verified" aria-label="Document verified" role="img"></span>
     </div>
@@ -1201,7 +1205,7 @@
       <div class="header-group-body">
         <div class="zoomtoggle" id="zoomToggle" role="group" aria-label="Zoom">
           <button id="zoomOutBtn" type="button" title="Zoom out (Ctrl+-)" disabled aria-label="Zoom out">−</button>
-          <button id="zoomResetBtn" type="button" class="zoom-label" title="Reset zoom (Ctrl+0)" disabled aria-label="Reset zoom">100%</button>
+          <button id="zoomResetBtn" type="button" class="zoom-label" title="Reset zoom (Ctrl+0)" disabled aria-label="100%, reset zoom">100%</button>
           <button id="zoomInBtn" type="button" title="Zoom in (Ctrl++)" disabled aria-label="Zoom in">+</button>
         </div>
         <div class="displaytoggle" id="displayToggle" role="group" aria-label="Page width">
@@ -1330,7 +1334,7 @@
     </div>
   </div>
 
-  <main class="stage" id="stage">
+  <main class="stage" id="stage" tabindex="0" aria-label="Document">
     <div class="empty" id="empty">
       <div class="drop" id="drop">
         <h2>Open a document</h2>
@@ -1352,7 +1356,7 @@
     </div>
   </main>
 </div>
-<div class="edit-hint" id="editHint">Editing — click any text to change it, or click empty page space to place text or a drawing anywhere on the grid. Click a drawing to edit it. Double-click blank page space to start or stop editing. Save when done.</div>
+<div class="edit-hint" id="editHint" role="status">Editing — click any text to change it, or click empty page space to place text or a drawing anywhere on the grid. Click a drawing to edit it. Double-click blank page space to start or stop editing. Save when done.</div>
 <div class="saved-toast" id="savedToast" role="status" aria-live="polite">Saved</div>
 <div class="addmenu" id="addMenu" hidden>
   <button data-add="heading">Heading</button>
@@ -3109,7 +3113,7 @@ function cmp(a, b) {
 function renderFootnotes() {
   const fns = DOC.nodes.filter(n => n.type === "footnote");
   if (!fns.length) return "";
-  return `<div class="footnotes"><h4>Notes</h4><ol>${
+  return `<div class="footnotes"><h2 class="notes-title">Notes</h2><ol>${
     fns.map(f => `<li class="fn-target" id="n-${f.id}"${editable(f)}>${renderRuns(f.content)}</li>`).join("")
   }</ol></div>`;
 }
@@ -5802,6 +5806,7 @@ function syncZoomToggle() {
   if (!root) return;
   const reset = $("#zoomResetBtn");
   if (reset) reset.textContent = `${Math.round(DOC_ZOOM * 100)}%`;
+  if (reset) reset.setAttribute("aria-label", `${reset.textContent}, reset zoom`);
   root.querySelectorAll("button").forEach(b => { b.disabled = !DOC; });
 }
 function closeViewGroup() {
