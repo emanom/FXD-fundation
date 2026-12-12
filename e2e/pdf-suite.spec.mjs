@@ -139,12 +139,12 @@ test.describe("PDF suite baselines (forms + signing)", () => {
 
     await openPdf(page, await makePdf());
     await page.click("#editBtn");
-    await expect(page.locator("#addBtn")).toBeVisible();
+    await expect(page.locator("#formBtn")).toBeVisible();
     await expect(page.locator("#addBtn")).toHaveText("Insert");
 
-    // Toolbar Insert → Text field creates immediately (no name prompt).
-    await page.click("#addBtn");
-    await page.locator("#addMenu").locator("[data-add='form-text']").click();
+    // Toolbar Form → Text field creates immediately (no name prompt).
+    await page.click("#formBtn");
+    await page.locator("#formPop").locator("[data-form-add='text']").click();
     await expect(page.locator(".pdf-form-item")).toHaveCount(1);
     const textItem = page.locator(".pdf-form-item").first();
     await expect(textItem).toBeVisible();
@@ -157,8 +157,8 @@ test.describe("PDF suite baselines (forms + signing)", () => {
     expect(box1?.height || 0).toBeGreaterThan(10);
 
     // A second text field gets a unique default name (Field 2).
-    await page.click("#addBtn");
-    await page.locator("#addMenu").locator("[data-add='form-text']").click();
+    await page.click("#formBtn");
+    await page.locator("#formPop").locator("[data-form-add='text']").click();
     await expect(page.locator(".pdf-form-item")).toHaveCount(2);
     const names = await page.evaluate(() =>
       DOC.nodes.filter(n => n.pdf?.form?.kind === "text").map(n => n.pdf.form.name));
@@ -219,25 +219,31 @@ test.describe("PDF suite baselines (forms + signing)", () => {
     await page.click("#editBtn");
     // Simulate browsers / embeds that suppress window.prompt (returns null).
     await page.evaluate(() => { window.prompt = () => null; });
-    await page.click("#addBtn");
-    await page.locator("#addMenu").locator("[data-add='form-text']").click();
+    await page.click("#formBtn");
+    await page.locator("#formPop").locator("[data-form-add='text']").click();
     await expect(page.locator(".pdf-form-item")).toHaveCount(1);
     await expect(page.locator(".pdf-form-item input[type='text']")).toBeVisible();
   });
 
-  test("Insert and place-here menus share Form / Content hierarchy", async ({ page }) => {
+  test("Form toolbar and place-here menus expose form fields clearly", async ({ page }) => {
     await openPdf(page, await makePdf());
     await page.click("#editBtn");
+
+    await expect(page.locator("#formBtn")).toBeVisible();
+    await page.click("#formBtn");
+    const formPop = page.locator("#formPop");
+    await expect(formPop).toBeVisible();
+    await expect(formPop.locator("[data-form-add='text']")).toBeVisible();
+    await expect(formPop.locator("[data-form-add='checkbox']")).toBeVisible();
+    await expect(formPop.locator("[data-form-add='choice']")).toBeVisible();
+    await page.mouse.click(8, 8);
 
     await page.click("#addBtn");
     const insert = page.locator("#addMenu");
     await expect(insert).toBeVisible();
-    await expect(insert.locator(".menu-label").filter({ hasText: "Form" })).toBeVisible();
+    await expect(insert.locator("[data-add='form-text']")).toHaveCount(0);
     await expect(insert.locator(".menu-label").filter({ hasText: "Content" })).toBeVisible();
-    await expect(insert.locator("[data-add='form-text']")).toBeVisible();
-    await expect(insert.locator("[data-add='tabs']")).toBeHidden();
-    await page.keyboard.press("Escape").catch(() => {});
-    await page.mouse.click(8, 8); // dismiss
+    await page.mouse.click(8, 8);
 
     await page.evaluate(() => {
       const pageEl = document.querySelector(".page");
@@ -251,8 +257,54 @@ test.describe("PDF suite baselines (forms + signing)", () => {
     const ctx = page.locator("#pageCtxMenu");
     await expect(ctx).toBeVisible();
     await expect(ctx.locator(".menu-label").filter({ hasText: "Form" })).toBeVisible();
-    await expect(ctx.locator(".menu-label").filter({ hasText: "Content" })).toBeVisible();
+    await expect(ctx.locator("[data-ctx='form-text']")).toBeVisible();
     await expect(ctx.locator("[data-ctx='heading']")).toBeVisible();
-    await expect(ctx.locator("[data-ctx='list']")).toBeVisible();
+  });
+
+  test("DocLang view shows XML alongside Tree", async ({ page }) => {
+    await openPdf(page, await makePdf());
+    await page.locator("#viewGroupToggle").click();
+    const doclangBtn = page.locator('#viewToggle [data-view="doclang"]');
+    await expect(doclangBtn).toBeVisible();
+    await doclangBtn.click();
+    const ta = page.locator("#doclangText");
+    await expect(ta).toBeVisible();
+    await expect.poll(async () => {
+      const v = await ta.inputValue();
+      return v.includes("<doclang") ? v : "";
+    }, { timeout: 15000 }).not.toEqual("");
+    await expect(page.locator("#doclangStatus")).toContainText("DocLang");
+  });
+
+  test("mobile top menu stays visible after editing", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openPdf(page, await makePdf());
+    await page.click("#editBtn");
+    await expect(page.locator("#editBtn")).toHaveText("Done");
+    await expect(page.locator("#editBtn")).toBeInViewport();
+    // Zoom chrome collapses while editing so File/Done stay on-screen.
+    await expect(page.locator("#zoomToggle")).toBeHidden();
+
+    await page.click("#formBtn");
+    await page.locator("#formPop").locator("[data-form-add='text']").click();
+    await page.locator(".pdf-form-item input").first().click();
+    await page.keyboard.type("mobile");
+
+    // Simulate a layout-viewport pan that used to hide the header after focus.
+    await page.evaluate(() => {
+      window.scrollTo(0, 320);
+      document.documentElement.scrollTop = 320;
+      document.body.scrollTop = 320;
+    });
+    await expect.poll(async () => page.evaluate(() => window.scrollY)).toBe(0);
+    await expect(page.locator("header")).toBeVisible();
+    await expect(page.locator("#editBtn")).toBeInViewport();
+    const editTop = await page.locator("#editBtn").evaluate(el => el.getBoundingClientRect().top);
+    expect(editTop).toBeGreaterThanOrEqual(0);
+
+    await page.click("#editBtn"); // Done
+    await expect(page.locator("#editBtn")).toHaveText("Edit");
+    await expect(page.locator("#editBtn")).toBeInViewport();
+    await expect(page.locator("#zoomToggle")).toBeVisible();
   });
 });
