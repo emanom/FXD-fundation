@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-AZ+vpyTKuErmesstUttKlUCap2KhTZYgC0NzD6GvOSo='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-t1NNXl8MbMYc9pRYn+vxbsMfresWRK3BTP/oJ4v/SUM='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -366,10 +366,11 @@
   .viewtoggle button:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
   .viewtoggle button[aria-pressed="true"] { background: var(--chrome); color: #fff; border: 1px solid var(--chrome-line); }
   .viewtoggle button[aria-pressed="true"] .dot { background: var(--signal); }
-  .displaytoggle { display: flex; background: var(--field); border-radius: var(--radius); padding: 3px; gap: 2px; }
+  .displaytoggle { display: flex; flex: 0 0 auto; background: var(--field); border-radius: var(--radius); padding: 3px; gap: 2px; }
   .displaytoggle button {
     font: inherit; font-size: 12px; border: 0; background: transparent; color: #aeb5bc;
     padding: 5px 9px; border-radius: 6px; cursor: pointer; line-height: 1;
+    white-space: nowrap; flex: 0 0 auto; overflow: visible;
   }
   .displaytoggle button:hover { color: #e8ebee; }
   .displaytoggle button:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
@@ -1322,8 +1323,7 @@
           <button id="zoomInBtn" type="button" title="Zoom in (Ctrl++)" disabled aria-label="Zoom in">+</button>
         </div>
         <div class="displaytoggle" id="displayToggle" role="group" aria-label="Page width">
-          <button data-display="original" aria-pressed="true" title="Show pages at original size">Original</button>
-          <button data-display="fit" aria-pressed="false" title="Expand page to window width">Expand</button>
+          <button type="button" id="displayModeBtn" data-display="fit" title="Expand page to window width">Expand</button>
         </div>
       </div>
     </div>
@@ -6540,11 +6540,14 @@ function syncToggle() {
   });
 }
 function syncDisplayToggle() {
-  $("#displayToggle").querySelectorAll("button").forEach(b => {
-    const on = b.dataset.display === DISPLAY_MODE;
-    b.setAttribute("aria-pressed", on ? "true" : "false");
-    b.disabled = !DOC;
-  });
+  const b = $("#displayModeBtn");
+  if (!b) return;
+  // One control: its label is the action for the other mode.
+  const expanded = DISPLAY_MODE === "fit";
+  b.dataset.display = expanded ? "original" : "fit";
+  b.textContent = expanded ? "Original" : "Expand";
+  b.title = expanded ? "Show pages at original size" : "Expand page to window width";
+  b.disabled = !DOC;
 }
 function syncZoomToggle() {
   const root = $("#zoomToggle");
