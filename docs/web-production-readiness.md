@@ -366,6 +366,12 @@ Redaction foundation UI landed on top of the bake path: Edit mode shows **Redact
 - **Signing baseline:** Edit → Sign, type a name, click to place; burns into the page image on save/export (not a cryptographic / certificate signature).
 - Not full Acrobat parity: no ink drawing, no cert-based digital signatures, no radio groups / XFA, no form creation UI.
 
+## Status update (ink signatures + form authoring)
+
+- **Ink signatures:** Edit → Sign → Draw signature… opens a pad; strokes place as an overlay and bake into the page image on save/export (same path as typed Sign / redaction).
+- **Form authoring:** On PDF pages, the click-to-add menu can create text, checkbox and dropdown fields; selected fields move/resize/delete while staying `placement.mode: "fixed"`. Double-click edits the field name (and choice options).
+- **Certificate / PAdES digital signatures:** deferred. Needs PKCS#7/CMS embedding, certificate UX, revocation/trust, and a different save path than image bake — not feasible in this slice without a large crypto/product scope. Track as next must-ship after ink + form authoring.
+
 ## Status update (DocLang Phase A)
 
 - **Export:** `conversion/doclang/fxd-to-doclang.mjs` → `.dclg` / `.dclx` (OPC), pin DocLang **v0.11**, vendored XSD.

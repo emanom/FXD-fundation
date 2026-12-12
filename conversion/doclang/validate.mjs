@@ -38,6 +38,14 @@ export function validateDoclangXml(xml, schemaPath) {
     const r = spawnSync("xmllint", ["--noout", "--schema", path, xmlPath], {
       encoding: "utf8",
     });
+    if (r.error) {
+      return {
+        ok: false,
+        output: `xmllint unavailable (${r.error.message}). Install libxml2-utils.`,
+        status: r.status ?? -1,
+        schemaPath: path,
+      };
+    }
     const output = `${r.stderr || ""}${r.stdout || ""}`.trim();
     return { ok: r.status === 0, output, status: r.status, schemaPath: path };
   } finally {

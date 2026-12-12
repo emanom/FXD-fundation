@@ -14,6 +14,8 @@ jobs:
         with:
           node-version: "22"
           cache: npm
+      # DocLang XSD checks in npm test shell out to xmllint (libxml2).
+      - run: sudo apt-get update && sudo apt-get install -y libxml2-utils
       - run: npm ci
       - run: npm run validate
       - run: npm test

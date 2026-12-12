@@ -51,6 +51,7 @@ test.describe("PDF suite baselines (forms + signing)", () => {
 
     page.once("dialog", d => d.accept("Jordan Signer"));
     await page.click("#signBtn");
+    await page.locator("#signPop").locator("[data-sign-kind='typed']").click();
     await expect(page.locator("#signBtn")).toHaveAttribute("aria-pressed", "true");
 
     const placed = await page.evaluate(() => {
@@ -76,5 +77,98 @@ test.describe("PDF suite baselines (forms + signing)", () => {
     expect(JSON.stringify(doc.nodes)).toContain(KEEP);
     const raster = entries[doc.nodes.find(n => n.type === "image").src];
     expect(raster?.byteLength || raster?.length).toBeGreaterThan(1000);
+  });
+
+  test("Sign draws an ink signature that save burns into the page image", async ({ page }) => {
+    await openPdf(page, await makePdf());
+    await page.click("#editBtn");
+    await page.click("#signBtn");
+    await page.locator("#signPop").locator("[data-sign-kind='ink']").click();
+    await expect(page.locator("#inkPadModal")).toBeVisible();
+
+    await page.evaluate(() => {
+      const canvas = document.querySelector("#inkPadCanvas");
+      const r = canvas.getBoundingClientRect();
+      const fire = (type, nx, ny) => {
+        canvas.dispatchEvent(new PointerEvent(type, {
+          bubbles: true, cancelable: true, composed: true,
+          clientX: r.left + nx * r.width, clientY: r.top + ny * r.height,
+          pointerId: 7, pointerType: "pen", isPrimary: true, buttons: type === "pointerup" ? 0 : 1,
+        }));
+      };
+      fire("pointerdown", 0.15, 0.55);
+      fire("pointermove", 0.35, 0.35);
+      fire("pointermove", 0.55, 0.65);
+      fire("pointermove", 0.8, 0.4);
+      fire("pointerup", 0.8, 0.4);
+    });
+    await page.click("#inkPadUse");
+    await expect(page.locator("#signBtn")).toHaveAttribute("aria-pressed", "true");
+
+    const placed = await page.evaluate(() => {
+      const pageEl = document.querySelector(".page");
+      pageEl.scrollIntoView({ block: "center" });
+      const r = pageEl.getBoundingClientRect();
+      const x = r.left + r.width * 0.55, y = r.top + r.height * 0.4;
+      const target = pageEl.querySelector(".grid-layer") || pageEl;
+      target.dispatchEvent(new PointerEvent("pointerdown", {
+        bubbles: true, cancelable: true, composed: true,
+        clientX: x, clientY: y, pointerId: 2, pointerType: "touch", isPrimary: true, buttons: 1,
+      }));
+      return { count: PDF_SIGNATURES.length, sig: PDF_SIGNATURES[0] };
+    });
+    expect(placed.count).toBe(1);
+    expect(placed.sig.kind).toBe("ink");
+    expect(placed.sig.strokes?.length).toBeGreaterThan(0);
+    await expect(page.locator(".pdf-sign-mark.pdf-sign-ink")).toHaveCount(1);
+
+    const saved = await download(page, () => page.click("#saveBtn"));
+    const entries = await fxdEntries(saved.bytes);
+    const doc = JSON.parse(Buffer.from(entries["model/document.json"]).toString());
+    expect(doc.meta?.pendingSignatures || []).toEqual([]);
+    const raster = entries[doc.nodes.find(n => n.type === "image").src];
+    expect(raster?.byteLength || raster?.length).toBeGreaterThan(1000);
+  });
+
+  test("Edit mode can create text, checkbox and choice form fields", async ({ page }) => {
+    await openPdf(page, await makePdf());
+    await page.click("#editBtn");
+
+    // Drive authoring through the same helpers the click-to-add menu uses (avoids
+    // landing the open-menu click on a pdf-text overlay in CI viewports).
+    await page.evaluate(() => {
+      const answers = ["Applicant", "Agree", "Status: Draft, Review, Done"];
+      window.prompt = () => answers.shift();
+      gridAddFormAt("text", 0, { x: 72, y: 420 });
+      gridAddFormAt("checkbox", 0, { x: 72, y: 460 });
+      gridAddFormAt("choice", 0, { x: 72, y: 500 });
+    });
+
+    await expect(page.locator(".pdf-form-item")).toHaveCount(3);
+    await expect(page.locator(".pdf-form-item input[type='text']")).toHaveCount(1);
+    await expect(page.locator(".pdf-form-item input[type='checkbox']")).toHaveCount(1);
+    await expect(page.locator(".pdf-form-item select")).toHaveCount(1);
+
+    await page.evaluate(() => {
+      const text = document.querySelector('input[type="text"][data-form-id]');
+      const box = document.querySelector('input[type="checkbox"][data-form-id]');
+      const sel = document.querySelector("select[data-form-id]");
+      text.value = "Pat Author";
+      text.dispatchEvent(new Event("input", { bubbles: true }));
+      text.dispatchEvent(new Event("change", { bubbles: true }));
+      box.checked = true;
+      box.dispatchEvent(new Event("change", { bubbles: true }));
+      sel.value = "Review";
+      sel.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+
+    const saved = await download(page, () => page.locator("#saveBtn").evaluate(el => el.click()));
+    const entries = await fxdEntries(saved.bytes);
+    const doc = JSON.parse(Buffer.from(entries["model/document.json"]).toString());
+    const forms = doc.nodes.filter(n => n.pdf?.form);
+    expect(forms.length).toBe(3);
+    expect(forms.some(f => f.pdf.form.kind === "text" && f.pdf.form.name === "Applicant" && f.pdf.form.value === "Pat Author")).toBe(true);
+    expect(forms.some(f => f.pdf.form.kind === "checkbox" && f.pdf.form.value === true)).toBe(true);
+    expect(forms.some(f => f.pdf.form.kind === "choice" && f.pdf.form.value === "Review" && f.pdf.form.options?.includes("Done"))).toBe(true);
   });
 });
