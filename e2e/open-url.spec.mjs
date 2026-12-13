@@ -50,11 +50,18 @@ async function articleJsonForTest(route) {
   return withHostileArticle(raw);
 }
 
+async function openAddressDialog(page) {
+  await page.click("#openMenuBtn");
+  await expect(page.locator("#recentMenu")).toBeVisible();
+  await expect(page.locator("#openUrlBtn")).toBeVisible();
+  await page.click("#openUrlBtn");
+}
+
 test.describe("open from address", () => {
   test("Address control fetches same-origin HTML and converts it like a local file", async ({ page, baseURL }) => {
     await page.goto("/reader/index.html");
-    await expect(page.locator("#openUrlBtn")).toBeVisible();
-    await page.click("#openUrlBtn");
+    await expect(page.locator("#openUrlBtn")).toBeHidden();
+    await openAddressDialog(page);
     await expect(page.locator("#openUrlPop")).toBeVisible();
     await expect(page.locator("#openUrlInput")).toBeFocused();
 
@@ -85,7 +92,7 @@ test.describe("open from address", () => {
     });
 
     await page.goto("/reader/index.html");
-    await page.click("#openUrlBtn");
+    await openAddressDialog(page);
     await page.fill("#openUrlInput", ARTICLE_URL);
     await page.click("#openUrlGo");
 
@@ -133,7 +140,7 @@ test.describe("open from address", () => {
     });
 
     await page.goto("/reader/index.html");
-    await page.click("#openUrlBtn");
+    await openAddressDialog(page);
     await page.fill("#openUrlInput", pageUrl);
     await page.click("#openUrlGo");
 
@@ -163,7 +170,7 @@ test.describe("open from address", () => {
 
     try {
       await page.goto("/reader/index.html");
-      await page.click("#openUrlBtn");
+      await openAddressDialog(page);
       await page.fill("#openUrlInput", blockedUrl);
       await page.click("#openUrlGo");
       await expect(page.locator("#openUrlPop")).toBeVisible();
