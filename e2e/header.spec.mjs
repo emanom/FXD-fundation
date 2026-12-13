@@ -109,7 +109,7 @@ test.describe("reader header", () => {
     expect((await cancel.innerText()).trim()).toBe("");
 
     await page.click("#openMenuBtn");
-    await expect(page.locator("#openUrlBtn")).toHaveText("Address");
+    await expect(page.locator("#openUrlBtn")).toHaveText("Web address");
     await page.keyboard.press("Escape");
     await page.click("#exportToggleBtn");
     await expect(page.locator("#exportPdfLabel")).toHaveText("PDF");
@@ -120,7 +120,7 @@ test.describe("reader header", () => {
     await expect(page.locator('#viewToggle [data-view="doclang"]')).toHaveText(/DocLang/);
   });
 
-  test("Address is an option of Open, including on hover", async ({ page }) => {
+  test("Web address is an option of Open, including on hover", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/reader/index.html");
     await expect(page.getByRole("heading", { name: /Northwind Advisory/ }).first()).toBeVisible();
@@ -130,7 +130,7 @@ test.describe("reader header", () => {
 
     await page.locator("#openBtn").hover();
     await expect(page.locator("#openUrlBtn")).toBeVisible();
-    await expect(page.locator("#openUrlBtn")).toHaveText("Address");
+    await expect(page.locator("#openUrlBtn")).toHaveText("Web address");
 
     await page.locator(".brand").hover();
     await expect(page.locator("#openUrlBtn")).toBeHidden();
@@ -189,7 +189,11 @@ test.describe("reader header", () => {
       await page.keyboard.press("Escape");
 
       await page.click("#openMenuBtn");
-      await boxInside(page, page.locator("#openUrlBtn"), `${vp.name} Address`);
+      const webAddress = page.locator("#openUrlBtn");
+      await expect(webAddress).toHaveText("Web address");
+      await boxInside(page, webAddress, `${vp.name} Web address`);
+      const textFits = await webAddress.evaluate(el => el.scrollWidth <= el.clientWidth + 1);
+      expect(textFits, `${vp.name} Web address is clipped`).toBe(true);
       await page.keyboard.press("Escape");
 
       await page.click("#exportToggleBtn");
