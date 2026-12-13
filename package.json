@@ -34,6 +34,7 @@
     "reader/fxd-doclang.js",
     "reader/vendor/",
     "reader/sample.fxd",
+    "reader/sample-form.pdf",
     "pandoc/",
     "corpus/",
     "conversion/",
@@ -46,7 +47,7 @@
     "scripts/"
   ],
   "scripts": {
-    "test": "node --test engine/test/engine.test.mjs layout/test/layout.test.mjs writer/test/writer.test.mjs writer/test/index-derive.test.mjs editor/test/editor.test.mjs reader/test/reader.test.mjs reader/test/pdf-edit.test.mjs reader/test/parity.test.mjs reader/test/csp.test.mjs pandoc/test/pack-json.test.mjs pandoc/test/pandoc-integration.test.mjs conversion/test/convert.test.mjs conversion/test/browser-convert.test.mjs conversion/doclang/test/fxd-to-doclang.test.mjs conversion/doclang/test/doclang-to-fxd.test.mjs app/test/open-files.test.mjs",
+    "test": "node --test engine/test/engine.test.mjs layout/test/layout.test.mjs writer/test/writer.test.mjs writer/test/index-derive.test.mjs editor/test/editor.test.mjs reader/test/reader.test.mjs reader/test/pdf-edit.test.mjs reader/test/sample-form.test.mjs reader/test/parity.test.mjs reader/test/csp.test.mjs pandoc/test/pack-json.test.mjs pandoc/test/pandoc-integration.test.mjs conversion/test/convert.test.mjs conversion/test/browser-convert.test.mjs conversion/doclang/test/fxd-to-doclang.test.mjs conversion/doclang/test/doclang-to-fxd.test.mjs app/test/open-files.test.mjs",
     "doclang": "node cli/fxd-to-doclang.mjs",
     "doclang:import": "node cli/doclang-to-fxd.mjs",
     "fixtures:rebuild": "node writer/make-fixture.mjs",
@@ -55,6 +56,7 @@
     "api": "node api/server.mjs",
     "validate": "node validate.mjs",
     "corpus:build": "node corpus/build.mjs",
+    "sample:form": "node writer/make-sample-form-pdf.mjs",
     "sample:rich": "node writer/make-rich-sample.mjs",
     "sample:showcase": "node writer/make-fxd-showcase.mjs",
     "validate:corpus": "node corpus/validate.mjs",
