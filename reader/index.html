@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-VNBFs5hAUq3+EEjLukisMefsHTgMcRYGs84XY9s/8JE='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-XrCyuEmCJcYrwVNiRyzFk+s2Q5A8eyxsbgATSOD0/R0='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -1019,6 +1019,14 @@
   .tree .t-num { color: #d18f9a; }
   .tree .t-meta { color: #6b737c; }
   .tree .branch { color: #404750; }
+  .tree-fold { margin: 2px 0 6px; }
+  .tree-fold > summary { cursor: pointer; list-style: none; }
+  .tree-fold > summary::-webkit-details-marker { display: none; }
+  .tree-fold > summary::marker { content: ""; }
+  .tree-fold > summary::before { content: "▾  "; color: var(--signal); }
+  .tree-fold:not([open]) > summary::before { content: "▸  "; }
+  .tree-fold > summary:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+  .tree-fold-body { margin-left: 1.15rem; border-left: 1px solid #2c343c; padding-left: .35rem; }
 
   /* Source (raw JSON) + DocLang panes */
   .source { width: 100%; max-width: 900px; margin: 0 auto; padding: 18px 24px 60px; display: flex; flex-direction: column; gap: 10px; }
@@ -1036,6 +1044,28 @@
   }
   .source-text:focus { outline: none; border-color: var(--signal); }
   .source-text[readonly] { opacity: .95; cursor: default; }
+  .xml-view {
+    width: 100%; min-height: 60vh; box-sizing: border-box; overflow: auto;
+    font-family: var(--mono); font-size: 12.5px; line-height: 1.55;
+    color: #dfe3e7; background: var(--field); border: 1px solid var(--chrome-line);
+    border-radius: 8px; padding: 14px 16px 24px;
+  }
+  .xml-node, .xml-leaf { margin: 1px 0; }
+  .xml-node > summary { cursor: pointer; list-style: none; }
+  .xml-node > summary::-webkit-details-marker { display: none; }
+  .xml-node > summary::marker { content: ""; }
+  .xml-node > summary::before { content: "▾  "; color: var(--signal); }
+  .xml-node:not([open]) > summary::before { content: "▸  "; }
+  .xml-node:not([open]) > summary::after { content: " …"; color: #6b737c; }
+  .xml-node > summary:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+  .xml-kids { margin-left: .35rem; padding-left: .75rem; border-left: 1px solid #2c343c; }
+  .xml-end { color: #6b737c; }
+  .xml-pn { color: #6b737c; }
+  .xml-tn { color: #7ee0d0; }
+  .xml-an { color: #8aa0c9; }
+  .xml-av { color: #c9a36a; }
+  .xml-tx { color: #dfe3e7; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .xml-raw { margin: 0; white-space: pre; overflow: auto; color: #c4cbd2; }
 
   /* ---- drop zone / empty ---- */
   .empty { margin: auto; text-align: center; color: #8a929b; max-width: 440px; }
@@ -5996,21 +6026,18 @@ function renderStructure() {
   lines.push("");
   lines.push(`<span class="t-meta">// datasets</span>`);
   for (const [k, ds] of Object.entries(DATASETS)) {
-    lines.push(`<div class="node-row"><span class="t-type">dataset</span> <span class="t-id">${esc(k)}</span> <span class="t-meta">${ds.columns.length} cols × ${ds.rows.length} rows</span></div>`);
-    // column schema
+    const body = [];
     ds.columns.forEach((c) => {
-      lines.push(`<div class="node-row"><span class="branch">  ├─ </span><span class="t-key">${esc(c.id)}</span> <span class="t-meta">:${esc(c.type)}${c.aggregate ? ` (${esc(c.aggregate)})` : ""}</span> <span class="t-meta">— ${esc(c.name || c.id)}</span></div>`);
+      body.push(`<div class="node-row"><span class="branch">  ├─ </span><span class="t-key">${esc(c.id)}</span> <span class="t-meta">:${esc(c.type)}${c.aggregate ? ` (${esc(c.aggregate)})` : ""}</span> <span class="t-meta">— ${esc(c.name || c.id)}</span></div>`);
     });
-    // resolve formulas so we can show computed values alongside the raw cell
     let resolved = null;
     try {
       const wb = new Workbook().loadDataset(ds).recompute();
       const colIndex = Object.fromEntries(ds.columns.map((c, i) => [c.id, i]));
       resolved = { wb, colIndex };
     } catch {}
-    // a small fixed-width data grid: header row + each data row
     const header = ds.columns.map(c => esc(c.id)).join(" │ ");
-    lines.push(`<div class="node-row data-grid"><span class="branch">     </span><span class="t-meta">${header}</span></div>`);
+    body.push(`<div class="node-row data-grid"><span class="branch">     </span><span class="t-meta">${header}</span></div>`);
     ds.rows.forEach((row, ri) => {
       const cells = ds.columns.map(c => {
         const cell = row[c.id] || {};
@@ -6019,35 +6046,82 @@ function renderStructure() {
           if (resolved) { const v = resolved.wb.get(makeAddr(resolved.colIndex[c.id], ri)); computed = ` <span class="t-meta">→ ${esc(String(v))}</span>`; }
           return `<span class="t-key">${esc(cell.formula)}</span>${computed}`;
         }
-        return `<span class="t-str">${esc(String(cell.value ?? ""))}</span>`;
+        const rich = Array.isArray(cell.content) && cell.content.length ? ` <span class="t-meta">(${esc(plain(cell.content).slice(0, 40))})</span>` : "";
+        return `<span class="t-str">${esc(String(cell.value ?? ""))}</span>${rich}`;
       }).join(' <span class="t-meta">│</span> ');
-      lines.push(`<div class="node-row data-grid"><span class="branch">  ${ri === ds.rows.length - 1 ? "└" : "├"}─ </span>${cells}</div>`);
+      body.push(`<div class="node-row data-grid"><span class="branch">  ${ri === ds.rows.length - 1 ? "└" : "├"}─ </span>${cells}</div>`);
     });
+    lines.push(`<details class="tree-fold" open>
+      <summary class="node-row"><span class="t-type">dataset</span> <span class="t-id">${esc(k)}</span> <span class="t-meta">${ds.columns.length} cols × ${ds.rows.length} rows</span></summary>
+      <div class="tree-fold-body">${body.join("\n")}</div>
+    </details>`);
   }
   stage.innerHTML = `<div class="tree"${docZoomStyle()}>${lines.join("\n")}</div>`;
 }
 
-// ---- DocLang view: read-only XML of the live document (same converter as Export) ----
+// ---- DocLang view: coloured, foldable XML of the live document ----
 let DOCLANG_VIEW_GEN = 0;
+function xmlKids(el) {
+  return [...el.childNodes].filter((n) => {
+    if (n.nodeType === 3) return n.textContent.trim().length > 0;
+    return n.nodeType === 1;
+  });
+}
+function xmlOpenTag(el, selfClose) {
+  const attrs = [...el.attributes].map((a) =>
+    ` <span class="xml-an">${esc(a.name)}</span>=<span class="xml-av">"${esc(a.value)}"</span>`).join("");
+  return `<span class="xml-pn">&lt;</span><span class="xml-tn">${esc(el.tagName)}</span>${attrs}<span class="xml-pn">${selfClose ? " /" : ""}&gt;</span>`;
+}
+function xmlCloseTag(el) {
+  return `<span class="xml-pn">&lt;/</span><span class="xml-tn">${esc(el.tagName)}</span><span class="xml-pn">&gt;</span>`;
+}
+function renderXmlNode(node) {
+  if (node.nodeType === 3) return `<span class="xml-tx">${esc(node.textContent.replace(/\s+/g, " ").trim())}</span>`;
+  if (node.nodeType !== 1) return "";
+  const kids = xmlKids(node);
+  if (!kids.length) return `<div class="xml-leaf">${xmlOpenTag(node, true)}</div>`;
+  const onlyText = kids.length === 1 && kids[0].nodeType === 3;
+  if (onlyText) {
+    return `<div class="xml-leaf">${xmlOpenTag(node, false)}<span class="xml-tx">${esc(kids[0].textContent.replace(/\s+/g, " ").trim())}</span>${xmlCloseTag(node)}</div>`;
+  }
+  return `<details class="xml-node" open><summary>${xmlOpenTag(node, false)}</summary><div class="xml-kids">${kids.map(renderXmlNode).join("")}</div><div class="xml-end">${xmlCloseTag(node)}</div></details>`;
+}
+function formatDoclangXml(xml) {
+  const doc = new DOMParser().parseFromString(String(xml || ""), "application/xml");
+  const root = doc.documentElement;
+  if (!root || root.localName === "parsererror") return `<pre class="xml-raw">${esc(xml || "")}</pre>`;
+  return renderXmlNode(root);
+}
+function setDoclangFolds(open) {
+  const root = $("#doclangText");
+  if (!root) return;
+  root.querySelectorAll("details").forEach((d) => { d.open = open; });
+}
 async function renderDoclang() {
   const gen = ++DOCLANG_VIEW_GEN;
   stage.innerHTML = `
     <div class="source"${docZoomStyle()}>
       <div class="source-bar">
-        <span class="source-hint">DocLang XML for the open document (read-only). Refresh after edits; Export ▾ → DocLang downloads a .dclx package.</span>
+        <span class="source-hint">DocLang for the open document, coloured and foldable. Arrows expand and collapse elements. Export ▾ → DocLang downloads a .dclx package.</span>
         <span class="source-actions">
+          <button class="iconbtn" type="button" id="doclangExpand">Expand</button>
+          <button class="iconbtn" type="button" id="doclangCollapse">Collapse</button>
           <button class="iconbtn" type="button" id="doclangRefresh">Refresh</button>
         </span>
       </div>
       <div class="source-status" id="doclangStatus" hidden></div>
-      <textarea class="source-text" id="doclangText" spellcheck="false" readonly aria-label="DocLang XML">Loading DocLang…</textarea>
+      <div class="xml-view" id="doclangText" role="region" aria-label="DocLang XML">Loading DocLang…</div>
     </div>`;
-  const ta = $("#doclangText");
+  const pane = $("#doclangText");
   const status = $("#doclangStatus");
   const refresh = $("#doclangRefresh");
   if (refresh) refresh.addEventListener("click", () => { if (VIEW === "doclang") renderDoclang(); });
+  const expand = $("#doclangExpand");
+  const collapse = $("#doclangCollapse");
+  if (expand) expand.addEventListener("click", () => setDoclangFolds(true));
+  if (collapse) collapse.addEventListener("click", () => setDoclangFolds(false));
   if (!globalThis.FxdDoclang?.export) {
-    if (ta) ta.value = "";
+    if (pane) pane.textContent = "";
     if (status) {
       status.hidden = false;
       status.className = "source-status err";
@@ -6062,7 +6136,7 @@ async function renderDoclang() {
       { format: "dclg" },
     );
     if (gen !== DOCLANG_VIEW_GEN || VIEW !== "doclang") return;
-    if (ta) ta.value = result.xml || "";
+    if (pane) pane.innerHTML = formatDoclangXml(result.xml || "");
     const skipped = result.coverage?.skipped?.length || 0;
     if (status) {
       status.hidden = false;
@@ -6074,7 +6148,7 @@ async function renderDoclang() {
   } catch (e) {
     if (gen !== DOCLANG_VIEW_GEN || VIEW !== "doclang") return;
     console.error("DocLang view failed", e);
-    if (ta) ta.value = "";
+    if (pane) pane.textContent = "";
     if (status) {
       status.hidden = false;
       status.className = "source-status err";
