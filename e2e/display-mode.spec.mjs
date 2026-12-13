@@ -1,7 +1,7 @@
 import { test, expect } from "./fixtures.mjs";
 
-// Phone and iPad widths used to clip the start of "Original" because that
-// control sat beside "Expand" in a toolbar that overflowed to the left.
+// Phone and iPad widths used to clip the page-width control when its label
+// was a word sitting in a toolbar that overflowed to the left.
 const VIEWPORTS = [
   { name: "phone", width: 390, height: 844 },
   { name: "ipad", width: 768, height: 1024 },
@@ -13,75 +13,80 @@ async function pageWidth(page) {
   return page.locator(".page").first().evaluate(el => Math.round(el.getBoundingClientRect().width));
 }
 
-/** The whole label, including the first letter, is on screen and hittable. */
-async function expectFullLabel(page, label) {
+/** The icon button, including its glyph, is fully on screen and hittable. */
+async function expectFullControl(page, label) {
   const btn = page.locator("#displayModeBtn");
-  await expect(btn).toHaveText(label);
+  await expect(btn).toHaveAttribute("aria-label", label);
   await expect(page.locator("#displayToggle button")).toHaveCount(1);
+  await expect(btn).toHaveText("");
   const info = await btn.evaluate(el => {
-    const range = document.createRange();
-    range.selectNodeContents(el);
-    const text = range.getClientRects()[0];
     const box = el.getBoundingClientRect();
-    const y = text.top + text.height / 2;
+    const svg = [...el.querySelectorAll("svg")].find(node => !node.hasAttribute("hidden"));
+    const glyph = svg ? svg.getBoundingClientRect() : null;
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    const hit = document.elementFromPoint(x, y);
     const describe = node => {
       if (!node) return null;
       const id = node.id ? `#${node.id}` : "";
       const cls = typeof node.className === "string" ? node.className : "";
       return `${node.tagName}${id}${cls ? "." + cls.split(/\s+/).slice(0, 2).join(".") : ""}`;
     };
-    const hit = x => {
-      const node = document.elementFromPoint(x, y);
-      return { ok: node === el || !!(node && el.contains(node)), node: describe(node) };
-    };
-    const start = hit(text.left + 1);
-    const end = hit(Math.max(text.left + 1, text.right - 1));
+    const onScreen = box.width >= 28
+      && box.height >= 24
+      && box.left >= -0.5
+      && box.right <= window.innerWidth + 0.5
+      && box.top >= -0.5
+      && box.bottom <= window.innerHeight + 0.5
+      && glyph
+      && glyph.width >= 12
+      && glyph.height >= 12
+      && glyph.left >= box.left - 1
+      && glyph.right <= box.right + 1
+      && glyph.top >= box.top - 1
+      && glyph.bottom <= box.bottom + 1
+      && glyph.left >= -0.5
+      && glyph.right <= window.innerWidth + 0.5
+      && (hit === el || !!(hit && el.contains(hit)));
     return {
-      ok: !!text
-        && text.width > 8
-        && text.left >= -0.5
-        && text.right <= window.innerWidth + 0.5
-        && text.left >= box.left - 1
-        && text.right <= box.right + 1
-        && start.ok
-        && end.ok
-        && el.scrollWidth <= el.clientWidth + 1,
-      label: el.textContent,
-      textL: Math.round(text.left),
-      textR: Math.round(text.right),
-      btnL: Math.round(box.left),
-      btnR: Math.round(box.right),
+      ok: onScreen,
+      label: el.getAttribute("aria-label"),
+      hit: describe(hit),
+      box: { l: Math.round(box.left), r: Math.round(box.right), t: Math.round(box.top), b: Math.round(box.bottom) },
+      glyph: glyph && { l: Math.round(glyph.left), r: Math.round(glyph.right), w: Math.round(glyph.width) },
       vw: window.innerWidth,
-      start,
-      end,
+      vh: window.innerHeight,
     };
   });
   expect(info.ok, `${label} is clipped (${JSON.stringify(info)})`).toBe(true);
 }
 
 test.describe("page width button", () => {
-  test("keeps the full label visible and switches Original and Expand", async ({ page }) => {
+  test("keeps the full icon visible and switches expand and original size", async ({ page }) => {
     for (const vp of VIEWPORTS) {
       await page.setViewportSize({ width: vp.width, height: vp.height });
       await page.goto("/reader/index.html");
       await expect(page.getByRole("heading", { name: /Northwind Advisory/ }).first()).toBeVisible();
       const btn = page.locator("#displayModeBtn");
       await expect(btn).toBeEnabled();
+      await expect(page.locator("#displayIconExpand")).toBeVisible();
+      await expect(page.locator("#displayIconOriginal")).toBeHidden();
 
-      await expectFullLabel(page, "Expand");
-      await expect(btn).toHaveAttribute("title", "Expand page to window width");
+      await expectFullControl(page, "Expand page to window width");
       const originalWidth = await pageWidth(page);
 
       await btn.click();
       await expect(page.locator("body")).toHaveClass(/display-fit/);
-      await expectFullLabel(page, "Original");
-      await expect(btn).toHaveAttribute("title", "Show pages at original size");
-      await expect.poll(() => pageWidth(page), { message: `${vp.name}: Expand should change page width` }).not.toBe(originalWidth);
+      await expect(page.locator("#displayIconExpand")).toBeHidden();
+      await expect(page.locator("#displayIconOriginal")).toBeVisible();
+      await expectFullControl(page, "Show pages at original size");
+      await expect.poll(() => pageWidth(page), { message: `${vp.name}: expand should change page width` }).not.toBe(originalWidth);
 
       await btn.click();
       await expect(page.locator("body")).not.toHaveClass(/display-fit/);
-      await expectFullLabel(page, "Expand");
-      await expect.poll(() => pageWidth(page), { message: `${vp.name}: Original should restore page width` }).toBe(originalWidth);
+      await expect(page.locator("#displayIconExpand")).toBeVisible();
+      await expectFullControl(page, "Expand page to window width");
+      await expect.poll(() => pageWidth(page), { message: `${vp.name}: original size should restore page width` }).toBe(originalWidth);
     }
   });
 });

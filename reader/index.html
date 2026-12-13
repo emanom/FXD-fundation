@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-XrCyuEmCJcYrwVNiRyzFk+s2Q5A8eyxsbgATSOD0/R0='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-0hzln+RNMtC7d8cBrIQNUBjiysPI8mL823GETnb9Wro='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -164,9 +164,8 @@
   .header-group-icon--btn:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
   .header-group--open > .header-group-icon--btn,
   .header-group-icon--btn[aria-expanded="true"] { color: var(--signal); }
-  .header-group--collapsible { position: relative; }
-  .header-group--collapsible:not(.header-group--open) { padding: 4px 8px; }
-  .header-group--collapsible:not(.header-group--open) .header-group-icon--btn {
+  .header-group--collapsible { position: relative; padding: 4px 8px; }
+  .header-group--collapsible .header-group-icon--btn {
     border-right: 0;
     margin-right: 0;
     padding-right: 2px;
@@ -187,6 +186,15 @@
     z-index: 310;
     white-space: nowrap;
   }
+  /* Invisible bridge so the pointer can cross the gap onto the popover. */
+  .header-group-popover::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    height: 12px;
+  }
   .header-group-popover[hidden] { display: none !important; }
   .header-group-popover .viewtoggle {
     background: var(--chrome);
@@ -198,6 +206,30 @@
     gap: 6px;
   }
   .open-wrap { position: relative; display: inline-flex; overflow: visible; }
+  /* Open and Save are one control: the label does the action, the chevron (and hover) opens options. */
+  .split-btn { position: relative; display: inline-flex; align-items: stretch; overflow: visible; }
+  .split-btn .split-main {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+  }
+  .split-btn .split-more {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+    border-left: 1px solid var(--chrome-line);
+    padding: 6px 8px;
+    margin-left: -1px;
+  }
+  .split-btn.menu-open > .split-more { color: var(--signal); border-color: var(--signal); }
+  .split-btn.menu-open > .split-more .chevron { transform: rotate(180deg); }
+  #exportMenu { right: 0; left: auto; top: calc(100% + 6px); }
+  #exportMenu::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    height: 10px;
+  }
   .recent-menu {
     position: absolute;
     top: 100%;
@@ -372,9 +404,13 @@
   .displaytoggle { display: flex; flex: 0 0 auto; background: var(--field); border-radius: var(--radius); padding: 3px; gap: 2px; }
   .displaytoggle button {
     font: inherit; font-size: 12px; border: 0; background: transparent; color: #aeb5bc;
-    padding: 5px 9px; border-radius: 6px; cursor: pointer; line-height: 1;
+    padding: 4px 7px; border-radius: 6px; cursor: pointer; line-height: 1;
     white-space: nowrap; flex: 0 0 auto; overflow: visible;
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 32px; min-height: 28px;
   }
+  .displaytoggle button svg { display: block; }
+  .displaytoggle button svg[hidden] { display: none !important; }
   .displaytoggle button:hover { color: #e8ebee; }
   .displaytoggle button:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
   .displaytoggle button[aria-pressed="true"] { background: var(--chrome); color: #fff; border: 1px solid var(--chrome-line); }
@@ -399,7 +435,10 @@
   .iconbtn:hover { border-color: #475059; color: #fff; }
   .iconbtn:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
   .iconbtn:disabled { opacity: .4; cursor: default; }
+  .iconbtn[hidden] { display: none !important; }
   .iconbtn[aria-pressed="true"] { background: var(--signal); color: var(--chrome); border-color: var(--signal); font-weight: 600; }
+  #cancelEditBtn { display: none !important; }
+  body.editing #cancelEditBtn { display: flex !important; }
 
   /* edit affordances */
   body.editing [contenteditable="true"] { outline: 1px dashed #1fb6a860; outline-offset: 3px; border-radius: 3px; }
@@ -1241,6 +1280,22 @@
       gap: 10px;
       order: 4;
     }
+    .header-group-body { flex-wrap: wrap; }
+    .header-group { max-width: 100%; }
+    /* Keep view options inside the window when the icon is not at the right edge. */
+    .header-group--collapsible { position: static; }
+    .header-zone--view .header-group-popover {
+      left: 10px;
+      right: 10px;
+      top: calc(100% + 4px);
+      transform: none;
+      width: auto;
+      max-width: none;
+      flex-wrap: wrap;
+      white-space: normal;
+      justify-content: flex-start;
+    }
+    .header-group-popover .viewtoggle { flex-wrap: wrap; }
   }
   @media (max-width: 760px) {
     .sidebar-wrap { display: none; }
@@ -1282,9 +1337,24 @@
     body.editing .header-zone--right > .header-group:not(.header-group--collapsible) {
       display: none;
     }
-    .header-group { padding: 3px 8px; gap: 4px; }
-    .header-group-body { gap: 4px; }
+    .header-group { padding: 3px 8px; gap: 4px; max-width: 100%; }
+    .header-group-body { gap: 4px; flex-wrap: wrap; }
     .iconbtn { padding: 6px 9px; font-size: 12px; }
+    .split-btn .split-more { padding: 6px 7px; }
+    /* View options span the header so Page / Reflow / Tree / DocLang / JSON stay on screen. */
+    .header-group--collapsible { position: static; }
+    .header-zone--view .header-group-popover {
+      left: 10px;
+      right: 10px;
+      top: calc(100% + 4px);
+      transform: none;
+      width: auto;
+      max-width: none;
+      flex-wrap: wrap;
+      white-space: normal;
+      justify-content: flex-start;
+    }
+    .header-group-popover .viewtoggle { flex-wrap: wrap; }
     .viewtoggle button { padding: 5px 8px; font-size: 11px; }
     .displaytoggle button, .zoomtoggle button { padding: 4px 6px; font-size: 11px; }
   }
@@ -1311,19 +1381,27 @@
     <div class="header-group" role="group" aria-label="File">
       <div class="header-group-body">
         <button class="iconbtn" id="newBtn" title="Create a blank document">New</button>
-        <div class="open-wrap" id="openWrap">
-          <button class="iconbtn" id="openBtn" title="Open a document (hover for recent files)" aria-haspopup="menu" aria-controls="recentMenu">Open</button>
-          <div class="recent-menu" id="recentMenu" hidden role="menu" aria-label="Recent documents"><div class="recent-menu-panel" id="recentMenuPanel"></div></div>
-        </div>
-        <button class="iconbtn" id="openUrlBtn" type="button" aria-haspopup="dialog" aria-expanded="false"
-          aria-controls="openUrlPop" title="Open a web page by pasting its address">Address</button>
-        <button class="iconbtn" id="editBtn" aria-pressed="false" disabled title="Edit document content">Edit</button>
-        <button class="iconbtn" id="saveBtn" disabled title="Save as .fxd file">Save</button>
-        <div class="dropdown" id="exportDropdown" hidden>
-          <button class="iconbtn dropdown-toggle" id="exportToggleBtn" aria-haspopup="true" aria-expanded="false" title="Export to other formats">
-            Export <svg class="chevron" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4l3 3 3-3"/></svg>
+        <div class="open-wrap split-btn" id="openWrap">
+          <button class="iconbtn split-main" id="openBtn" title="Open a document">Open</button>
+          <button class="iconbtn split-more" id="openMenuBtn" type="button" title="Address and recent files" aria-label="Open options" aria-haspopup="menu" aria-controls="recentMenu" aria-expanded="false">
+            <svg class="chevron" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4l3 3 3-3"/></svg>
           </button>
-          <div class="dropdown-menu" id="exportMenu" hidden role="menu">
+          <div class="recent-menu" id="recentMenu" hidden role="menu" aria-label="Open">
+            <div class="recent-menu-panel">
+              <button class="dropdown-item" id="openUrlBtn" type="button" role="menuitem" aria-haspopup="dialog" aria-expanded="false" aria-controls="openUrlPop" title="Open a web page by pasting its address">Address</button>
+              <div class="dropdown-sep" role="separator"></div>
+              <div id="recentMenuPanel"></div>
+            </div>
+          </div>
+        </div>
+        <button class="iconbtn" id="editBtn" aria-pressed="false" disabled title="Edit document content">Edit</button>
+        <button class="iconbtn" id="cancelEditBtn" type="button" title="Discard edits from this session">Cancel</button>
+        <div class="split-btn" id="saveWrap">
+          <button class="iconbtn split-main" id="saveBtn" disabled title="Save as .fxd file">Save</button>
+          <button class="iconbtn split-more" id="exportToggleBtn" type="button" disabled title="Export to other formats" aria-label="Export" aria-haspopup="menu" aria-controls="exportMenu" aria-expanded="false">
+            <svg class="chevron" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4l3 3 3-3"/></svg>
+          </button>
+          <div class="dropdown-menu" id="exportMenu" hidden role="menu" aria-label="Export">
             <button class="dropdown-item" id="exportHtmlBtn" role="menuitem" title="Download as a self-contained HTML page">
               <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2" width="11" height="10" rx="1.5"/><path d="M4.5 5.5L3 7l1.5 1.5M9.5 5.5L11 7l-1.5 1.5M6.5 9l1-4"/></svg>
               HTML
@@ -1356,7 +1434,14 @@
           <button id="zoomInBtn" type="button" title="Zoom in (Ctrl++)" disabled aria-label="Zoom in">+</button>
         </div>
         <div class="displaytoggle" id="displayToggle" role="group" aria-label="Page width">
-          <button type="button" id="displayModeBtn" data-display="fit" title="Expand page to window width">Expand</button>
+          <button type="button" id="displayModeBtn" data-display="fit" title="Expand page to window width" aria-label="Expand page to window width">
+            <svg id="displayIconExpand" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M2.5 6.5V3.2h3.3"/><path d="M10.2 3.2H13.5V6.5"/><path d="M13.5 9.5v3.3h-3.3"/><path d="M5.8 12.8H2.5V9.5"/>
+            </svg>
+            <svg id="displayIconOriginal" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden>
+              <path d="M6.5 2.5v3.3H3.2"/><path d="M9.5 2.5v3.3h3.3"/><path d="M12.8 9.5H9.5v3.3"/><path d="M3.2 9.5h3.3v3.3"/>
+            </svg>
+          </button>
         </div>
       </div>
     </div>
@@ -1887,6 +1972,7 @@ const ZOOM_MAX = 3;
 const ZOOM_STEP = 0.1;
 let tableState = {}; // tableId -> { sort:{col,dir}, colOrder:[ids] }
 let EDITING = false;
+let EDIT_SESSION_SNAP = null;
 let DOC_READY = false; // true only after a successful load/new document init
 let TITLE_EDITING = false, TITLE_BEFORE_EDIT = "";
 let undoStack = [], redoStack = [];
@@ -2231,7 +2317,7 @@ function finishDocumentLoad() {
   DRAW_TEXT_EDIT = null;
   empty.style.display = "none";
   hideIntegrityBlock();
-  $("#exportDropdown").hidden = false;
+  setExportEnabled(true);
   $("#editBtn").disabled = false;
   $("#saveBtn").disabled = false;
   syncDocumentTitle();
@@ -2511,21 +2597,45 @@ async function clearLocalData() {
   showToast("Cleared", 1800);
 }
 let recentMenuSuppressed = false;
-function showRecentMenu() {
+let openMenuPinned = false;
+function syncOpenMenuExpanded(open) {
+  $("#openMenuBtn")?.setAttribute("aria-expanded", open ? "true" : "false");
+  $("#openWrap")?.classList.toggle("menu-open", !!open);
+}
+function placeAnchoredMenu(menu) {
+  if (!menu || menu.hidden) return;
+  const parent = menu.offsetParent;
+  if (!parent) return;
+  const margin = 8;
+  menu.style.right = "auto";
+  menu.style.left = "0px";
+  const pr = parent.getBoundingClientRect();
+  const width = Math.max(menu.getBoundingClientRect().width, 160);
+  let left = 0;
+  if (pr.left + width > window.innerWidth - margin) left = (window.innerWidth - margin - width) - pr.left;
+  if (pr.left + left < margin) left = margin - pr.left;
+  menu.style.left = Math.round(left) + "px";
+}
+function showRecentMenu(pin) {
   if (recentMenuSuppressed) return;
   clearTimeout(recentHideTimer);
+  if (pin) openMenuPinned = true;
   const menu = $("#recentMenu");
   if (menu) menu.hidden = false;
-  renderRecentMenu();
+  syncOpenMenuExpanded(true);
+  placeAnchoredMenu(menu);
+  renderRecentMenu().then(() => placeAnchoredMenu($("#recentMenu")));
 }
 function hideRecentMenu() {
+  openMenuPinned = false;
   clearTimeout(recentHideTimer);
   const menu = $("#recentMenu");
   if (menu) menu.hidden = true;
+  syncOpenMenuExpanded(false);
 }
 function hideRecentMenuSoon() {
   clearTimeout(recentHideTimer);
-  recentHideTimer = setTimeout(() => hideRecentMenu(), 280);
+  recentHideTimer = setTimeout(() => { if (!openMenuPinned) hideRecentMenu(); }, 280);
 }
 function wireRecentMenuHover() {
   const openWrap = $("#openWrap");
@@ -2690,14 +2800,15 @@ function showOpenUrlError(msg) {
   showToast(text, 7000);
 }
 function showOpenUrlPop() {
+  const anchor = $("#openBtn") || $("#openUrlBtn");
   const btn = $("#openUrlBtn"), pop = $("#openUrlPop"), input = $("#openUrlInput");
-  if (!btn || !pop) return;
+  if (!anchor || !pop) return;
   clearOpenUrlError();
+  const r = anchor.getBoundingClientRect();
   hideRecentMenu();
   closeAllDropdowns();
-  const r = btn.getBoundingClientRect();
   pop.hidden = false;
-  btn.setAttribute("aria-expanded", "true");
+  if (btn) btn.setAttribute("aria-expanded", "true");
   pop.style.left = Math.max(8, Math.min(window.innerWidth - 380, r.left)) + "px";
   pop.style.top = (r.bottom + 6) + "px";
   if (input) {
@@ -3081,7 +3192,7 @@ async function loadFxd(buffer, opts = {}) {
   if (!ok && !opts.force && !INTEGRITY_OVERRIDE) {
     if (EDITING) setEditing(false);
     showIntegrityBlock();
-    $("#exportDropdown").hidden = true;
+    setExportEnabled(false);
     $("#editBtn").disabled = true;
     $("#saveBtn").disabled = true;
     $("#integrityPill").hidden = true;
@@ -3130,7 +3241,7 @@ function newDocument() {
   DRAW_ACTIVE = null;
   DRAW_TEXT_EDIT = null;
   empty.style.display = "none";
-  $("#exportDropdown").hidden = false;
+  setExportEnabled(true);
   $("#editBtn").disabled = false;
   $("#saveBtn").disabled = false;
   syncDocumentTitle();
@@ -3188,7 +3299,7 @@ function newBlankPage() {
   DRAW_ACTIVE = null;
   DRAW_TEXT_EDIT = null;
   empty.style.display = "none";
-  $("#exportDropdown").hidden = false;
+  setExportEnabled(true);
   $("#editBtn").disabled = false;
   $("#saveBtn").disabled = false;
   syncDocumentTitle();
@@ -6810,11 +6921,17 @@ function syncToggle() {
 function syncDisplayToggle() {
   const b = $("#displayModeBtn");
   if (!b) return;
-  // One control: its label is the action for the other mode.
+  // One control: the icon is the action for the other mode.
   const expanded = DISPLAY_MODE === "fit";
   b.dataset.display = expanded ? "original" : "fit";
-  b.textContent = expanded ? "Original" : "Expand";
-  b.title = expanded ? "Show pages at original size" : "Expand page to window width";
+  const label = expanded ? "Show pages at original size" : "Expand page to window width";
+  b.title = label;
+  b.setAttribute("aria-label", label);
+  const expandIcon = $("#displayIconExpand");
+  const originalIcon = $("#displayIconOriginal");
+  // SVG elements do not reflect the hidden IDL property, so toggle the attribute.
+  if (expandIcon) expandIcon.toggleAttribute("hidden", expanded);
+  if (originalIcon) originalIcon.toggleAttribute("hidden", !expanded);
   b.disabled = !DOC;
 }
 function syncZoomToggle() {
@@ -6825,7 +6942,21 @@ function syncZoomToggle() {
   if (reset) reset.setAttribute("aria-label", `${reset.textContent}, reset zoom`);
   root.querySelectorAll("button").forEach(b => { b.disabled = !DOC; });
 }
+let viewHideTimer = null;
+let viewPinned = false;
+function openViewGroup() {
+  const g = $("#viewGroup");
+  const body = $("#viewGroupBody");
+  const btn = $("#viewGroupToggle");
+  if (!g || !body) return;
+  clearTimeout(viewHideTimer);
+  g.classList.add("header-group--open");
+  body.hidden = false;
+  if (btn) btn.setAttribute("aria-expanded", "true");
+}
 function closeViewGroup() {
+  viewPinned = false;
+  clearTimeout(viewHideTimer);
   const g = $("#viewGroup");
   const body = $("#viewGroupBody");
   const btn = $("#viewGroupToggle");
@@ -6834,20 +6965,27 @@ function closeViewGroup() {
   body.hidden = true;
   if (btn) btn.setAttribute("aria-expanded", "false");
 }
-function toggleViewGroup() {
+function hideViewGroupSoon() {
+  clearTimeout(viewHideTimer);
+  viewHideTimer = setTimeout(() => { if (!viewPinned) closeViewGroup(); }, 280);
+}
+function wireViewGroupHover() {
   const g = $("#viewGroup");
-  const body = $("#viewGroupBody");
-  const btn = $("#viewGroupToggle");
-  if (!g || !body) return;
-  const open = !g.classList.contains("header-group--open");
-  g.classList.toggle("header-group--open", open);
-  body.hidden = !open;
-  if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
+  if (!g) return;
+  g.addEventListener("mouseenter", () => openViewGroup());
+  g.addEventListener("mouseleave", e => {
+    const next = e.relatedTarget;
+    if (next && g.contains(next)) return;
+    hideViewGroupSoon();
+  });
 }
 $("#viewGroupToggle").addEventListener("click", e => {
   e.stopPropagation();
-  toggleViewGroup();
+  // Hover already shows the menu. A click pins it (touch and keyboard) or closes a pinned menu.
+  if (viewPinned) closeViewGroup();
+  else { viewPinned = true; openViewGroup(); }
 });
+wireViewGroupHover();
 $("#viewToggle").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   if ((b.dataset.view === "source" || b.dataset.view === "doclang") && !DOC) return;
@@ -6956,7 +7094,43 @@ document.addEventListener("keydown", e => {
 });
 
 // ---- dropdown toggle logic ----
+let exportPinned = false;
+let exportHideTimer = null;
+function setExportEnabled(on) {
+  const btn = $("#exportToggleBtn");
+  if (btn) {
+    btn.disabled = !on;
+    btn.title = on ? "Export to other formats" : "Open a document to export";
+  }
+  if (!on) hideExportMenu();
+}
+function syncExportExpanded(open) {
+  $("#exportToggleBtn")?.setAttribute("aria-expanded", open ? "true" : "false");
+  $("#saveWrap")?.classList.toggle("menu-open", !!open);
+}
+function showExportMenu(pin) {
+  const btn = $("#exportToggleBtn");
+  const menu = $("#exportMenu");
+  if (!btn || !menu || btn.disabled) return;
+  clearTimeout(exportHideTimer);
+  if (pin) exportPinned = true;
+  menu.hidden = false;
+  syncExportExpanded(true);
+  placeAnchoredMenu(menu);
+}
+function hideExportMenu() {
+  exportPinned = false;
+  clearTimeout(exportHideTimer);
+  const menu = $("#exportMenu");
+  if (menu) menu.hidden = true;
+  syncExportExpanded(false);
+}
+function hideExportMenuSoon() {
+  clearTimeout(exportHideTimer);
+  exportHideTimer = setTimeout(() => { if (!exportPinned) hideExportMenu(); }, 280);
+}
 function closeAllDropdowns() {
+  hideExportMenu();
   document.querySelectorAll(".dropdown-menu").forEach(m => { m.hidden = true; });
   document.querySelectorAll(".dropdown").forEach(d => {
     d.classList.remove("open");
@@ -6976,7 +7150,7 @@ function toggleDropdown(menu, toggle) {
   }
 }
 document.addEventListener("click", e => {
-  if (!e.target.closest(".dropdown")) closeAllDropdowns();
+  if (!e.target.closest(".dropdown, #saveWrap")) closeAllDropdowns();
   if (!e.target.closest("#viewGroup")) closeViewGroup();
   if (!e.target.closest("#openWrap")) hideRecentMenu();
 });
@@ -6989,8 +7163,30 @@ document.addEventListener("keydown", e => {
 });
 $("#exportToggleBtn").addEventListener("click", e => {
   e.stopPropagation();
-  toggleDropdown($("#exportMenu"), $("#exportToggleBtn"));
+  const menu = $("#exportMenu");
+  if (exportPinned && menu && !menu.hidden) hideExportMenu();
+  else {
+    showExportMenu(true);
+    if (e.detail === 0 && menu) {
+      requestAnimationFrame(() => { const f = menu.querySelector("[role='menuitem']"); if (f) f.focus(); });
+    }
+  }
 });
+function wireSaveMenuHover() {
+  const wrap = $("#saveWrap");
+  const menu = $("#exportMenu");
+  if (!wrap || !menu) return;
+  const onLeave = e => {
+    const next = e.relatedTarget;
+    if (next && (wrap.contains(next) || menu.contains(next))) return;
+    hideExportMenuSoon();
+  };
+  wrap.addEventListener("mouseenter", () => showExportMenu(false));
+  wrap.addEventListener("mouseleave", onLeave);
+  menu.addEventListener("mouseenter", () => clearTimeout(exportHideTimer));
+  menu.addEventListener("mouseleave", onLeave);
+}
+wireSaveMenuHover();
 
 // ---- file open + drag/drop ----
 wireRecentMenuHover();
@@ -7029,6 +7225,17 @@ $("#openBtn").addEventListener("click", () => {
   hideRecentMenu();
   hideOpenUrlPop();
   $("#file").click();
+});
+$("#openMenuBtn")?.addEventListener("click", e => {
+  e.stopPropagation();
+  const menu = $("#recentMenu");
+  if (openMenuPinned && menu && !menu.hidden) hideRecentMenu();
+  else {
+    showRecentMenu(true);
+    if (e.detail === 0 && menu) {
+      requestAnimationFrame(() => { const f = $("#openUrlBtn"); if (f) f.focus(); });
+    }
+  }
 });
 $("#openUrlBtn")?.addEventListener("click", e => {
   e.stopPropagation();
@@ -7081,6 +7288,7 @@ function setEditing(on) {
   if (on && !DOC) return;
   if (!on) flushDrawText();
   EDITING = on;
+  if (!on) EDIT_SESSION_SNAP = null;
   syncToggle();
   document.body.classList.toggle("editing", on);
   $("#editBtn").setAttribute("aria-pressed", on ? "true" : "false");
@@ -7106,8 +7314,29 @@ function setEditing(on) {
   syncRedactChrome();
   render();
   keepChromePinned();
+  if (on) EDIT_SESSION_SNAP = snapshot();
+}
+function cancelEditing() {
+  if (!EDITING || !DOC) return;
+  const active = document.activeElement;
+  if (active && active !== $("#cancelEditBtn") && active.blur) active.blur();
+  if (!EDIT_SESSION_SNAP) { setEditing(false); return; }
+  const dirtySession = snapshot() !== EDIT_SESSION_SNAP;
+  if (dirtySession && !confirm("Discard edits from this session?")) return;
+  const draw = stage.querySelector(".canvas-inline-text");
+  if (draw) draw.dataset.cancel = "1";
+  restore(EDIT_SESSION_SNAP);
+  undoStack = [];
+  redoStack = [];
+  CACHED_LAYOUT = null;
+  reindex();
+  clearTimeout(DRAFT_TIMER);
+  if (!checkDirty()) deleteDraft(docKey()).catch(() => {});
+  else scheduleDraft();
+  setEditing(false);
 }
 $("#editBtn").addEventListener("click", () => setEditing(!EDITING));
+$("#cancelEditBtn").addEventListener("click", cancelEditing);
 
 $("#redactBtn").addEventListener("click", () => {
   if (!isPdfFacsimile()) return;
