@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-0hzln+RNMtC7d8cBrIQNUBjiysPI8mL823GETnb9Wro='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-uROcXzTFAodunp409QbR7IGO4EIZ+TdGFS9DRyEybsA='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -437,6 +437,14 @@
   .iconbtn:disabled { opacity: .4; cursor: default; }
   .iconbtn[hidden] { display: none !important; }
   .iconbtn[aria-pressed="true"] { background: var(--signal); color: var(--chrome); border-color: var(--signal); font-weight: 600; }
+  .iconbtn.icon-only {
+    padding: 6px;
+    min-width: 32px;
+    justify-content: center;
+  }
+  .iconbtn.icon-only svg { display: block; }
+  .iconbtn.icon-only svg[hidden] { display: none !important; }
+  .header-group-icon--btn[aria-pressed="true"] { color: var(--signal); }
   #cancelEditBtn { display: none !important; }
   body.editing #cancelEditBtn { display: flex !important; }
 
@@ -1380,9 +1388,13 @@
   <div class="header-zone header-zone--center">
     <div class="header-group" role="group" aria-label="File">
       <div class="header-group-body">
-        <button class="iconbtn" id="newBtn" title="Create a blank document">New</button>
+        <button class="iconbtn icon-only" id="newBtn" type="button" aria-label="New" title="Create a blank document">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2.5h5.2L12.5 5.8V13a.5.5 0 0 1-.5.5H4.5A.5.5 0 0 1 4 13V3a.5.5 0 0 1 .5-.5z"/><path d="M9 2.5V5.8h3.5"/><path d="M8 8v3.2M6.4 9.6h3.2"/></svg>
+        </button>
         <div class="open-wrap split-btn" id="openWrap">
-          <button class="iconbtn split-main" id="openBtn" title="Open a document">Open</button>
+          <button class="iconbtn icon-only split-main" id="openBtn" type="button" aria-label="Open" title="Open a document">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5h3.2L7 6.2h6.5V12.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1z"/></svg>
+          </button>
           <button class="iconbtn split-more" id="openMenuBtn" type="button" title="Address and recent files" aria-label="Open options" aria-haspopup="menu" aria-controls="recentMenu" aria-expanded="false">
             <svg class="chevron" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4l3 3 3-3"/></svg>
           </button>
@@ -1394,10 +1406,17 @@
             </div>
           </div>
         </div>
-        <button class="iconbtn" id="editBtn" aria-pressed="false" disabled title="Edit document content">Edit</button>
-        <button class="iconbtn" id="cancelEditBtn" type="button" title="Discard edits from this session">Cancel</button>
+        <button class="iconbtn icon-only" id="editBtn" type="button" aria-pressed="false" disabled aria-label="Edit" title="Edit document content">
+          <svg id="editIcon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.2 2.6l3.2 3.2L6.2 13.2H3v-3.2z"/><path d="M8.6 4.2l3.2 3.2"/></svg>
+          <svg id="doneIcon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><path d="M3.2 8.3l3.1 3.1 6.5-6.8"/></svg>
+        </button>
+        <button class="iconbtn icon-only" id="cancelEditBtn" type="button" aria-label="Cancel" title="Discard edits from this session">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+        </button>
         <div class="split-btn" id="saveWrap">
-          <button class="iconbtn split-main" id="saveBtn" disabled title="Save as .fxd file">Save</button>
+          <button class="iconbtn icon-only split-main" id="saveBtn" type="button" disabled aria-label="Save" title="Save as .fxd file">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 2.5h7.1L13.5 5.4V13a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5V3a.5.5 0 0 1 .5-.5z"/><path d="M5.5 2.5V6h4.2V2.5"/><path d="M5.5 13.5V10h5v3.5"/></svg>
+          </button>
           <button class="iconbtn split-more" id="exportToggleBtn" type="button" disabled title="Export to other formats" aria-label="Export" aria-haspopup="menu" aria-controls="exportMenu" aria-expanded="false">
             <svg class="chevron" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4l3 3 3-3"/></svg>
           </button>
@@ -1448,7 +1467,7 @@
 
     <div class="header-group header-group--collapsible header-zone--view" id="viewGroup" role="group" aria-label="View">
       <button class="header-group-icon header-group-icon--btn" id="viewGroupToggle" type="button"
-        aria-label="View options" aria-expanded="false" aria-controls="viewGroupBody" title="View">
+        aria-label="Page view" aria-pressed="true" aria-expanded="false" aria-controls="viewGroupBody" title="Page view">
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/>
           <rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/>
@@ -2272,8 +2291,7 @@ function showIntegrityBlock() {
   const list = $("#integrityFailList");
   $("#fmtbar").hidden = true;
   document.body.classList.remove("editing");
-  $("#editBtn").setAttribute("aria-pressed", "false");
-  $("#editBtn").textContent = "Edit";
+  syncEditButton();
   if (drop) drop.hidden = true;
   if (block) { block.hidden = false; block.removeAttribute("hidden"); }
   if (list) {
@@ -5906,8 +5924,7 @@ function render() {
   if (!DOC) {
     $("#fmtbar").hidden = true;
     document.body.classList.remove("editing");
-    $("#editBtn").setAttribute("aria-pressed", "false");
-    $("#editBtn").textContent = "Edit";
+    syncEditButton();
     syncDocumentTitle();
     return;
   }
@@ -6917,6 +6934,15 @@ function syncToggle() {
       }
     }
   });
+  syncViewIcon();
+}
+function syncViewIcon() {
+  const b = $("#viewGroupToggle");
+  if (!b) return;
+  const onPage = VIEW === "page";
+  b.setAttribute("aria-pressed", onPage ? "true" : "false");
+  b.setAttribute("aria-label", "Page view");
+  b.title = "Page view";
 }
 function syncDisplayToggle() {
   const b = $("#displayModeBtn");
@@ -6981,6 +7007,11 @@ function wireViewGroupHover() {
 }
 $("#viewGroupToggle").addEventListener("click", e => {
   e.stopPropagation();
+  if (VIEW !== "page") {
+    VIEW = "page";
+    syncToggle();
+    render();
+  }
   // Hover already shows the menu. A click pins it (touch and keyboard) or closes a pinned menu.
   if (viewPinned) closeViewGroup();
   else { viewPinned = true; openViewGroup(); }
@@ -7284,6 +7315,18 @@ document.addEventListener("drop", e => {
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 
 // ---- edit mode -----------------------------------------------------------
+function syncEditButton() {
+  const b = $("#editBtn");
+  if (!b) return;
+  const editing = document.body.classList.contains("editing");
+  b.setAttribute("aria-pressed", editing ? "true" : "false");
+  b.setAttribute("aria-label", editing ? "Done" : "Edit");
+  b.title = editing ? "Finish editing" : "Edit document content";
+  const editIcon = $("#editIcon");
+  const doneIcon = $("#doneIcon");
+  if (editIcon) editIcon.toggleAttribute("hidden", editing);
+  if (doneIcon) doneIcon.toggleAttribute("hidden", !editing);
+}
 function setEditing(on) {
   if (on && !DOC) return;
   if (!on) flushDrawText();
@@ -7291,8 +7334,7 @@ function setEditing(on) {
   if (!on) EDIT_SESSION_SNAP = null;
   syncToggle();
   document.body.classList.toggle("editing", on);
-  $("#editBtn").setAttribute("aria-pressed", on ? "true" : "false");
-  $("#editBtn").textContent = on ? "Done" : "Edit";
+  syncEditButton();
   $("#fmtbar").hidden = !(on && DOC);
   if (!on) {
     hideInsertMenu();

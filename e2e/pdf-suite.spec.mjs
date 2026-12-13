@@ -285,7 +285,7 @@ test.describe("PDF suite baselines (forms + signing)", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await openPdf(page, await makePdf());
     await page.click("#editBtn");
-    await expect(page.locator("#editBtn")).toHaveText("Done");
+    await expect(page.locator("#editBtn")).toHaveAttribute("aria-label", "Done");
     await expect(page.locator("#editBtn")).toBeInViewport();
     // Zoom chrome collapses while editing so File/Done stay on-screen.
     await expect(page.locator("#zoomToggle")).toBeHidden();
@@ -308,7 +308,7 @@ test.describe("PDF suite baselines (forms + signing)", () => {
     expect(editTop).toBeGreaterThanOrEqual(0);
 
     await page.click("#editBtn"); // Done
-    await expect(page.locator("#editBtn")).toHaveText("Edit");
+    await expect(page.locator("#editBtn")).toHaveAttribute("aria-label", "Edit");
     await expect(page.locator("#editBtn")).toBeInViewport();
     await expect(page.locator("#zoomToggle")).toBeVisible();
   });

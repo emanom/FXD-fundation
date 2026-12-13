@@ -52,6 +52,74 @@ test.describe("reader header", () => {
     await expect(page.locator("#viewGroupToggle")).toHaveAttribute("aria-expanded", "false");
   });
 
+  test("clicking the view icon returns to page view", async ({ page }) => {
+    for (const vp of [{ name: "desktop", width: 1280, height: 800 }, ...NARROW]) {
+      await page.setViewportSize({ width: vp.width, height: vp.height });
+      await page.goto("/reader/index.html");
+      await expect(page.getByRole("heading", { name: /Northwind Advisory/ }).first()).toBeVisible();
+      await expect(page.locator("#viewGroupToggle")).toHaveAttribute("aria-pressed", "true");
+      await expect(page.locator("#viewGroupToggle")).toHaveAttribute("aria-label", "Page view");
+
+      await page.locator("#viewGroupToggle").click();
+      await page.locator('#viewToggle [data-view="reflow"]').click();
+      await expect(page.locator("#stage")).toHaveClass(/reflow/);
+      await expect(page.locator("#viewGroupBody")).toBeHidden();
+      await expect(page.locator("#viewGroupToggle")).toHaveAttribute("aria-pressed", "false");
+
+      await page.locator("#viewGroupToggle").click();
+      await expect(page.locator("#stage")).not.toHaveClass(/reflow/);
+      await expect(page.locator(".page").first()).toBeVisible();
+      await expect(page.locator('#viewToggle [data-view="page"]')).toHaveAttribute("aria-pressed", "true");
+      await expect(page.locator("#viewGroupToggle")).toHaveAttribute("aria-pressed", "true");
+      await expect(page.locator('#viewToggle [data-view="reflow"]')).toBeVisible();
+      await expect(page.locator('#viewToggle [data-view="reflow"]')).toHaveText(/Reflow/);
+    }
+  });
+
+  test("top-level actions are icons and nested options stay text", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/reader/index.html");
+    await expect(page.getByRole("heading", { name: /Northwind Advisory/ }).first()).toBeVisible();
+
+    for (const [sel, name, title] of [
+      ["#newBtn", "New", "Create a blank document"],
+      ["#openBtn", "Open", "Open a document"],
+      ["#editBtn", "Edit", "Edit document content"],
+      ["#saveBtn", "Save", "Save as .fxd file"],
+      ["#viewGroupToggle", "Page view", "Page view"],
+    ]) {
+      const btn = page.locator(sel);
+      await expect(btn, name).toHaveAttribute("aria-label", name);
+      await expect(btn, name).toHaveAttribute("title", title);
+      expect((await btn.innerText()).trim(), name).toBe("");
+      await expect(btn.locator("svg:not([hidden])")).toBeVisible();
+    }
+
+    await page.click("#editBtn");
+    const edit = page.locator("#editBtn");
+    await expect(edit).toHaveAttribute("aria-label", "Done");
+    await expect(edit).toHaveAttribute("title", "Finish editing");
+    await expect(edit).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator("#doneIcon")).toBeVisible();
+    await expect(page.locator("#editIcon")).toBeHidden();
+    expect((await edit.innerText()).trim()).toBe("");
+    const cancel = page.locator("#cancelEditBtn");
+    await expect(cancel).toHaveAttribute("aria-label", "Cancel");
+    await expect(cancel).toHaveAttribute("title", "Discard edits from this session");
+    expect((await cancel.innerText()).trim()).toBe("");
+
+    await page.click("#openMenuBtn");
+    await expect(page.locator("#openUrlBtn")).toHaveText("Address");
+    await page.keyboard.press("Escape");
+    await page.click("#exportToggleBtn");
+    await expect(page.locator("#exportPdfLabel")).toHaveText("PDF");
+    await expect(page.locator("#exportHtmlBtn")).toContainText("HTML");
+    await page.keyboard.press("Escape");
+    await page.click("#viewGroupToggle");
+    await expect(page.locator('#viewToggle [data-view="page"]')).toHaveText(/Page/);
+    await expect(page.locator('#viewToggle [data-view="doclang"]')).toHaveText(/DocLang/);
+  });
+
   test("Address is an option of Open, including on hover", async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto("/reader/index.html");
@@ -143,13 +211,15 @@ test.describe("reader header", () => {
       await expect(page.locator("#cancelEditBtn")).toBeHidden();
 
       await page.click("#editBtn");
-      await expect(page.locator("#editBtn")).toHaveText("Done");
+      await expect(page.locator("#editBtn")).toHaveAttribute("aria-label", "Done");
+      await expect(page.locator("#doneIcon")).toBeVisible();
       await boxInside(page, page.locator("#cancelEditBtn"), `${vp.name} Cancel`);
       await boxInside(page, page.locator("#editBtn"), `${vp.name} Done`);
       await boxInside(page, page.locator("#saveBtn"), `${vp.name} Save while editing`);
       await page.click("#cancelEditBtn");
       expect(dialogs, `${vp.name} cancel with no edits`).toEqual([]);
-      await expect(page.locator("#editBtn")).toHaveText("Edit");
+      await expect(page.locator("#editBtn")).toHaveAttribute("aria-label", "Edit");
+      await expect(page.locator("#editIcon")).toBeVisible();
       await expect(page.locator("#cancelEditBtn")).toBeHidden();
 
       await page.click("#editBtn");
@@ -162,7 +232,7 @@ test.describe("reader header", () => {
       dialogs.length = 0;
       await page.click("#cancelEditBtn");
       expect(dialogs.join("\n")).toMatch(/Discard edits from this session/);
-      await expect(page.locator("#editBtn")).toHaveText("Edit");
+      await expect(page.locator("#editBtn")).toHaveAttribute("aria-label", "Edit");
       await expect(page.locator("#cancelEditBtn")).toBeHidden();
       await expect(page.getByText("Temporary edit.")).toHaveCount(0);
       await expect(page.getByText("This review summarises").first()).toBeVisible();
