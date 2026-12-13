@@ -213,6 +213,52 @@ test("html: structure, assets, footnotes; scripts and remote images are inert", 
   assert.ok(!JSON.stringify(document).includes("alert(1)"));
 });
 
+function collectHrefs(nodes, out = []) {
+  for (const n of nodes || []) {
+    for (const r of n.content || []) if (r.type === "link" && r.href) out.push(r.href);
+    for (const item of n.items || []) collectHrefs([{ content: item.content }], out);
+  }
+  return out;
+}
+
+test("html: table cells keep links and icons; remote images stay unloaded without fetchImage", async () => {
+  const html = `<table><thead><tr><th>Type</th><th>Icon</th></tr></thead><tbody><tr><td>Mail</td><td><img src="https://support.fyi.app/hc/article_attachments/1" alt="icon.gif"><a href="https://support.fyi.app/hc/en-us/articles/360042991771">Email AutoFile</a> <a href="javascript:alert(1)">bad</a></td></tr></tbody></table>`;
+  const plain = await htmlToModel(html, { DOMParser, filename: "cell.html" });
+  const { document } = await roundTrip(plain);
+  assert.equal(document.nodes.some((n) => n.type === "table"), false);
+  const hrefs = collectHrefs(document.nodes);
+  assert.ok(hrefs.includes("https://support.fyi.app/hc/en-us/articles/360042991771"));
+  assert.ok(document.nodes.some((n) => n.type === "paragraph" && textOf(n.content).includes("icon.gif")));
+  assert.ok(!JSON.stringify(document).includes("javascript:"));
+  assert.equal(document.nodes.some((n) => n.type === "image"), false);
+});
+
+test("html: Zendesk Documents overview keeps in-table links and embeds raster icons", async () => {
+  const recorded = JSON.parse(readFileSync(join(root, "e2e/fixtures/zendesk-documents-overview.json"), "utf8"));
+  const html = `<!doctype html><html><head><title>${recorded.article.title}</title></head><body><h1>${recorded.article.title}</h1>${recorded.article.body}<p><a href="javascript:alert(1)">bad link</a></p></body></html>`;
+  const fetched = [];
+  const model = await htmlToModel(html, {
+    DOMParser,
+    filename: "360028296491-Documents-overview.html",
+    pageUrl: recorded.article.html_url,
+    fetchImage: async (url) => {
+      fetched.push(url);
+      return { mime: "image/png", bytes: PNG_1x1 };
+    },
+  });
+  const { document, assets } = await roundTrip(model);
+  const hrefs = collectHrefs(document.nodes);
+  assert.ok(hrefs.includes("https://support.fyi.app/hc/en-us/articles/360042991771"), "Email AutoFile link survives the type table");
+  const icons = document.nodes.filter((n) => n.type === "image" && n.alt === "1401a_Incoming_email.gif");
+  assert.equal(icons.length, 1);
+  assert.ok(assets[icons[0].src], "icon bytes are an asset");
+  assert.equal(document.nodes.some((n) => n.type === "table"), false, "the icon table is not flattened to a dataset");
+  assert.ok(document.nodes.filter((n) => n.type === "image").length >= 4, "icons and screenshots are embedded");
+  assert.ok(fetched.some((u) => u.includes("/hc/article_attachments/")));
+  assert.ok(!JSON.stringify(document).includes("javascript:"));
+  assert.ok(!JSON.stringify(document).includes("alert(1)"));
+});
+
 test("html: fragments and garbage still convert", async () => {
   for (const html of ["", "plain text only", "<p>unclosed <b>bold", "<table></table>", "<ul></ul><ol></ol>", "<img src='data:image/png;base64,@@@'>"]) {
     await roundTrip(await htmlToModel(html, { DOMParser }));

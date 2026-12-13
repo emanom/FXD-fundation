@@ -7,6 +7,19 @@ const ARTICLE_URL = "https://support.fyi.app/hc/en-us/articles/360028296491-Docu
 const ARTICLE_API = "https://support.fyi.app/api/v2/help_center/en-us/articles/360028296491.json";
 const recorded = JSON.parse(readFileSync(fileURLToPath(new URL("./fixtures/zendesk-documents-overview.json", import.meta.url)), "utf8"));
 const HOSTILE = `<script>window.__shouldNotRun = true;</script><p><a href="javascript:alert(1)">bad link</a></p>`;
+const GIF_1x1 = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", "base64");
+const EMAIL_AUTOFILE = "https://support.fyi.app/hc/en-us/articles/360042991771";
+
+async function fulfillArticleIcons(page) {
+  await page.route(/https:\/\/support\.fyi\.app\/hc\/article_attachments\//, async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: "image/gif",
+      headers: { "access-control-allow-origin": "*" },
+      body: GIF_1x1,
+    });
+  });
+}
 
 function articleDocument(bodyExtra = "") {
   const title = recorded.article.title;
@@ -60,6 +73,7 @@ test.describe("open from address", () => {
   });
 
   test("Address opens a Zendesk help-center article that sends no CORS headers", async ({ page }) => {
+    await fulfillArticleIcons(page);
     await page.route(ARTICLE_API, async route => {
       const body = await articleJsonForTest(route);
       await route.fulfill({
@@ -78,6 +92,8 @@ test.describe("open from address", () => {
     await expect(page.getByRole("heading", { name: "Documents overview" }).first()).toBeVisible({ timeout: 30000 });
     await expect(page.getByText("FYI provides a central location").first()).toBeVisible();
     await expect(page.getByText("bad link").first()).toBeVisible();
+    await expect(page.locator(`.doc a[href="${EMAIL_AUTOFILE}"]`)).toBeVisible();
+    await expect(page.locator(".doc img").first()).toBeVisible();
     const leaked = await page.evaluate(() => window.__shouldNotRun === true);
     expect(leaked).toBe(false);
     const hasJsLink = await page.evaluate(() =>
@@ -92,6 +108,7 @@ test.describe("open from address", () => {
     // the network and only steps in for the relay. If the relay cannot be reached, the recorded
     // article is replayed through the same relay URL.
     const pageUrl = "https://example.com/";
+    await fulfillArticleIcons(page);
     let relayHits = 0;
     await page.route(/https:\/\/proxy\.cors\.dev\/https:\/\/example\.com\/?$/, async route => {
       relayHits += 1;

@@ -27,7 +27,7 @@ export function policy(hash) {
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' blob: data:",
     "font-src 'self' data:",
-    // http(s): user-initiated Address fetches (the page, a public article API, or the HTML relay).
+    // http(s): user-initiated Address fetches (the page, its raster images, a public article API, or the HTML relay).
     // script-src stays locked to this site plus the inline-script hash.
     "connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:",
     "worker-src 'self' blob:",

@@ -4,7 +4,8 @@
 // lists are flattened into the parent list), <pre> code blocks, tables (as typed
 // datasets), <hr>. Containers (div, section, blockquote, figure, ...) are flattened.
 // Additions over the Pandoc path: data: URI images become content-addressed image
-// assets (everything stays inline and inert - http(s) images are never fetched), and
+// assets. http(s) images are embedded only when the caller passes fetchImage
+// (Address does; opening a local HTML file does not). Scripts stay skipped, and
 // mammoth-style footnotes (#footnote-N) become real footnote nodes.
 
 import {
@@ -20,6 +21,81 @@ const INLINE_TAGS = new Set([
 ]);
 
 const collapse = (s) => s.replace(/[ \t\r\n\f]+/g, " ");
+
+/** A real hyperlink, not a script URL. javascript:, vbscript: and data: stay unlinked. */
+function isKeptHref(href) {
+  const h = String(href || "").trim();
+  if (!h) return false;
+  return !/^\s*(javascript|vbscript|data):/i.test(h);
+}
+
+function cellHasLinkOrImage(cell) {
+  if (cell.querySelector("img[src]")) return true;
+  for (const a of cell.querySelectorAll("a[href]")) {
+    if (isKeptHref(a.getAttribute("href"))) return true;
+  }
+  return false;
+}
+
+const RASTER_MIME = {
+  "image/png": "image/png",
+  "image/jpeg": "image/jpeg",
+  "image/jpg": "image/jpeg",
+  "image/gif": "image/gif",
+  "image/webp": "image/webp",
+};
+
+function rasterMagicOk(bytes, mime) {
+  const b = bytes;
+  if (!b || b.length < 12) return false;
+  if (mime === "image/gif") return b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46;
+  if (mime === "image/png") return b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47;
+  if (mime === "image/jpeg") return b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+  if (mime === "image/webp") return b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50;
+  return false;
+}
+
+function absoluteHttpUrl(src, pageUrl) {
+  try {
+    const u = new URL(src, pageUrl || undefined);
+    if (u.protocol !== "http:" && u.protocol !== "https:") return "";
+    return u.href;
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Embed http(s) images when the caller supplies fetchImage (Address does; a local
+ * HTML file does not, so opening a file still cannot contact another server).
+ * The map is keyed by the raw src attribute, which is what imageInline looks up.
+ */
+async function embedFetchedImages(doc, builder, assetMap, opts) {
+  if (typeof opts.fetchImage !== "function") return;
+  const pending = [];
+  const seen = new Set();
+  for (const img of doc.querySelectorAll("img[src]")) {
+    const src = img.getAttribute("src") || "";
+    if (!src || src.startsWith("data:") || assetMap.has(src) || seen.has(src)) continue;
+    const abs = absoluteHttpUrl(src, opts.pageUrl);
+    if (!abs) continue;
+    seen.add(src);
+    pending.push({ src, abs });
+  }
+  const fetched = await Promise.all(pending.map(async (job) => {
+    try { return { ...job, got: await opts.fetchImage(job.abs) }; }
+    catch { return { ...job, got: null }; }
+  }));
+  for (const job of fetched) {
+    const got = job.got;
+    const bytes = got && got.bytes;
+    const mime = RASTER_MIME[String(got && got.mime || "").toLowerCase()];
+    if (!mime || !bytes || !bytes.length || !rasterMagicOk(bytes, mime)) continue;
+    const ext = imageExtForMime(mime);
+    if (!ext) continue;
+    assetMap.set(job.src, await builder.asset(bytes, ext));
+  }
+}
 
 function parseStyleAttr(el) {
   const css = el.getAttribute?.("style");
@@ -124,6 +200,13 @@ class HtmlConverter {
     return alt ? [textRun(alt)] : [];
   }
 
+  /** Inline runs for a table cell, with embedded images as real image runs. */
+  cellRuns(cell) {
+    return this.inlineChildren(cell, {}).map((r) => (
+      r.__image ? { type: "image", src: r.__image, alt: r.alt || "image" } : r
+    ));
+  }
+
   // ----- blocks -----------------------------------------------------------
 
   flushInline(runs) {
@@ -226,16 +309,50 @@ class HtmlConverter {
     let body = grid;
     const first = grid[0];
     if (first && (first.inHead || (first.cells.length && first.cells.every((c) => c.tagName === "TH")))) {
-      header = first.cells.map(cellText);
+      header = first.cells;
       body = grid.slice(1);
     }
-    const { columns, rows: outRows } = tableFromGrid(header, body.map((r) => r.cells.map(cellText)));
+    // A plain grid stays a dataset. Cells that hold links or images cannot: dataset
+    // values are literal strings, so those cells used to lose both.
+    if (grid.some((row) => row.cells.some((c) => cellHasLinkOrImage(c)))) {
+      this.richTable(header, body, el);
+      return;
+    }
+    const headerText = header.map(cellText);
+    const { columns, rows: outRows } = tableFromGrid(headerText, body.map((r) => r.cells.map(cellText)));
     if (!columns.length) return;
     const cap = el.querySelector("caption");
     this.b.table({
       columns, rows: outRows,
       caption: cap ? trimRuns(this.inlineChildren(cap, {})) : [],
     });
+  }
+
+  richTable(header, body, el) {
+    if (header.length) {
+      const labels = [];
+      for (const cell of header) {
+        const runs = this.cellRuns(cell).filter((r) => r.type !== "image");
+        if (!runs.length) continue;
+        if (labels.length) labels.push(textRun(" · "));
+        for (const r of runs) labels.push(r.type === "text" ? { ...r, weight: r.weight || 700 } : r);
+      }
+      if (labels.length) this.b.paragraph(labels);
+    }
+    for (const row of body) {
+      for (const cell of row.cells) {
+        const runs = this.cellRuns(cell);
+        const images = runs.filter((r) => r.type === "image");
+        const rest = runs.filter((r) => r.type !== "image");
+        if (rest.length) this.b.paragraph(rest);
+        for (const img of images) this.b.image(img.src, img.alt || "image");
+      }
+    }
+    const cap = el.querySelector("caption");
+    if (cap) {
+      const runs = trimRuns(this.inlineChildren(cap, {}));
+      if (runs.length) this.b.paragraph(runs);
+    }
   }
 }
 
@@ -260,12 +377,13 @@ function removeNoteLists(doc, notes) {
 /**
  * Convert a parsed HTML Document to an FXD model.
  * @param {Document} doc
- * @param {{ filename?:string, title?:string, autoHeadingIds?:boolean, language?:string, generator?:string }} [opts]
+ * @param {{ filename?:string, title?:string, autoHeadingIds?:boolean, language?:string, generator?:string, pageUrl?:string, fetchImage?:(url:string)=>Promise<{mime:string,bytes:Uint8Array}|null> }} [opts]
  */
 export async function domToModel(doc, opts = {}) {
   const b = new ModelBuilder({ generator: opts.generator || "fxd-browser-html/0.1" });
 
-  // embed data: URI images as content-addressed assets
+  // embed data: URI images as content-addressed assets, then any http(s) images
+  // the caller has agreed to fetch (Address). Local HTML never passes fetchImage.
   const assetMap = new Map();
   for (const img of doc.querySelectorAll("img[src^='data:']")) {
     const src = img.getAttribute("src");
@@ -274,6 +392,7 @@ export async function domToModel(doc, opts = {}) {
     const ext = dec && imageExtForMime(dec.mime);
     if (dec && ext && dec.bytes.length) assetMap.set(src, await b.asset(dec.bytes, ext));
   }
+  await embedFetchedImages(doc, b, assetMap, opts);
 
   const notes = collectNotes(doc);
   const conv = new HtmlConverter(b, opts, assetMap, notes);

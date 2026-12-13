@@ -109,7 +109,7 @@ entirely client-side** — files never leave the machine. Open `reader/index.htm
 | Format | In-browser engine | Notes |
 |--------|-------------------|-------|
 | Markdown / text | built-in parser | YAML front matter, tables → typed datasets, footnotes, `{#id}` anchors |
-| HTML | `DOMParser` | `data:` images become assets; remote images are never fetched (alt text kept) |
+| HTML | `DOMParser` | `data:` images become assets. Remote images are fetched only when the caller passes a fetcher (Address does; a local HTML file does not) |
 | DOCX | [mammoth](https://github.com/mwilliamson/mammoth.js) + the `promote-headings.lua` heuristics ported to JS | Title/Subtitle styles, numbered section lines, cover-page titles |
 | PDF | [pdf.js](https://mozilla.github.io/pdf.js/) | Same *facsimile* model as the Poppler path: page rasters at 150 dpi + positioned, editable text |
 
@@ -401,7 +401,9 @@ node anywhere (top level or inside a figure); new ids never collide with existin
   Pages that omit CORS headers are still opened when the HTML can be read another way (a Zendesk
   help-center article uses that site's public Help Center API; other public pages use a public
   relay). Local and private addresses that the browser cannot read are reported in the dialog
-  and are not sent to the relay. Remote images stay unloaded.
+  and are not sent to the relay. Raster images on that page (PNG, JPEG, GIF, WebP) are fetched and
+  embedded in the file. Opening a local HTML file still does not fetch remote images. Scripts in
+  the page are not run, and `javascript:` links are dropped.
 - **Save FXD** (enabled once a document is loaded, ⌘/Ctrl+S); **Export ▾** dropdown —
   **HTML**, **PDF**, **DocLang** (`.dclx`, DocLang v0.11), and **Print…**.
 

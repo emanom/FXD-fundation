@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-Qqi/ttZlLQxZThdu3ykIYLIjXcoGUmK+e2tWhou3ZlI='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-ZgbEiaR7xfvMV4ZYVnbBR0PP5orINeqemGQs8XLBj0U='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -2562,21 +2562,23 @@ async function convertDoclangInBrowser(file) {
   });
 }
 
-async function convertInBrowser(file) {
+async function convertInBrowser(file, opts = {}) {
   if (isDoclangFile(file.name)) return convertDoclangInBrowser(file);
   const model = await window.FxdConvert.convertToModel(file, {
     onProgress: (done, total) => { if (total > 1) showToast(`Converting PDF… page ${done}/${total}`, 60000); },
+    pageUrl: opts.pageUrl,
+    fetchImage: opts.fetchImage,
   });
   CONVERT_NOTES = Array.isArray(model.warnings) ? model.warnings.filter(Boolean) : [];
   return packConvertedModel(model);
 }
 
-async function convertToFxd(file) {
+async function convertToFxd(file, opts = {}) {
   CONVERT_NOTES = [];
   let browserError = null;
   if (canConvertInBrowser(file.name)) {
     try {
-      return await convertInBrowser(file);
+      return await convertInBrowser(file, opts);
     } catch (e) {
       browserError = e; // fall through to the API when one is reachable
     }
@@ -2818,6 +2820,52 @@ async function htmlBytesForAddress(u) {
   if (relayed.status && !relayed.challenge) throw new Error(`This page could not be loaded (HTTP ${relayed.status}).`);
   throw new Error("This page could not be loaded. The site does not allow the browser to read it, and the public relay could not fetch it either.");
 }
+const ADDRESS_IMAGE_MAX = 8 * 1024 * 1024;
+const ADDRESS_IMAGE_TOTAL = 25 * 1024 * 1024;
+const ADDRESS_IMAGE_COUNT = 40;
+function rasterMagicOk(bytes, mime) {
+  if (!bytes || bytes.length < 12) return false;
+  if (mime === "image/gif") return bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46;
+  if (mime === "image/png") return bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  if (mime === "image/jpeg") return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (mime === "image/webp") return bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
+  return false;
+}
+async function readRaster(url) {
+  let res;
+  try { res = await fetchPublic(url); }
+  catch { return { blocked: true }; }
+  if (!res.ok) return { status: res.status };
+  const ctype = (res.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+  const mime = ctype === "image/jpg" ? "image/jpeg" : ctype;
+  if (!/^image\/(png|jpeg|gif|webp)$/.test(mime)) return { notImage: true };
+  const buf = await res.arrayBuffer();
+  if (!buf.byteLength || buf.byteLength > ADDRESS_IMAGE_MAX) return { notImage: true };
+  const bytes = new Uint8Array(buf);
+  if (!rasterMagicOk(bytes, mime)) return { notImage: true };
+  return { mime, bytes };
+}
+function addressImageFetcher() {
+  let total = 0, count = 0;
+  return async (url) => {
+    if (count >= ADDRESS_IMAGE_COUNT || total >= ADDRESS_IMAGE_TOTAL) return null;
+    let u;
+    try { u = new URL(url); } catch { return null; }
+    if ((u.protocol !== "http:" && u.protocol !== "https:") || !isRelayableHost(u.hostname)) return null;
+    const direct = await readRaster(u.href);
+    let got = direct && direct.bytes ? direct : null;
+    if (!got && direct && direct.blocked && isRelayableHost(u.hostname)) {
+      const relayed = await readRaster(PUBLIC_HTML_RELAY + u.href);
+      if (relayed && relayed.bytes) got = relayed;
+    }
+    if (!got) return null;
+    count += 1;
+    total += got.bytes.byteLength;
+    if (total > ADDRESS_IMAGE_TOTAL) return null;
+    return got;
+  };
+}
 async function openFromAddress(raw) {
   let u;
   try { u = parseOpenAddress(raw); }
@@ -2833,7 +2881,10 @@ async function openFromAddress(raw) {
     const buf = await htmlBytesForAddress(u);
     let name = filenameFromUrl(u);
     if (!/\.(html|htm)$/i.test(name)) name = name.replace(/\.[^.]+$/, "") + ".html";
-    await openFile(new File([buf], name, { type: "text/html" }));
+    await openFile(new File([buf], name, { type: "text/html" }), {
+      pageUrl: u.href,
+      fetchImage: addressImageFetcher(),
+    });
   } catch (e) {
     console.warn("Open from address failed", e);
     showOpenUrlError(e.message || "This page could not be loaded.");
@@ -2842,7 +2893,7 @@ async function openFromAddress(raw) {
 
 let OPENING_FILE = 0; // start time (ms) of the open in progress, 0 when idle
 const OPEN_WATCHDOG_MS = 5 * 60 * 1000; // a stuck converter must not block opening forever
-async function openFile(file) {
+async function openFile(file, opts = {}) {
   if (!file) return;
   if (!isSupportedImport(file.name)) {
     showToast(`Unsupported format — try: ${[...IMPORT_EXTENSIONS].join(", ")}`, 4000);
@@ -2873,7 +2924,7 @@ async function openFile(file) {
       await loadFxd(await file.arrayBuffer());
     } else {
       showToast("Converting…", 60000);
-      const buf = await convertToFxd(file);
+      const buf = await convertToFxd(file, opts);
       $("#savedToast").classList.remove("show");
       await loadFxd(buf);
       const notes = CONVERT_NOTES;
