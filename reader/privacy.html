@@ -23,7 +23,7 @@
 <main>
   <p><a href="index.html">&larr; Back to the reader</a></p>
   <h1>Privacy</h1>
-  <p class="meta">Last updated 2026-12-12. Applies to the FXD Reader web page and the files it opens.</p>
+  <p class="meta">Last updated 2026-12-13. Applies to the FXD Reader web page and the files it opens.</p>
 
   <h2>The short version</h2>
   <p>Your documents are opened, edited, converted and exported <strong>inside your browser</strong>. The reader does not upload them, does not send them to any server run by us, and has no accounts, cookies, analytics, advertising or tracking.</p>
@@ -43,7 +43,7 @@
   <h2>What leaves your device</h2>
   <ul>
     <li><strong>Documents you open as files</strong> (and conversions of Markdown, Word, HTML and PDF, editing, saving, and exporting) stay local. The reader does not upload those files to us.</li>
-    <li><strong>Open from address.</strong> If you use <strong>Address</strong> and paste an <code>http(s)</code> URL, your browser fetches that page directly from that site so the reader can convert it. Sites that refuse cross-origin access (CORS) cannot be opened this way. Remote images in the page are still not loaded.</li>
+    <li><strong>Open from address.</strong> If you use <strong>Address</strong> and paste an <code>http(s)</code> URL, the reader fetches that page and converts it like a local HTML file. Remote images in the page are still not loaded, and scripts in the page are not run. When the site allows browser access, your browser fetches the page directly from that site. A Zendesk help-center article is read from that site's public Help Center API, which allows browser access and returns the article HTML. For any other public page the browser cannot read, the reader asks <a href="https://proxy.cors.dev/">proxy.cors.dev</a> to fetch the HTML. That relay sees the address you pasted. It is not used for localhost or private-network addresses. If a page still cannot be loaded, Address says so and does not open a document.</li>
     <li><strong>The page itself.</strong> When you load the reader, your browser fetches its files from wherever it is hosted. If that is GitHub Pages, GitHub receives your IP address and ordinary request details under <a href="https://docs.github.com/site-policy/privacy-policies/github-general-privacy-statement">GitHub's privacy statement</a>. We do not receive that data.</li>
     <li><strong>Optional local converter.</strong> Some formats (LaTeX, ODT, EPUB and others) need a converter you run yourself on your own machine (<code>npm run api</code>). If you start it, the reader sends those files to it on <code>localhost</code> only; it will not send files to any other address.</li>
   </ul>

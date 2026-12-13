@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-t1NNXl8MbMYc9pRYn+vxbsMfresWRK3BTP/oJ4v/SUM='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-Qqi/ttZlLQxZThdu3ykIYLIjXcoGUmK+e2tWhou3ZlI='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -339,6 +339,9 @@
   .open-url-input:focus { outline: none; border-color: var(--signal); }
   .open-url-hint {
     margin: 8px 0 10px; font-size: 11.5px; line-height: 1.4; color: #8a929b;
+  }
+  .open-url-error {
+    margin: 0 0 10px; font-size: 12px; line-height: 1.45; color: #ec8a92;
   }
   .open-url-actions { display: flex; justify-content: flex-end; gap: 8px; }
   .open-url-go { background: var(--signal) !important; color: var(--chrome) !important; border-color: var(--signal) !important; font-weight: 600; }
@@ -1359,7 +1362,8 @@
   <label class="open-url-label" for="openUrlInput">Page address</label>
   <input class="open-url-input" id="openUrlInput" type="url" inputmode="url" autocomplete="url"
     placeholder="https://example.com/page.html" spellcheck="false">
-  <p class="open-url-hint">Fetches the page and converts it like a local HTML file. Sites that block browser access (CORS) cannot be opened.</p>
+  <p class="open-url-hint" id="openUrlHint">Fetches the page and converts it like a local HTML file. Public pages that do not allow browser access are still opened when the HTML can be read another way. If a page cannot be loaded, the reason is shown here.</p>
+  <p class="open-url-error" id="openUrlError" hidden role="alert"></p>
   <div class="open-url-actions">
     <button type="button" class="iconbtn" id="openUrlCancel">Cancel</button>
     <button type="button" class="iconbtn open-url-go" id="openUrlGo">Open</button>
@@ -2093,11 +2097,13 @@ const CONVERT_API_BASE = (() => {
   return "http://localhost:3920";
 })();
 
+let toastTimer = 0;
 function showToast(msg, duration = 2000) {
   const t = $("#savedToast");
   t.textContent = msg;
   t.classList.add("show");
-  setTimeout(() => { t.classList.remove("show"); t.textContent = "Saved"; }, duration);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.classList.remove("show"); t.textContent = "Saved"; }, duration);
 }
 
 const ALLOWED_ALIGN = new Set(["left", "center", "right"]);
@@ -2619,15 +2625,42 @@ async function convertViaApi(file) {
 }
 
 // ---- Open from address (user-initiated http(s) → same HTML→FXD path as a local .html) ----
+// A direct fetch is readable only when the site sends CORS headers. When it does not:
+// a Zendesk help-center article is read from that site's public Help Center API (it sends
+// Access-Control-Allow-Origin and returns the article HTML); any other public http(s) page
+// is fetched through a public relay. Local and private hosts are never sent to the relay.
+// script-src is unchanged. The bytes go through the HTML converter, so scripts stay inert
+// and javascript: links are dropped.
+const HTML_RESPONSE = /text\/html|application\/xhtml\+xml|text\/plain|application\/octet-stream/i;
+const PUBLIC_HTML_RELAY = "https://proxy.cors.dev/";
+const ADDRESS_FETCH_MS = 20000;
+
 function hideOpenUrlPop() {
   const pop = $("#openUrlPop");
   if (pop) pop.hidden = true;
   const btn = $("#openUrlBtn");
   if (btn) btn.setAttribute("aria-expanded", "false");
 }
+function clearOpenUrlError() {
+  const el = $("#openUrlError");
+  if (!el) return;
+  el.hidden = true;
+  el.textContent = "";
+}
+function showOpenUrlError(msg) {
+  const text = msg || "This page could not be loaded.";
+  showOpenUrlPop();
+  const el = $("#openUrlError");
+  if (el) {
+    el.hidden = false;
+    el.textContent = text;
+  }
+  showToast(text, 7000);
+}
 function showOpenUrlPop() {
   const btn = $("#openUrlBtn"), pop = $("#openUrlPop"), input = $("#openUrlInput");
   if (!btn || !pop) return;
+  clearOpenUrlError();
   hideRecentMenu();
   closeAllDropdowns();
   const r = btn.getBoundingClientRect();
@@ -2661,45 +2694,150 @@ function parseOpenAddress(raw) {
   if (u.protocol !== "http:" && u.protocol !== "https:") {
     throw new Error("Only http and https addresses can be opened.");
   }
+  u.username = "";
+  u.password = "";
   return u;
+}
+function escapeHtmlText(s) {
+  return String(s).replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+}
+function pageTooBigMessage(bytes) {
+  return `This page could not be loaded. It is ${Math.round(bytes / MB)} MB and the limit is ${LIMITS.importBytes / MB} MB.`;
+}
+function looksLikeBotChallenge(text, headers) {
+  if (headers && /challenge/i.test(headers.get("cf-mitigated") || "")) return true;
+  const head = String(text || "").slice(0, 6000).toLowerCase();
+  return head.includes("just a moment") && head.includes("challenges.cloudflare.com");
+}
+function isRelayableHost(hostname) {
+  const host = String(hostname || "").toLowerCase().replace(/^\[|\]$/g, "");
+  if (!host || host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local")) return false;
+  if (host === "0.0.0.0" || host === "::" || host === "::1") return false;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (v4) {
+    const parts = v4.slice(1).map(Number);
+    if (parts.some(n => n > 255)) return false;
+    const a = parts[0], b = parts[1];
+    if (a === 0 || a === 10 || a === 127) return false;
+    if (a === 169 && b === 254) return false;
+    if (a === 172 && b >= 16 && b <= 31) return false;
+    if (a === 192 && b === 168) return false;
+    if (a === 100 && b >= 64 && b <= 127) return false;
+    if (a >= 224) return false;
+  }
+  if (host.includes(":")) {
+    const head = host.split(":").find(Boolean) || "";
+    if (/^fe[89ab]/.test(head) || /^f[cd]/.test(head)) return false;
+  }
+  return true;
+}
+function zendeskHelpCenterArticle(u) {
+  const m = /^\/hc(?:\/([a-z]{2}(?:-[a-z0-9]{2,8})?))?\/articles\/(\d+)/i.exec(u.pathname);
+  if (!m) return null;
+  const locale = m[1] ? m[1].toLowerCase() : "";
+  const id = m[2];
+  const api = new URL(u.origin);
+  api.pathname = locale
+    ? `/api/v2/help_center/${locale}/articles/${id}.json`
+    : `/api/v2/help_center/articles/${id}.json`;
+  return api.href;
+}
+function articleToHtml(title, body) {
+  const safe = escapeHtmlText(String(title || "").trim());
+  const h1 = safe ? `<h1>${safe}</h1>` : "";
+  return `<!doctype html><html><head><meta charset="utf-8"><title>${safe || "Article"}</title></head><body>${h1}${body}</body></html>`;
+}
+async function fetchPublic(url) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ADDRESS_FETCH_MS);
+  try {
+    return await fetch(url, {
+      method: "GET",
+      mode: "cors",
+      credentials: "omit",
+      redirect: "follow",
+      referrerPolicy: "no-referrer",
+      cache: "no-store",
+      signal: ctrl.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+async function readHtmlGet(url) {
+  let res;
+  try { res = await fetchPublic(url); }
+  catch { return { blocked: true }; }
+  const ctype = (res.headers.get("content-type") || "").toLowerCase();
+  let buf;
+  try { buf = await res.arrayBuffer(); }
+  catch { return { blocked: true }; }
+  const head = new TextDecoder("utf-8", { fatal: false }).decode(buf.slice(0, 6000));
+  if (looksLikeBotChallenge(head, res.headers)) return { challenge: true, status: res.status };
+  if (!res.ok) return { status: res.status };
+  if (ctype && !HTML_RESPONSE.test(ctype)) return { notHtml: true, status: res.status };
+  if (buf.byteLength > LIMITS.importBytes) return { tooBig: buf.byteLength };
+  return { buffer: buf };
+}
+async function readZendeskArticle(apiUrl) {
+  let res;
+  try { res = await fetchPublic(apiUrl); }
+  catch { return null; }
+  if (!res.ok) return null;
+  let data;
+  try { data = await res.json(); }
+  catch { return null; }
+  const article = data && data.article;
+  const body = article && typeof article.body === "string" ? article.body : "";
+  if (!body.trim()) return null;
+  const title = article && typeof article.title === "string" ? article.title : "";
+  const bytes = new TextEncoder().encode(articleToHtml(title, body));
+  if (bytes.byteLength > LIMITS.importBytes) throw new Error(pageTooBigMessage(bytes.byteLength));
+  return bytes;
+}
+async function htmlBytesForAddress(u) {
+  const direct = await readHtmlGet(u.href);
+  if (direct.buffer) return direct.buffer;
+  if (direct.notHtml) throw new Error("This page could not be loaded because that address did not return an HTML page.");
+  if (direct.tooBig) throw new Error(pageTooBigMessage(direct.tooBig));
+  const api = zendeskHelpCenterArticle(u);
+  const hardStatus = direct.status && !direct.challenge && !direct.blocked;
+  if (hardStatus && !api) throw new Error(`This page could not be loaded (HTTP ${direct.status}).`);
+  if (api) {
+    const viaApi = await readZendeskArticle(api);
+    if (viaApi) return viaApi;
+  }
+  if (hardStatus) throw new Error(`This page could not be loaded (HTTP ${direct.status}).`);
+  if (!isRelayableHost(u.hostname)) {
+    throw new Error("This page could not be loaded. The site does not allow the browser to read it.");
+  }
+  const relayed = await readHtmlGet(PUBLIC_HTML_RELAY + u.href);
+  if (relayed.buffer) return relayed.buffer;
+  if (relayed.notHtml) throw new Error("This page could not be loaded because that address did not return an HTML page.");
+  if (relayed.tooBig) throw new Error(pageTooBigMessage(relayed.tooBig));
+  if (relayed.status && !relayed.challenge) throw new Error(`This page could not be loaded (HTTP ${relayed.status}).`);
+  throw new Error("This page could not be loaded. The site does not allow the browser to read it, and the public relay could not fetch it either.");
 }
 async function openFromAddress(raw) {
   let u;
   try { u = parseOpenAddress(raw); }
-  catch (e) { showToast(e.message || "Invalid address", 3200); return; }
+  catch (e) { showOpenUrlError(e.message || "Invalid address"); return; }
   if (OPENING_FILE && Date.now() - OPENING_FILE < OPEN_WATCHDOG_MS) {
     showToast("Still opening the previous file — try again in a moment.", 3000);
     return;
   }
+  clearOpenUrlError();
   hideOpenUrlPop();
   showToast(`Fetching ${u.hostname}…`, 60000);
-  let res;
   try {
-    res = await fetch(u.href, { method: "GET", mode: "cors", credentials: "omit", redirect: "follow" });
+    const buf = await htmlBytesForAddress(u);
+    let name = filenameFromUrl(u);
+    if (!/\.(html|htm)$/i.test(name)) name = name.replace(/\.[^.]+$/, "") + ".html";
+    await openFile(new File([buf], name, { type: "text/html" }));
   } catch (e) {
-    // Browsers collapse CORS failures and network errors into TypeError / Failed to fetch.
     console.warn("Open from address failed", e);
-    showToast("This site blocked the request (CORS) or is unreachable.", 5000);
-    return;
+    showOpenUrlError(e.message || "This page could not be loaded.");
   }
-  if (!res.ok) {
-    showToast(`Could not load that page (${res.status}).`, 4000);
-    return;
-  }
-  const ctype = (res.headers.get("content-type") || "").toLowerCase();
-  if (ctype && !/text\/html|application\/xhtml\+xml|text\/plain|application\/octet-stream/i.test(ctype)) {
-    showToast("That address did not return an HTML page.", 4000);
-    return;
-  }
-  const buf = await res.arrayBuffer();
-  if (buf.byteLength > LIMITS.importBytes) {
-    showToast(`That page is ${Math.round(buf.byteLength / MB)} MB; the limit is ${LIMITS.importBytes / MB} MB.`, 6000);
-    return;
-  }
-  let name = filenameFromUrl(u);
-  if (!/\.(html|htm)$/i.test(name)) name = name.replace(/\.[^.]+$/, "") + ".html";
-  const file = new File([buf], name, { type: "text/html" });
-  await openFile(file);
 }
 
 let OPENING_FILE = 0; // start time (ms) of the open in progress, 0 when idle

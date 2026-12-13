@@ -397,8 +397,11 @@ node anywhere (top level or inside a figure); new ids never collide with existin
 - **Edit** toggle (greyed out until a document is loaded); **New** creates a fresh document.
 - **Open** — native `.fxd` / `.zip`, or convert from Markdown, Word, HTML and PDF directly
   in the browser; LaTeX, RST, Org, ODT, EPUB and other Pandoc formats need `npm run api`.
-- **Address** — paste an `http(s)` page URL; fetches and converts HTML like a local `.html` file
-  (CORS-blocked sites cannot be opened; remote images stay unloaded).
+- **Address** — paste an `http(s)` page URL; fetches and converts HTML like a local `.html` file.
+  Pages that omit CORS headers are still opened when the HTML can be read another way (a Zendesk
+  help-center article uses that site's public Help Center API; other public pages use a public
+  relay). Local and private addresses that the browser cannot read are reported in the dialog
+  and are not sent to the relay. Remote images stay unloaded.
 - **Save FXD** (enabled once a document is loaded, ⌘/Ctrl+S); **Export ▾** dropdown —
   **HTML**, **PDF**, **DocLang** (`.dclx`, DocLang v0.11), and **Print…**.
 
