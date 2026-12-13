@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-DwFp4Gzzz8S0Br1va4vEgw3goY61U7joBi0HcqiG6xw='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-i1qM0CrfL+wEVmrBy14uL4t/+df6WJ5j8sR7BeHFAFQ='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -1404,11 +1404,12 @@
           <button class="iconbtn icon-only split-main" id="openBtn" type="button" aria-label="Open" title="Open a document">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5h3.2L7 6.2h6.5V12.5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1z"/></svg>
           </button>
-          <button class="iconbtn split-more" id="openMenuBtn" type="button" title="Web address and recent files" aria-label="Open options" aria-haspopup="menu" aria-controls="recentMenu" aria-expanded="false">
+          <button class="iconbtn split-more" id="openMenuBtn" type="button" title="Sample form, web address, and recent files" aria-label="Open options" aria-haspopup="menu" aria-controls="recentMenu" aria-expanded="false">
             <svg class="chevron" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4l3 3 3-3"/></svg>
           </button>
           <div class="recent-menu" id="recentMenu" hidden role="menu" aria-label="Open">
             <div class="recent-menu-panel">
+              <button class="dropdown-item" id="openSampleFormBtn" type="button" role="menuitem" title="Open a sample PDF with form fields and a signature box">Sample form</button>
               <button class="dropdown-item" id="openUrlBtn" type="button" role="menuitem" aria-haspopup="dialog" aria-expanded="false" aria-controls="openUrlPop" title="Open a web page by pasting its address">Web address</button>
               <div class="dropdown-sep" role="separator"></div>
               <div id="recentMenuPanel"></div>
@@ -1661,7 +1662,8 @@
            browser from Markdown, Word (<code>.docx</code>), HTML and PDF. LaTeX, RST, Org, ODT and
            EPUB need the optional local converter.</p>
         <button class="pick" id="pickBtn">Choose file</button>
-        <div class="or">or <a href="#" id="newDocLink" class="action-link">start a blank document</a>
+        <div class="or">or <a href="#" id="sampleFormLink" class="action-link">open the sample form</a>
+           · <a href="#" id="newDocLink" class="action-link">start a blank document</a>
            · <a href="#" id="newBlankPageLink" class="action-link">start a blank page</a></div>
         <div class="shortcut-hint" id="openShortcut"></div>
       </div>
@@ -7352,6 +7354,27 @@ if (recentMenu) {
     }
   });
 }
+async function openSampleForm() {
+  hideOpenUrlPop();
+  hideRecentMenu();
+  let file;
+  try {
+    const r = await fetch("sample-form.pdf");
+    if (!r.ok) throw new Error(`Sample form could not be loaded (${r.status})`);
+    file = new File([await r.blob()], "sample-form.pdf", { type: "application/pdf" });
+  } catch (e) {
+    const raw = e && e.message || "";
+    showToast(/failed to fetch/i.test(raw) || !raw
+      ? "Could not open the sample form. Serve the reader over http, or choose sample-form.pdf."
+      : raw, 6000);
+    return;
+  }
+  await openFile(file);
+}
+$("#openSampleFormBtn")?.addEventListener("click", e => {
+  e.stopPropagation();
+  openSampleForm();
+});
 $("#openBtn").addEventListener("click", () => {
   hideRecentMenu();
   hideOpenUrlPop();
@@ -7606,6 +7629,8 @@ document.addEventListener("keydown", e => {
 
 // ---- new / blank document ----
 $("#newBtn").addEventListener("click", () => { if (confirmDiscardChanges()) newDocument(); });
+const sampleFormLink = $("#sampleFormLink");
+if (sampleFormLink) sampleFormLink.addEventListener("click", e => { e.preventDefault(); openSampleForm(); });
 const newDocLink = $("#newDocLink");
 if (newDocLink) newDocLink.addEventListener("click", e => { e.preventDefault(); if (confirmDiscardChanges()) newDocument(); });
 const newBlankPageLink = $("#newBlankPageLink");

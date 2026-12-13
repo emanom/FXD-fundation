@@ -189,6 +189,9 @@ test.describe("reader header", () => {
       await page.keyboard.press("Escape");
 
       await page.click("#openMenuBtn");
+      const sampleForm = page.locator("#openSampleFormBtn");
+      await expect(sampleForm).toHaveText("Sample form");
+      await boxInside(page, sampleForm, `${vp.name} Sample form`);
       const webAddress = page.locator("#openUrlBtn");
       await expect(webAddress).toHaveText("Web address");
       await boxInside(page, webAddress, `${vp.name} Web address`);
