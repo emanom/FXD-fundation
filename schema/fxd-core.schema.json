@@ -236,7 +236,12 @@
           "properties": {
             "type": { "const": "link" },
             "text": { "type": "string" },
-            "href": { "type": "string", "description": "External URL." }
+            "href": { "type": "string", "description": "External URL." },
+            "content": {
+              "type": "array",
+              "description": "Optional formatted inner runs (bold, italic, and so on). `text` remains the plain fallback. Nested links are not used.",
+              "items": { "$ref": "#/$defs/inlineRun" }
+            }
           },
           "required": ["type", "text", "href"],
           "additionalProperties": false
@@ -466,9 +471,19 @@
       "description": "A single table cell. FXD-Core: literal value only. FXD-Tables: may also hold a formula string (evaluation is optional for conforming readers).",
       "additionalProperties": false,
       "properties": {
-        "value": { "description": "Literal value (string|number|boolean)." },
+        "value": { "description": "Literal value (string|number|boolean). Plain-text fallback when `content` is also set." },
         "formula": { "type": "string", "description": "FXD-Tables extension: formula beginning with '='. Core readers may expose this as raw text without evaluation." },
-        "addr": { "type": "string", "description": "Explicit A1-style address override." }
+        "addr": { "type": "string", "description": "Explicit A1-style address override." },
+        "content": {
+          "type": "array",
+          "description": "Optional rich cell content (links, images, formatting). Readers that only understand literal cells use `value`.",
+          "items": { "$ref": "#/$defs/inlineRun" }
+        },
+        "header": {
+          "type": "string",
+          "enum": ["row"],
+          "description": "This body cell is a row header (an HTML th). Column headers are the dataset column names."
+        }
       }
     },
 

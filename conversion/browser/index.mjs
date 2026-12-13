@@ -85,7 +85,7 @@ function decodeText(bytes) {
 /**
  * Convert a File (or any object with `name` and `arrayBuffer()`) to an FXD model.
  * @param {{ name:string, arrayBuffer:()=>Promise<ArrayBuffer> }} file
- * @param {{ baseUrl?:string, onProgress?:(done:number,total:number)=>void }} [opts]
+ * @param {{ baseUrl?:string, pageUrl?:string, fetchImage?:(url:string)=>Promise<{mime:string,bytes:Uint8Array}|null>, onProgress?:(done:number,total:number)=>void }} [opts]
  */
 export async function convertToModel(file, opts = {}) {
   const kind = EXT_KIND[extOf(file.name)];
@@ -98,7 +98,11 @@ export async function convertToModel(file, opts = {}) {
     case "markdown":
       return markdownToModel(decodeText(bytes), { filename: file.name });
     case "html":
-      return htmlToModel(decodeText(bytes), { filename: file.name });
+      return htmlToModel(decodeText(bytes), {
+        filename: file.name,
+        pageUrl: opts.pageUrl,
+        fetchImage: opts.fetchImage,
+      });
     case "docx": {
       const mammoth = await ensureMammoth(base);
       return docxToModel(bytes, { mammoth, filename: file.name });

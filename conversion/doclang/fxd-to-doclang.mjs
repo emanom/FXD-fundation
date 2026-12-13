@@ -299,7 +299,7 @@ class ExportContext {
 
     let otsl = "";
     if (ds && Array.isArray(ds.columns) && Array.isArray(ds.rows)) {
-      otsl = datasetToOtsl(ds);
+      otsl = datasetToOtsl(ds, this);
     } else if (Array.isArray(node.rows)) {
       // inline grid fallback
       for (const row of node.rows) {
@@ -495,7 +495,7 @@ export const COVERAGE_LIMITS = [
 // OTSL + dataset custom
  // ---------------------------------------------------------------------------
 
-function datasetToOtsl(ds) {
+function datasetToOtsl(ds, ctx) {
   let out = "";
   for (const col of ds.columns) {
     out += `<ched/>${escText(col.name || col.id)}`;
@@ -504,8 +504,11 @@ function datasetToOtsl(ds) {
   ds.rows.forEach((row, ri) => {
     ds.columns.forEach((col, ci) => {
       const cell = row[col.id] || {};
-      const display = displayCell(ds, cell, col, ri, ci);
-      out += `<fcel/>${escText(display)}`;
+      const tag = cell.header === "row" ? "rhed" : "fcel";
+      const body = Array.isArray(cell.content) && cell.content.length
+        ? runsToInlineXml(cell.content, ctx)
+        : escText(displayCell(ds, cell, col, ri, ci));
+      out += `<${tag}/>${body}`;
     });
     out += `<nl/>`;
   });
@@ -542,6 +545,7 @@ function datasetCustomXml(dsId, ds) {
       const attrs = [`column="${escAttr(col.id)}"`];
       if (cell.formula) attrs.push(`formula="${escAttr(cell.formula)}"`);
       const resolved = ds.resolved ? ds.resolved[makeAddr(ci, ri)] : undefined;
+      if (cell.header === "row") attrs.push(`header="row"`);
       if (cell.value !== undefined) attrs.push(`value="${escAttr(String(cell.value))}"`);
       else if (resolved !== undefined && resolved !== null) attrs.push(`value="${escAttr(String(resolved))}"`);
       parts.push(`<fxd:cell ${attrs.join(" ")}/>`);
@@ -571,9 +575,13 @@ function runsToInlineXml(content, ctx) {
       case "text":
         out += formatText(run);
         break;
-      case "link":
-        out += `<text><href uri="${escAttr(run.href || "")}"/>${escText(run.text || run.href || "")}</text>`;
+      case "link": {
+        const inner = Array.isArray(run.content) && run.content.length
+          ? runsToInlineXml(run.content.filter((r) => r.type !== "link"), ctx)
+          : escText(run.text || run.href || "");
+        out += `<text><href uri="${escAttr(run.href || "")}"/>${inner}</text>`;
         break;
+      }
       case "ref": {
         const tid = run.target ? ctx.ensureThread(run.target) : null;
         if (tid) out += `<text><xref thread_id="${tid}"/>${escText(run.text || "")}</text>`;
@@ -589,10 +597,13 @@ function runsToInlineXml(content, ctx) {
         out += `<formula>${escText(run.tex || run.text || "")}</formula>`;
         ctx.mapped.formula++;
         break;
-      case "image":
-        // inline image — rare; emit nested picture reference
-        out += escText(run.alt || "");
+      case "image": {
+        const alt = run.alt || "image";
+        const src = run.src && ctx ? ctx.stageAsset(run.src) : "";
+        if (!src) { out += escText(alt); break; }
+        out += `<picture><description>${escText(alt)}</description><src uri="${escAttr(src)}"/></picture>`;
         break;
+      }
       default:
         if (run.text) out += formatText(run);
         break;
