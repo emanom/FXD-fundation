@@ -49,10 +49,13 @@ test.describe("PDF suite baselines (forms + signing)", () => {
     await page.click("#editBtn");
     await expect(page.locator("#signBtn")).toBeVisible();
 
-    page.once("dialog", d => d.accept("Jordan Signer"));
+    const prompts = [];
+    page.on("dialog", d => { if (d.type() === "prompt") prompts.push(d.message()); d.dismiss(); });
     await page.click("#signBtn");
-    await page.locator("#signPop").locator("[data-sign-kind='typed']").click();
+    await page.fill("#signNameInput", "Jordan Signer");
+    await page.click("#signPlaceBtn");
     await expect(page.locator("#signBtn")).toHaveAttribute("aria-pressed", "true");
+    expect(prompts).toEqual([]);
 
     const placed = await page.evaluate(() => {
       const pageEl = document.querySelector(".page");
@@ -83,7 +86,7 @@ test.describe("PDF suite baselines (forms + signing)", () => {
     await openPdf(page, await makePdf());
     await page.click("#editBtn");
     await page.click("#signBtn");
-    await page.locator("#signPop").locator("[data-sign-kind='ink']").click();
+    await page.click("#signDrawBtn");
     await expect(page.locator("#inkPadModal")).toBeVisible();
 
     await page.evaluate(() => {

@@ -25,7 +25,7 @@ export async function makeSampleFormPdf() {
   const page = doc.addPage([612, 792]);
 
   page.drawText("Sample form", { x: 72, y: 740, size: 22, font: bold, color: ink });
-  page.drawText("Fill the fields below. Then click Edit, Sign, and click inside the signature box.", {
+  page.drawText("Fill the fields. Click Edit, then Sign, type your name, and click inside the box.", {
     x: 72, y: 712, size: 11, font, color: muted,
   });
 
@@ -51,7 +51,7 @@ export async function makeSampleFormPdf() {
     borderColor: line, borderWidth: 1.5, color: boxFill,
   });
   page.drawText("Sign here", { x: sigX + 16, y: sigY + sigH - 28, size: 16, font: bold, color: line });
-  page.drawText("Click Edit, then Sign, then click inside this box.", {
+  page.drawText("Type your name, then click inside this box.", {
     x: sigX + 16, y: sigY + 18, size: 11, font, color: muted,
   });
 

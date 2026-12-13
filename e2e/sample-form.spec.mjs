@@ -1,10 +1,11 @@
 import { test, expect } from "./fixtures.mjs";
 import { download, fxdEntries, contains } from "./helpers.mjs";
 
-test("Open → Sample form can be filled and signed", async ({ page }) => {
+test("Open → Sample form can be filled and signed by typing a name", async ({ page }) => {
+  const prompts = [];
   page.on("dialog", (d) => {
-    if (d.type() === "prompt") d.accept("Jordan Signer");
-    else d.accept();
+    if (d.type() === "prompt") prompts.push(d.message());
+    d.accept();
   });
 
   await page.goto("/reader/index.html");
@@ -38,8 +39,16 @@ test("Open → Sample form can be filled and signed", async ({ page }) => {
   });
 
   await page.click("#signBtn");
-  await page.locator("#signPop").locator("[data-sign-kind='typed']").click();
+  const signPop = page.locator("#signPop");
+  await expect(signPop).toBeVisible();
+  await expect(signPop.locator("#signNameInput")).toBeFocused();
+  await expect(signPop.locator("#signPlaceBtn")).toBeVisible();
+  await expect(signPop.locator("#signDrawBtn")).toHaveText("Draw instead");
+  await page.fill("#signNameInput", "Jordan Signer");
+  await expect(page.locator("#signPreview")).toHaveText("Jordan Signer");
+  await page.click("#signPlaceBtn");
   await expect(page.locator("#signBtn")).toHaveAttribute("aria-pressed", "true");
+  expect(prompts).toEqual([]);
 
   const placed = await page.evaluate(() => {
     const label = [...document.querySelectorAll(".pdf-line")].find((el) => /Sign here/.test(el.textContent));
