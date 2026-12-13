@@ -163,7 +163,8 @@ not Acrobat parity: no certificate / PAdES signatures, no radio groups / XFA, an
 AcroForm widgets in the exported PDF.
 
 **Views.** Page / Reflow / Tree / **DocLang** / JSON — DocLang shows the live document as
-DocLang XML (same converter as Export ▾ → DocLang).
+coloured, foldable XML (same converter as Export ▾ → DocLang). Arrows expand and collapse
+elements; Tree does the same for each dataset.
 
 **Export PDF** (PDF-sourced documents) builds a real PDF in the browser with the vendored
 [pdf-lib](https://pdf-lib.js.org/): each page is the patched page image with edited and added

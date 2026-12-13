@@ -269,10 +269,15 @@ test.describe("PDF suite baselines (forms + signing)", () => {
     await doclangBtn.click();
     const ta = page.locator("#doclangText");
     await expect(ta).toBeVisible();
+    await expect(ta.locator("details.xml-node").first()).toBeVisible();
     await expect.poll(async () => {
-      const v = await ta.inputValue();
-      return v.includes("<doclang") ? v : "";
+      const v = await ta.textContent();
+      return v && v.includes("doclang") ? v : "";
     }, { timeout: 15000 }).not.toEqual("");
+    await page.locator("#doclangCollapse").click();
+    await expect(ta.locator("details.xml-node").first()).toHaveJSProperty("open", false);
+    await page.locator("#doclangExpand").click();
+    await expect(ta.locator("details.xml-node").first()).toHaveJSProperty("open", true);
     await expect(page.locator("#doclangStatus")).toContainText("DocLang");
   });
 
