@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-39ARnEBOSLBWS5GDP+vbcdkcRug1su0ipBLaFY4zJsU='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-DwFp4Gzzz8S0Br1va4vEgw3goY61U7joBi0HcqiG6xw='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -1676,7 +1676,7 @@
     </div>
   </main>
 </div>
-<div class="edit-hint" id="editHint" role="status">Editing — click text to change it. Click a spot on the page to add text there, then drag it sideways. Double-click blank space to finish. Save when done.</div>
+<div class="edit-hint" id="editHint" role="status">Editing — click text to change it. Click the page to add text on that column, then drag it sideways. Double-click blank space to finish. Save when done.</div>
 <div class="saved-toast" id="savedToast" role="status" aria-live="polite">Saved</div>
 <div class="app-menu addmenu" id="addMenu" hidden role="menu" aria-label="Insert">
   <div class="menu-label">Content</div>
@@ -3859,14 +3859,15 @@ function renderFootnotes() {
 // A node with placement.mode "grid" (or legacy "fixed") floats on the page sheet
 // instead of flowing. Grid nodes snap horizontally to the page's column grid
 // (page.grid, default 5 columns) and sit at a free vertical position in points.
-// Click-placed text is mode "fixed" with a free x, so it can sit in the middle
-// of the page and be dragged sideways afterwards.
+// Click-placed text is mode "fixed". The click chooses the column and the
+// vertical spot; the box occupies that column. Dragging it afterwards moves
+// the box freely, including sideways off the column.
 const PT_TO_PX = 96 / 72;
 function isPlacedNode(n) {
   const m = n?.placement?.mode;
   return m === "grid" || m === "fixed";
 }
-// Text dropped on a spot (not a PDF line or form field): x/y are free, not column-snapped.
+// Text dropped on a spot (not a PDF line or form field). Stored x stays where a drag leaves it.
 function isFreePlacedText(n) {
   if (!n || n.pdf) return false;
   if (n.placement?.mode !== "fixed") return false;
@@ -5020,7 +5021,7 @@ function renderGridLayer(pageIdx, drawPageW, drawPageH, pxPerPt, displayScale, p
   const hint = EDITING && pageIsEmpty && !items
     ? `<div class="grid-empty-hint">${isPdfFacsimile()
       ? "Click here or use Form / Insert to add a field, text, or drawing"
-      : "Click a spot to add text there, then drag it to move"}</div>` : "";
+      : "Click a column to add text there, then drag it to move"}</div>` : "";
   const redacts = renderRedactionOverlays(pageIdx, pxPerPt);
   return `<div class="grid-layer${EDITING ? " editing" : ""}" data-grid-page="${pageIdx}" style="width:${drawPageW}px;height:${drawPageH}px">${guides}${hint}${items}${redacts}<div class="grid-ghost" hidden></div></div>`;
 }
@@ -5302,12 +5303,13 @@ function commitGridNode(kind, node) {
   GRID_ADD_PENDING = null;
   reindex(); renderSidebar(); render();
 }
-// Paragraph whose left edge is the click, including the middle of the page.
+// Paragraph on the column under the click. y is the click; x and width are that column.
+// A later drag can still move the box off the column.
 function placeFreeTextAt(page, pt) {
   const g = gridGeometry();
-  const w = Math.min(FREE_TEXT_W, Math.max(72, g.pageW - 16));
-  let x = pt.x;
-  if (x + w > g.pageW - 8) x = Math.max(0, g.pageW - 8 - w);
+  const col = gridColFromX(g, pt.x);
+  const x = gridColX(g, col);
+  const w = g.colW;
   const y = Math.max(0, Math.min(pt.y, g.pageH - 28));
   pushUndo();
   const node = { id: newId("p"), type: "paragraph", content: [{ type: "text", text: "" }] };
@@ -5785,7 +5787,7 @@ stage.addEventListener("mousedown", e => {
     render();
     return;
   }
-  // A normal document: the click itself puts text at that spot, including the middle.
+  // A normal document: the click puts text on the column under the pointer.
   if (!isPdfFacsimile()) {
     placeFreeTextAt(pageIndexOf(page), pagePt(page, e.clientX, e.clientY));
     return;
@@ -5994,7 +5996,7 @@ $("#gridAddMenu").addEventListener("click", e => {
   if (!pending) return;
   const pt = { x: pending.x, y: pending.y };
   // PDF pages cannot reflow: drawings take the nearest free gap, text goes where you clicked.
-  // On a normal page, Text is placed at the pointer; other kinds still join the flow.
+  // On a normal page, Text snaps onto the column under the pointer; other kinds still join the flow.
   const kindAdd = btn.dataset.gridAdd;
   if (!isPdfFacsimile() && kindAdd === "paragraph") {
     placeFreeTextAt(pending.page, pt);
@@ -8340,7 +8342,7 @@ function syncEditHint() {
   if (DOC && isPdfFacsimile()) {
     hint.textContent = "Editing PDF — Form adds a field; Insert adds text or drawings. Click or right-click the page to place at the pointer. Sign / Redact as needed.";
   } else {
-    hint.textContent = "Editing — click text to change it. Click a spot on the page to add text there, then drag it sideways. Double-click blank space to finish. Save when done.";
+    hint.textContent = "Editing — click text to change it. Click the page to add text on that column, then drag it sideways. Double-click blank space to finish. Save when done.";
   }
 }
 function hideFormPop() {

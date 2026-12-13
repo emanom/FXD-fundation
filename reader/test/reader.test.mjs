@@ -249,6 +249,13 @@ test("a drawing is inserted between blocks (after the selected one), not at the 
 function boxRect(w, h) {
   return () => ({ left: 0, top: 0, width: w, height: h, right: w, bottom: h, x: 0, y: 0, toJSON() { return {}; } });
 }
+// Default page: 72pt margins, five columns, 12pt gaps.
+function columnAt(pageW, xPt) {
+  const colW = (pageW - 144 - 12 * 4) / 5;
+  const pitch = colW + 12;
+  const col = Math.max(0, Math.min(4, Math.floor((xPt - 72) / pitch)));
+  return { col, x: 72 + col * pitch, w: colW };
+}
 async function placedAtCentre() {
   const { window, d } = await bootBlank();
   window.__newDocument();
@@ -264,18 +271,21 @@ async function placedAtCentre() {
   return { window, d, pageW, pageH };
 }
 
-test("clicking the centre of a new document places text there", async () => {
+test("clicking the centre of a new document places text on that column", async () => {
   const { window, d, pageW, pageH } = await placedAtCentre();
   const placed = window.__DOC().nodes.filter(n => n.placement?.mode === "fixed" && !n.pdf);
+  const col = columnAt(pageW, pageW / 2);
   assert.equal(placed.length, 1);
   assert.equal(placed[0].type, "paragraph");
-  assert.ok(Math.abs(placed[0].placement.x - pageW / 2) < 1, `x is the click (${placed[0].placement.x}), not the left margin`);
+  assert.ok(Math.abs(placed[0].placement.x - col.x) < 1, `x is the column (${placed[0].placement.x}), not the raw click`);
+  assert.ok(Math.abs(placed[0].placement.x - pageW / 2) > 8, "the box does not sit at the raw click");
+  assert.ok(Math.abs(placed[0].placement.w - col.w) < 1, `width is the column (${placed[0].placement.w})`);
   assert.ok(Math.abs(placed[0].placement.y - pageH / 2) < 1, `y is the click (${placed[0].placement.y})`);
   assert.equal(d.querySelector("#gridAddMenu").hidden, true, "the click places text directly");
   const item = d.querySelector(".grid-item.is-free-text");
   assert.ok(item, "the text box is on the page");
   const left = parseFloat(item.style.left);
-  assert.ok(Math.abs(left - (pageW / 2) * (96 / 72)) < 2, `drawn at the click (${left}px)`);
+  assert.ok(Math.abs(left - col.x * (96 / 72)) < 2, `drawn on the column (${left}px)`);
   const flow = window.__DOC().nodes.filter(n => n.id === "h_0" || n.id === "p_0");
   assert.equal(flow.length, 2);
   assert.ok(flow.every(n => n.placement == null), "the original paragraphs still flow");
@@ -288,7 +298,7 @@ test("clicking the centre of a new document places text there", async () => {
   await tick();
   assert.equal(placed[0].content.map(r => r.text || "").join(""), "In the middle");
   assert.equal(placed[0].placement.mode, "fixed");
-  assert.ok(Math.abs(placed[0].placement.x - pageW / 2) < 1, "editing the text does not slide it left");
+  assert.ok(Math.abs(placed[0].placement.x - col.x) < 1, "editing the text does not slide it");
 
   const pEl = d.querySelector('[data-edit="p_0"]');
   assert.equal(pEl.getAttribute("contenteditable"), "true");
@@ -303,6 +313,38 @@ test("clicking the centre of a new document places text there", async () => {
   assert.equal(p0.placement, undefined);
   assert.equal(p0.content.map(r => r.text || "").join(""), "Kept editing");
   assert.equal(placed[0].content.map(r => r.text || "").join(""), "In the middle");
+});
+
+test("a click inside a column snaps the text box onto that column", async () => {
+  const { window, d } = await bootBlank();
+  window.__newDocument();
+  for (let i = 0; i < 8 && !d.querySelector(".page"); i++) await tick();
+  const pageW = window.__DOC().page.width;
+  const pageH = window.__DOC().page.height;
+  const click = async (x, y) => {
+    const page = d.querySelector(".page");
+    page.getBoundingClientRect = boxRect(pageW, pageH);
+    page.dispatchEvent(new window.MouseEvent("mousedown", {
+      bubbles: true, cancelable: true, button: 0, clientX: x, clientY: y,
+    }));
+    await tick();
+  };
+  await click(140, 220);
+  await click(400, 360);
+  const placed = window.__DOC().nodes.filter(n => n.placement?.mode === "fixed" && !n.pdf);
+  assert.equal(placed.length, 2);
+  const first = columnAt(pageW, 140);
+  const second = columnAt(pageW, 400);
+  assert.equal(first.col, 0);
+  assert.ok(140 - first.x > 20, "the first click is inside the column, not on its edge");
+  assert.ok(Math.abs(placed[0].placement.x - first.x) < 1);
+  assert.ok(Math.abs(placed[0].placement.w - first.w) < 1);
+  assert.ok(Math.abs(placed[0].placement.y - 220) < 1);
+  assert.equal(second.col, 3);
+  assert.ok(400 - second.x > 20, "the second click is inside its column, not on its edge");
+  assert.ok(Math.abs(placed[1].placement.x - second.x) < 1);
+  assert.ok(Math.abs(placed[1].placement.w - second.w) < 1);
+  assert.ok(Math.abs(placed[1].placement.y - 360) < 1);
 });
 
 test("placed text can be moved horizontally and does not snap to a column", async () => {
