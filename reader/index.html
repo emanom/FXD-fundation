@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-uROcXzTFAodunp409QbR7IGO4EIZ+TdGFS9DRyEybsA='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-39ARnEBOSLBWS5GDP+vbcdkcRug1su0ipBLaFY4zJsU='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -927,6 +927,15 @@
     width: 100%; height: 100%; display: block; overflow: visible; pointer-events: none;
   }
   /* move grip along the top edge, visible on hover only */
+  .grid-item.is-free-text { min-height: 1.4em; }
+  .grid-item.is-free-text .grid-item-body > p,
+  .grid-item.is-free-text .grid-item-body > h1,
+  .grid-item.is-free-text .grid-item-body > h2,
+  .grid-item.is-free-text .grid-item-body > h3 { margin: 0; }
+  .grid-item.is-free-text .grid-item-body [data-edit]:empty::before {
+    content: "Text"; color: #aab1b8; pointer-events: none;
+  }
+  .grid-item.is-free-text .grid-item-grip { width: 64px; height: 22px; top: -20px; }
   .grid-item-grip {
     position: absolute; left: 50%; top: -14px; transform: translateX(-50%);
     width: 46px; height: 12px; border: 0; border-radius: 6px 6px 0 0;
@@ -1667,7 +1676,7 @@
     </div>
   </main>
 </div>
-<div class="edit-hint" id="editHint" role="status">Editing — click any text to change it, or click empty page space to place text or a drawing anywhere on the grid. Click a drawing to edit it. Double-click blank page space to start or stop editing. Save when done.</div>
+<div class="edit-hint" id="editHint" role="status">Editing — click text to change it. Click a spot on the page to add text there, then drag it sideways. Double-click blank space to finish. Save when done.</div>
 <div class="saved-toast" id="savedToast" role="status" aria-live="polite">Saved</div>
 <div class="app-menu addmenu" id="addMenu" hidden role="menu" aria-label="Insert">
   <div class="menu-label">Content</div>
@@ -3850,10 +3859,18 @@ function renderFootnotes() {
 // A node with placement.mode "grid" (or legacy "fixed") floats on the page sheet
 // instead of flowing. Grid nodes snap horizontally to the page's column grid
 // (page.grid, default 5 columns) and sit at a free vertical position in points.
+// Click-placed text is mode "fixed" with a free x, so it can sit in the middle
+// of the page and be dragged sideways afterwards.
 const PT_TO_PX = 96 / 72;
 function isPlacedNode(n) {
   const m = n?.placement?.mode;
   return m === "grid" || m === "fixed";
+}
+// Text dropped on a spot (not a PDF line or form field): x/y are free, not column-snapped.
+function isFreePlacedText(n) {
+  if (!n || n.pdf) return false;
+  if (n.placement?.mode !== "fixed") return false;
+  return n.type === "paragraph" || n.type === "heading" || n.type === "list";
 }
 function isPdfFacsimile() {
   return DOC?.meta?.import?.kind === "pdf-facsimile";
@@ -4267,6 +4284,10 @@ function placedBoundsPt(n, g) {
       col, span,
     };
   }
+  // Click-placed text keeps a free x and grows with its content.
+  if (isFreePlacedText(n)) {
+    return { x: p.x || 0, y: p.y || 0, w: p.w || 180, h: null, col: null, span: null };
+  }
   // legacy fixed placement (old canvas-mode shapes): free x/y/w/h
   return { x: p.x || 0, y: p.y || 0, w: p.w || 100, h: p.h != null ? p.h : 100, col: null, span: null };
 }
@@ -4280,6 +4301,20 @@ function commitFixedPlacement(node, page, x, y, w, h) {
     y: Math.round(y * 100) / 100,
     w: Math.round(Math.max(8, w) * 100) / 100,
     h: Math.round(Math.max(10, h) * 100) / 100,
+  };
+}
+const FREE_TEXT_W = 200; // pt — wide enough to type, narrow enough to start at the click
+function commitFreeTextPlacement(node, page, x, y, w) {
+  const g = gridGeometry();
+  w = Math.max(48, Math.min(w || FREE_TEXT_W, Math.max(48, g.pageW - 8)));
+  x = Math.max(0, Math.min(x, Math.max(0, g.pageW - w)));
+  y = Math.max(0, Math.min(y, Math.max(0, g.pageH - 20)));
+  node.placement = {
+    mode: "fixed",
+    page: Math.max(0, page | 0),
+    x: Math.round(x * 100) / 100,
+    y: Math.round(y * 100) / 100,
+    w: Math.round(w * 100) / 100,
   };
 }
 function commitGridPlacement(node, g, page, col, span, y, h) {
@@ -4975,7 +5010,8 @@ function renderGridItem(n, g, pxPerPt, displayScale, opts = {}) {
   }
   const chrome = facsimile ? "" : gridItemChrome(n);
   const toolAttr = drawing ? ` data-tool="${esc(DRAW_TOOL)}"` : "";
-  return `<div class="grid-item${facsimile ? " is-facsimile" : ""}${selected}${drawing}" data-grid-id="${esc(n.id)}"${toolAttr} style="left:${left}px;top:${top}px;width:${w}px;${hStyle}">${inner}${chrome}</div>`;
+  const free = isFreePlacedText(n) ? " is-free-text" : "";
+  return `<div class="grid-item${facsimile ? " is-facsimile" : ""}${free}${selected}${drawing}" data-grid-id="${esc(n.id)}"${toolAttr} style="left:${left}px;top:${top}px;width:${w}px;${hStyle}">${inner}${chrome}</div>`;
 }
 function renderGridLayer(pageIdx, drawPageW, drawPageH, pxPerPt, displayScale, pageIsEmpty) {
   const g = gridGeometry();
@@ -4984,7 +5020,7 @@ function renderGridLayer(pageIdx, drawPageW, drawPageH, pxPerPt, displayScale, p
   const hint = EDITING && pageIsEmpty && !items
     ? `<div class="grid-empty-hint">${isPdfFacsimile()
       ? "Click here or use Form / Insert to add a field, text, or drawing"
-      : "Click anywhere to add text or a drawing"}</div>` : "";
+      : "Click a spot to add text there, then drag it to move"}</div>` : "";
   const redacts = renderRedactionOverlays(pageIdx, pxPerPt);
   return `<div class="grid-layer${EDITING ? " editing" : ""}" data-grid-page="${pageIdx}" style="width:${drawPageW}px;height:${drawPageH}px">${guides}${hint}${items}${redacts}<div class="grid-ghost" hidden></div></div>`;
 }
@@ -5266,6 +5302,23 @@ function commitGridNode(kind, node) {
   GRID_ADD_PENDING = null;
   reindex(); renderSidebar(); render();
 }
+// Paragraph whose left edge is the click, including the middle of the page.
+function placeFreeTextAt(page, pt) {
+  const g = gridGeometry();
+  const w = Math.min(FREE_TEXT_W, Math.max(72, g.pageW - 16));
+  let x = pt.x;
+  if (x + w > g.pageW - 8) x = Math.max(0, g.pageW - 8 - w);
+  const y = Math.max(0, Math.min(pt.y, g.pageH - 28));
+  pushUndo();
+  const node = { id: newId("p"), type: "paragraph", content: [{ type: "text", text: "" }] };
+  commitFreeTextPlacement(node, page, x, y, w);
+  DOC.nodes.push(node);
+  GRID_SELECTED = node.id;
+  GRID_PENDING_FOCUS = node.id;
+  hideGridAddMenu();
+  reindex(); renderSidebar(); render();
+  return node;
+}
 // Add an element exactly where the user pointed (text elements; the click chose the spot).
 function gridAddElementAt(kind, page, pt) {
   if (String(kind).startsWith("form-")) {
@@ -5461,6 +5514,25 @@ function startGridMove(e, item) {
   window.addEventListener("mousemove", onGridDragMove);
   window.addEventListener("mouseup", endGridDrag);
 }
+// A short drag on placed text moves it; a click still leaves the caret in the text.
+function armFreeTextDrag(e, item) {
+  const origin = { x: e.clientX, y: e.clientY };
+  const move = (ev) => {
+    if (Math.hypot(ev.clientX - origin.x, ev.clientY - origin.y) < 4) return;
+    window.removeEventListener("mousemove", move);
+    window.removeEventListener("mouseup", up);
+    const sel = window.getSelection();
+    if (sel) sel.removeAllRanges();
+    startGridMove({ clientX: origin.x, clientY: origin.y, preventDefault() {} }, item);
+    onGridDragMove(ev);
+  };
+  const up = () => {
+    window.removeEventListener("mousemove", move);
+    window.removeEventListener("mouseup", up);
+  };
+  window.addEventListener("mousemove", move);
+  window.addEventListener("mouseup", up);
+}
 function startGridResize(e, item, handle) {
   const node = findPlacedNode(item.dataset.gridId);
   const layer = item.closest(".grid-layer");
@@ -5505,14 +5577,15 @@ function onGridDragMove(e) {
     d.col = Math.max(0, Math.min(d.g.cols - d.span, gridNearestCol(d.g, newX)));
     d.item.style.left = `${newX * k}px`;
     d.item.style.top = `${d.y * k}px`;
-    if (isPdfFormNode(d.node)) {
-      showGridGhost(d.layer, d.g, d.x, d.y, d.orig.w, d.hPt, k);
+    if (isPdfFormNode(d.node) || isFreePlacedText(d.node)) {
+      const gw = isFreePlacedText(d.node) ? (d.orig.w || FREE_TEXT_W) : d.orig.w;
+      showGridGhost(d.layer, d.g, d.x, d.y, gw, d.hPt, k);
     } else {
       showGridGhost(d.layer, d.g, gridColX(d.g, d.col), d.y, gridSpanW(d.g, d.span), d.hPt, k);
     }
   } else {
     if (d.handle === "e" || d.handle === "se") {
-      const minW = isPdfFormNode(d.node) ? 16 : d.g.colW * 0.6;
+      const minW = isPdfFormNode(d.node) ? 16 : isFreePlacedText(d.node) ? 48 : d.g.colW * 0.6;
       const wRaw = Math.max(minW, d.orig.w + dx);
       d.w = wRaw;
       d.span = Math.max(1, Math.min(d.g.cols - d.col, gridSpanFromW(d.g, wRaw)));
@@ -5523,7 +5596,7 @@ function onGridDragMove(e) {
       d.item.style.height = `${d.h * k}px`;
     }
     const hGhost = d.h != null ? d.h : d.item.getBoundingClientRect().height / k;
-    if (isPdfFormNode(d.node)) {
+    if (isPdfFormNode(d.node) || isFreePlacedText(d.node)) {
       showGridGhost(d.layer, d.g, d.orig.x, d.orig.y, d.w != null ? d.w : d.orig.w, hGhost, k);
     } else {
       showGridGhost(d.layer, d.g, gridColX(d.g, d.col), d.orig.y, gridSpanW(d.g, d.span), hGhost, k);
@@ -5539,6 +5612,8 @@ function endGridDrag() {
   d.item.classList.remove("is-dragging");
   hideGridGhost();
   if (!d.moved) return; // click without drag: nothing changed, no re-render
+  const live = d.item.querySelector("[data-edit]");
+  if (live && (document.activeElement === live || live.contains(document.activeElement))) commitEditableNow(live);
   pushUndo();
   if (isPdfFormNode(d.node)) {
     const x = d.kind === "move" ? (d.x != null ? d.x : d.orig.x) : d.orig.x;
@@ -5546,6 +5621,11 @@ function endGridDrag() {
     const w = d.kind === "resize" && d.w != null ? d.w : d.orig.w;
     const h = d.kind === "resize" && d.h != null ? d.h : (d.node.placement?.h ?? d.orig.h ?? 22);
     commitFixedPlacement(d.node, d.page, x, y, w, h);
+  } else if (isFreePlacedText(d.node)) {
+    const x = d.kind === "move" ? (d.x != null ? d.x : d.orig.x) : d.orig.x;
+    const y = d.kind === "move" ? d.y : d.orig.y;
+    const w = d.kind === "resize" && d.w != null ? d.w : d.orig.w;
+    commitFreeTextPlacement(d.node, d.page, x, y, w);
   } else {
     const keepH = d.kind === "resize" ? d.h : (d.node.placement?.h != null ? d.node.placement.h : (d.node.type === "vector" ? d.hPt : null));
     const y = d.kind === "move" ? d.y : d.orig.y;
@@ -5690,6 +5770,8 @@ stage.addEventListener("mousedown", e => {
     }
     // vector elements have no text caret: grab anywhere to move them
     if (node?.type === "vector" && DRAW_ACTIVE !== id) { startGridMove(e, item); return; }
+    // placed text: drag moves it sideways; a click still edits the paragraph
+    if (isFreePlacedText(node)) { armFreeTextDrag(e, item); return; }
     return; // text elements: let the caret land in the contenteditable
   }
   const page = e.target.closest(".page");
@@ -5697,10 +5779,15 @@ stage.addEventListener("mousedown", e => {
   // ignore clicks on flow blocks, chrome, and running bands
   if (e.target.closest(".eb, [contenteditable='true'], button, a, .tbl-wrap, .page-header, .page-footer, mark")) return;
   hideGridAddMenu();
-  if (DRAW_ACTIVE || GRID_SELECTED) {
+  if (DRAW_ACTIVE || (isPdfFacsimile() && GRID_SELECTED)) {
     DRAW_ACTIVE = null; DRAW_TEXT_EDIT = null;
     setGridSelection(null);
     render();
+    return;
+  }
+  // A normal document: the click itself puts text at that spot, including the middle.
+  if (!isPdfFacsimile()) {
+    placeFreeTextAt(pageIndexOf(page), pagePt(page, e.clientX, e.clientY));
     return;
   }
   openGridAddMenuAt(e, page);
@@ -5745,6 +5832,10 @@ stage.addEventListener("contextmenu", e => {
   showPageCtxMenu(e.clientX, e.clientY);
 }, { capture: true });
 function placeCtxContent(kind, ctx) {
+  if (!isPdfFacsimile() && kind === "paragraph") {
+    placeFreeTextAt(ctx.page, { x: ctx.x, y: ctx.y });
+    return;
+  }
   if (isPdfFacsimile()) {
     if (kind === "drawing") gridAddElementFree(kind, ctx.page, { x: ctx.x, y: ctx.y });
     else gridAddElementAt(kind, ctx.page, { x: ctx.x, y: ctx.y });
@@ -5902,10 +5993,12 @@ $("#gridAddMenu").addEventListener("click", e => {
   hideGridAddMenu();
   if (!pending) return;
   const pt = { x: pending.x, y: pending.y };
-  // PDF pages cannot reflow: drawings take the nearest free gap, text goes where you clicked
+  // PDF pages cannot reflow: drawings take the nearest free gap, text goes where you clicked.
+  // On a normal page, Text is placed at the pointer; other kinds still join the flow.
   const kindAdd = btn.dataset.gridAdd;
-  if (!isPdfFacsimile() && ["drawing", "heading", "paragraph", "list"].includes(kindAdd)) {
-    // in a normal document every new element is inserted into the flow at the clicked spot
+  if (!isPdfFacsimile() && kindAdd === "paragraph") {
+    placeFreeTextAt(pending.page, pt);
+  } else if (!isPdfFacsimile() && ["drawing", "heading", "list"].includes(kindAdd)) {
     addBlock(kindAdd, flowAnchorAtPagePoint(pending.page, pt));
   } else if (kindAdd === "drawing") gridAddElementFree("drawing", pending.page, pt);
   else gridAddElementAt(btn.dataset.gridAdd, pending.page, pt);
@@ -6535,24 +6628,29 @@ function wireEditableBlock(el) {
   el.addEventListener("blur", () => {
     const node = findNodeAnywhere(el.dataset.edit);
     if (!node) return;
-    if (el.innerHTML !== el._before) {
-      pushUndo();
-      // reconstruct typed runs from the edited DOM, preserving links/refs/footnotes
-      node.content = domToRuns(el);
-      if (node.pdf) {
-        node.pdf.edited = true;
-        node.pdf.bg = el.closest(".pdf-text-item")?.dataset.pdfBg || node.pdf.bg || "#ffffff";
-      }
-      const wasHeading = node.type === "heading";
-      const isUiPanel = node.ui?.role === "tabpanel" || node.ui?.role === "accordion-item";
-      reindex();
-      renderSidebar();
-      if (wasHeading || isUiPanel) render(); // keep grouped UI views stable after panel edits
-    } else if (node.pdf) {
-      unliftPdfParagraph(el); // clicked in but changed nothing: back onto the raster
+    if (!commitEditableNow(el)) {
+      if (node.pdf) unliftPdfParagraph(el); // clicked in but changed nothing: back onto the raster
     }
     scheduleGridEvaporation(el, node);
   });
+}
+// Write a contenteditable back to its node before a re-render, so a drag does not drop the words.
+function commitEditableNow(el) {
+  if (!el?.dataset?.edit) return false;
+  const node = findNodeAnywhere(el.dataset.edit);
+  if (!node || el.innerHTML === el._before) return false;
+  pushUndo();
+  node.content = domToRuns(el);
+  if (node.pdf) {
+    node.pdf.edited = true;
+    node.pdf.bg = el.closest(".pdf-text-item")?.dataset.pdfBg || node.pdf.bg || "#ffffff";
+  }
+  el._before = el.innerHTML;
+  reindex();
+  renderSidebar();
+  const isUiPanel = node.ui?.role === "tabpanel" || node.ui?.role === "accordion-item";
+  if (node.type === "heading" || isUiPanel) render();
+  return true;
 }
 function wireDocInteractions() {
   // block-level drag reorder (edit mode): the drag handle is the source, each block
@@ -7729,6 +7827,20 @@ function splitBlockAtCaret(el) {
   node.content = before;
   const newNode = { id: newId("p"), type: "paragraph", content: after };
   if (node.align) newNode.align = node.align;
+  if (isFreePlacedText(node)) {
+    const p = node.placement;
+    const g = gridGeometry();
+    let dy = 26;
+    const box = el.closest(".grid-item");
+    const pageEl = el.closest(".page");
+    if (box && pageEl) {
+      const br = box.getBoundingClientRect();
+      const pr = pageEl.getBoundingClientRect();
+      if (pr.height > 0 && br.height > 0) dy = br.height / pr.height * g.pageH + 4;
+    }
+    commitFreeTextPlacement(newNode, p.page ?? 0, p.x, (p.y || 0) + dy, p.w);
+    GRID_SELECTED = newNode.id;
+  }
   const idx = DOC.nodes.findIndex(n => n.id === node.id);
   if (idx >= 0) DOC.nodes.splice(idx + 1, 0, newNode);
   else DOC.nodes.push(newNode);
@@ -8228,7 +8340,7 @@ function syncEditHint() {
   if (DOC && isPdfFacsimile()) {
     hint.textContent = "Editing PDF — Form adds a field; Insert adds text or drawings. Click or right-click the page to place at the pointer. Sign / Redact as needed.";
   } else {
-    hint.textContent = "Editing — click text to change it, or Insert / click empty space to place content. Double-click blank space to finish. Save when done.";
+    hint.textContent = "Editing — click text to change it. Click a spot on the page to add text there, then drag it sideways. Double-click blank space to finish. Save when done.";
   }
 }
 function hideFormPop() {

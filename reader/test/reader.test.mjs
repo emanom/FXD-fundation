@@ -246,47 +246,88 @@ test("a drawing is inserted between blocks (after the selected one), not at the 
   await window.__packFxd(); // still a valid document
 });
 
-test("choosing Drawing from the click-on-page menu inserts it in the flow at that spot", async () => {
-  const { window, d } = await bootEditable();
-  window.__setEditing(true);
-  await tick();
+function boxRect(w, h) {
+  return () => ({ left: 0, top: 0, width: w, height: h, right: w, bottom: h, x: 0, y: 0, toJSON() { return {}; } });
+}
+async function placedAtCentre() {
+  const { window, d } = await bootBlank();
+  window.__newDocument();
+  for (let i = 0; i < 8 && !d.querySelector(".page"); i++) await tick();
   const page = d.querySelector(".page");
-  const H = window.gridGeometry().pageH;
-  page.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: H, right: 600, bottom: H });
-  const blocks = [...page.querySelectorAll(".eb[data-block]")];
-  assert.ok(blocks.length >= 4);
-  blocks.forEach((eb, i) => { eb.getBoundingClientRect = () => ({ left: 0, top: i * 100, width: 500, height: 80, right: 500, bottom: i * 100 + 80 }); });
-  // click in the gap just below the third block
-  page.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, clientX: 20, clientY: 285 }));
-  assert.equal(d.querySelector("#gridAddMenu").hidden, false);
-  d.querySelector('#gridAddMenu [data-grid-add="drawing"]').click();
+  const pageW = window.__DOC().page.width;
+  const pageH = window.__DOC().page.height;
+  page.getBoundingClientRect = boxRect(pageW, pageH);
+  page.dispatchEvent(new window.MouseEvent("mousedown", {
+    bubbles: true, cancelable: true, button: 0, clientX: pageW / 2, clientY: pageH / 2,
+  }));
+  for (let i = 0; i < 8 && !d.querySelector(".grid-item.is-free-text"); i++) await tick();
+  return { window, d, pageW, pageH };
+}
+
+test("clicking the centre of a new document places text there", async () => {
+  const { window, d, pageW, pageH } = await placedAtCentre();
+  const placed = window.__DOC().nodes.filter(n => n.placement?.mode === "fixed" && !n.pdf);
+  assert.equal(placed.length, 1);
+  assert.equal(placed[0].type, "paragraph");
+  assert.ok(Math.abs(placed[0].placement.x - pageW / 2) < 1, `x is the click (${placed[0].placement.x}), not the left margin`);
+  assert.ok(Math.abs(placed[0].placement.y - pageH / 2) < 1, `y is the click (${placed[0].placement.y})`);
+  assert.equal(d.querySelector("#gridAddMenu").hidden, true, "the click places text directly");
+  const item = d.querySelector(".grid-item.is-free-text");
+  assert.ok(item, "the text box is on the page");
+  const left = parseFloat(item.style.left);
+  assert.ok(Math.abs(left - (pageW / 2) * (96 / 72)) < 2, `drawn at the click (${left}px)`);
+  const flow = window.__DOC().nodes.filter(n => n.id === "h_0" || n.id === "p_0");
+  assert.equal(flow.length, 2);
+  assert.ok(flow.every(n => n.placement == null), "the original paragraphs still flow");
+
+  const ed = item.querySelector("[data-edit]");
+  assert.equal(ed.getAttribute("contenteditable"), "true");
+  ed.focus();
+  ed.textContent = "In the middle";
+  ed.dispatchEvent(new window.FocusEvent("blur"));
   await tick();
-  const nodes = window.__DOC().nodes;
-  const i = nodes.findIndex(n => n.type === "vector" && n.canvas?.kind === "drawing");
-  assert.ok(i > 0 && i < nodes.length - 1, "not at the bottom of the document");
-  assert.equal(nodes[i - 1].id, blocks[2].dataset.block, "right after the block above the click");
-  assert.equal(nodes[i].placement, undefined, "flows with the text");
+  assert.equal(placed[0].content.map(r => r.text || "").join(""), "In the middle");
+  assert.equal(placed[0].placement.mode, "fixed");
+  assert.ok(Math.abs(placed[0].placement.x - pageW / 2) < 1, "editing the text does not slide it left");
+
+  const pEl = d.querySelector('[data-edit="p_0"]');
+  assert.equal(pEl.getAttribute("contenteditable"), "true");
+  const before = window.__DOC().nodes.length;
+  pEl.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, clientX: 40, clientY: 30 }));
+  assert.equal(window.__DOC().nodes.length, before, "clicking a paragraph does not insert another one");
+  pEl.focus();
+  pEl.textContent = "Kept editing";
+  pEl.dispatchEvent(new window.FocusEvent("blur"));
+  await tick();
+  const p0 = window.__DOC().nodes.find(n => n.id === "p_0");
+  assert.equal(p0.placement, undefined);
+  assert.equal(p0.content.map(r => r.text || "").join(""), "Kept editing");
+  assert.equal(placed[0].content.map(r => r.text || "").join(""), "In the middle");
 });
 
-test("choosing Heading or Text from the click-on-page menu inserts into the flow and pushes content down", async () => {
-  for (const kind of ["heading", "paragraph"]) {
-    const { window, d } = await bootEditable();
-    window.__setEditing(true);
-    await tick();
-    const page = d.querySelector(".page");
-    const H = window.gridGeometry().pageH;
-    page.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: H, right: 600, bottom: H });
-    const blocks = [...page.querySelectorAll(".eb[data-block]")];
-    blocks.forEach((eb, i) => { eb.getBoundingClientRect = () => ({ left: 0, top: i * 100, width: 500, height: 80, right: 500, bottom: i * 100 + 80 }); });
-    page.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, clientX: 20, clientY: 185 }));
-    d.querySelector(`#gridAddMenu [data-grid-add="${kind}"]`).click();
-    await tick();
-    const nodes = window.__DOC().nodes;
-    const i = nodes.findIndex(n => n.id === blocks[1].dataset.block);
-    assert.equal(nodes[i + 1].type, kind, `${kind} lands right after the block above the click`);
-    assert.equal(nodes[i + 1].placement, undefined, `${kind} flows with the text instead of floating`);
-    assert.ok(nodes.length > i + 2, "the following blocks were pushed down, not overwritten");
-  }
+test("placed text can be moved horizontally and does not snap to a column", async () => {
+  const { window, d, pageW, pageH } = await placedAtCentre();
+  const node = window.__DOC().nodes.find(n => n.placement?.mode === "fixed" && !n.pdf);
+  const item = d.querySelector(".grid-item.is-free-text");
+  const layer = item.closest(".grid-layer");
+  layer.getBoundingClientRect = boxRect(pageW, pageH);
+  item.getBoundingClientRect = boxRect(200, 24);
+  const x0 = node.placement.x;
+  const ed = item.querySelector("[data-edit]");
+  ed.focus();
+  ed.textContent = "Shift me";
+  ed.dispatchEvent(new window.MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0, clientX: 100, clientY: 200 }));
+  window.dispatchEvent(new window.MouseEvent("mousemove", { bubbles: true, clientX: 180, clientY: 200 }));
+  window.dispatchEvent(new window.MouseEvent("mouseup", { bubbles: true, clientX: 180, clientY: 200 }));
+  const moved = x0 + 80;
+  assert.ok(Math.abs(node.placement.x - moved) < 1.5, `x follows the drag (${node.placement.x} vs ${moved})`);
+  const contentW = pageW - 144;
+  const pitch = (contentW - 12 * 4) / 5 + 12;
+  const col = Math.round((node.placement.x - 72) / pitch);
+  const snapped = 72 + col * pitch;
+  assert.ok(Math.abs(node.placement.x - snapped) > 8, "the new x is not a column edge");
+  assert.equal(node.placement.mode, "fixed");
+  assert.equal(node.content.map(r => r.text || "").join(""), "Shift me", "the words survive the move");
 });
 
 async function flowDrawing() {
