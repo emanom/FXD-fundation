@@ -174,12 +174,17 @@ class HtmlConverter {
     if (noteId && /^(footnote|endnote)-\d+$/.test(noteId) && this.notes.has(noteId)) {
       return [this.b.footnote(this.noteRuns(this.notes.get(noteId)))];
     }
-    const inner = this.inlineChildren(el, st);
+    const inner = trimRuns(this.inlineChildren(el, st).filter((r) => !r.__image));
     if (!href || /^\s*(javascript|vbscript|data):/i.test(href)) return inner;
     if (href.startsWith("#") && !el.textContent?.trim()) return [];
     const text = plainText(inner);
     if (!text) return [];
-    return [{ type: "link", text, href }];
+    const link = { type: "link", text, href };
+    // Keep bold/italic inside the link. A link run's `text` is only the plain fallback.
+    if (inner.some((r) => r.type !== "text" || r.weight || r.italic || r.underline || r.strike || r.code || r.sup || r.sub || r.color)) {
+      link.content = inner;
+    }
+    return [link];
   }
 
   noteRuns(li) {
@@ -329,30 +334,45 @@ class HtmlConverter {
   }
 
   richTable(header, body, el) {
-    if (header.length) {
-      const labels = [];
-      for (const cell of header) {
-        const runs = this.cellRuns(cell).filter((r) => r.type !== "image");
-        if (!runs.length) continue;
-        if (labels.length) labels.push(textRun(" · "));
-        for (const r of runs) labels.push(r.type === "text" ? { ...r, weight: r.weight || 700 } : r);
-      }
-      if (labels.length) this.b.paragraph(labels);
-    }
-    for (const row of body) {
-      for (const cell of row.cells) {
-        const runs = this.cellRuns(cell);
-        const images = runs.filter((r) => r.type === "image");
-        const rest = runs.filter((r) => r.type !== "image");
-        if (rest.length) this.b.paragraph(rest);
-        for (const img of images) this.b.image(img.src, img.alt || "image");
-      }
-    }
-    const cap = el.querySelector("caption");
-    if (cap) {
-      const runs = trimRuns(this.inlineChildren(cap, {}));
-      if (runs.length) this.b.paragraph(runs);
-    }
+    const plainOf = (runs) => collapse(runs.map((r) => (
+      r.type === "image" ? (r.alt || "") : r.type === "break" ? " " : (r.text || "")
+    )).join("")).trim();
+    const rich = (runs) => runs.some((r) => (
+      r.type === "link" || r.type === "image"
+      || (r.type === "text" && (r.weight || r.italic || r.underline || r.strike || r.code || r.sup || r.sub || r.color))
+    ));
+    const headerText = header.map((c) => plainOf(this.cellRuns(c)));
+    const bodyCells = body.map((row) => row.cells.map((c) => ({
+      runs: this.cellRuns(c),
+      rowHeader: c.tagName === "TH",
+    })));
+    const { columns } = tableFromGrid(headerText, bodyCells.map((row) => row.map((c) => plainOf(c.runs))));
+    if (!columns.length) return;
+    const rows = bodyCells.map((row) => {
+      const out = {};
+      columns.forEach((col, i) => {
+        const cell = row[i];
+        if (!cell || (!cell.runs.length && !cell.rowHeader)) return;
+        const valueText = plainOf(cell.runs);
+        if (valueText === "" && !cell.runs.some((r) => r.type === "image")) return;
+        let value = valueText;
+        if (col.type === "number" && valueText !== "") {
+          const n = Number(valueText.replace(/,/g, ""));
+          if (Number.isFinite(n)) value = n;
+        }
+        const stored = { value };
+        if (cell.rowHeader) stored.header = "row";
+        if (rich(cell.runs)) stored.content = cell.runs;
+        out[col.id] = stored;
+      });
+      return out;
+    }).filter((row) => Object.keys(row).length);
+    const cap = [...el.children].find((c) => c.tagName === "CAPTION");
+    this.b.table({
+      columns,
+      rows,
+      caption: cap ? trimRuns(this.inlineChildren(cap, {})) : [],
+    });
   }
 }
 

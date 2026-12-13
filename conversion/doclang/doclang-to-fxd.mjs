@@ -453,11 +453,13 @@ class ImportContext {
 
     let dsId = null;
     let ds = null;
+    const otsl = otslToDataset(el);
     if (head.fxdDataset) {
       ({ id: dsId, dataset: ds } = head.fxdDataset);
+      overlayOtslRich(ds, otsl);
     } else {
       dsId = this.genId("ds");
-      ds = otslToDataset(el);
+      ds = otsl;
     }
     this.datasets[dsId] = ds;
 
@@ -603,6 +605,14 @@ class ImportContext {
           case "formula":
             content.push({ type: "math", tex: textContent(n) });
             break;
+          case "picture": {
+            const h = readElementHead(n);
+            const srcEl = (n.children || []).find((c) => isEl(c) && c.local === "src");
+            const uri = srcEl?.attrs?.uri || "";
+            if (uri) content.push({ type: "image", src: uri, alt: h.description || "image" });
+            else if (h.description) content.push({ type: "text", text: h.description });
+            break;
+          }
           case "code":
             // FXD inline code is typically a text run; keep plain text (no schema `code` flag).
             content.push({ type: "text", text: textContent(n) });
@@ -611,7 +621,13 @@ class ImportContext {
             // nested text may carry href/xref in element head
             const h = readElementHead(n);
             if (h.href) {
-              content.push({ type: "link", text: bodyText(n, h), href: h.href });
+              const nested = this.inlineContent({ children: n.children || [] });
+              const inner = nested.content.filter((r) => r.type !== "text" || r.text !== "");
+              const text = inner.map((r) => r.text || "").join("").trim() || bodyText(n, h) || h.href;
+              const link = { type: "link", text, href: h.href };
+              const formatted = inner.some((r) => r.type !== "text" || r.weight || r.italic || r.underline || r.strike || r.sup || r.sub);
+              if (formatted && inner.length) link.content = inner;
+              content.push(link);
             } else if (h.xrefThreadId) {
               const text = bodyText(n, h);
               const run = { type: "ref", text, threadId: h.xrefThreadId };
@@ -875,6 +891,7 @@ function parseFxdDataset(dsEl) {
           const v = cell.attrs.value;
           entry.value = /^-?\d+(\.\d+)?([eE][+-]?\d+)?$/.test(v) ? Number(v) : v;
         }
+        if (cell.attrs.header === "row") entry.header = "row";
         row[colId] = entry;
       }
       rows.push(row);
@@ -894,6 +911,76 @@ function bodyText(el, head) {
     else if (isEl(c)) out += textContent(c);
   }
   return out;
+}
+
+const OTSL_TOKENS = ["ched", "fcel", "ecel", "lcel", "ucel", "xcel", "rhed", "corn", "srow"];
+
+function overlayOtslRich(ds, otsl) {
+  if (!ds || !otsl) return;
+  (otsl.rows || []).forEach((orow, ri) => {
+    const row = ds.rows?.[ri];
+    if (!row) return;
+    (ds.columns || []).forEach((col, ci) => {
+      const srcCol = otsl.columns?.[ci];
+      const src = srcCol ? orow[srcCol.id] : null;
+      if (!src) return;
+      const dest = row[col.id] || (row[col.id] = {});
+      if (src.content) dest.content = src.content;
+      if (src.header === "row") dest.header = "row";
+    });
+  });
+}
+
+function cellRunsFromNodes(nodes) {
+  const content = [];
+  const walk = (list, fmt = {}) => {
+    for (const n of list || []) {
+      if (n.type === "text") {
+        if (n.text) content.push({ type: "text", text: n.text, ...fmt });
+        continue;
+      }
+      if (!isEl(n) || isHeadEl(n.local)) continue;
+      switch (n.local) {
+        case "bold": walk(n.children, { ...fmt, weight: 700 }); break;
+        case "italic": walk(n.children, { ...fmt, italic: true }); break;
+        case "underline": walk(n.children, { ...fmt, underline: true }); break;
+        case "strikethrough": walk(n.children, { ...fmt, strike: true }); break;
+        case "superscript": walk(n.children, { ...fmt, sup: true }); break;
+        case "subscript": walk(n.children, { ...fmt, sub: true }); break;
+        case "content": walk(n.children, fmt); break;
+        case "picture": {
+          const h = readElementHead(n);
+          const srcEl = (n.children || []).find((c) => isEl(c) && c.local === "src");
+          const uri = srcEl?.attrs?.uri || "";
+          if (uri) content.push({ type: "image", src: uri, alt: h.description || "image" });
+          else if (h.description) content.push({ type: "text", text: h.description });
+          break;
+        }
+        case "text": {
+          const h = readElementHead(n);
+          if (h.href) {
+            const before = content.length;
+            walk(n.children, fmt);
+            const inner = content.splice(before).filter((r) => r.type !== "text" || r.text !== "");
+            const text = inner.map((r) => r.text || "").join("").trim() || h.href;
+            const link = { type: "link", text, href: h.href };
+            const formatted = inner.some((r) => r.type !== "text" || r.weight || r.italic || r.underline || r.strike || r.sup || r.sub);
+            if (formatted && inner.length) link.content = inner;
+            content.push(link);
+          } else walk(n.children, fmt);
+          break;
+        }
+        default:
+          walk(n.children, fmt);
+      }
+    }
+  };
+  walk(nodes);
+  return content.filter((r) => !(r.type === "text" && r.text === ""));
+}
+
+function runsAreRich(runs) {
+  return runs.some((r) => r.type === "link" || r.type === "image" || (r.type === "text" && (r.weight || r.italic || r.underline || r.strike || r.sup || r.sub)));
 }
 
 function otslToDataset(tableEl) {
@@ -921,7 +1008,7 @@ function otslToDataset(tableEl) {
         continue;
       }
       if (isHeadEl(n.local)) continue;
-      if (n.local === "ched" || n.local === "fcel" || n.local === "ecel" || n.local === "lcel" || n.local === "ucel" || n.local === "xcel") {
+      if (OTSL_TOKENS.includes(n.local)) {
         // cell token — following text/elements until next token belong to this cell
         row.push("");
         continue;
@@ -944,24 +1031,31 @@ function otslToDataset(tableEl) {
     const n = seq[i];
     if (!isEl(n)) { i++; continue; }
     if (isHeadEl(n.local)) { i++; continue; }
-    if (["ched", "fcel", "ecel", "lcel", "ucel", "xcel"].includes(n.local)) {
+    if (OTSL_TOKENS.includes(n.local)) {
+      const token = n.local;
       i++;
+      const gathered = [];
       let cellText = "";
       while (i < seq.length) {
         const m = seq[i];
-        if (isEl(m) && (["ched", "fcel", "ecel", "lcel", "ucel", "xcel", "nl"].includes(m.local) || isHeadEl(m.local))) break;
+        if (isEl(m) && (OTSL_TOKENS.includes(m.local) || m.local === "nl" || isHeadEl(m.local))) break;
+        gathered.push(m);
         if (m.type === "text") cellText += m.text;
         else if (isEl(m)) cellText += textContent(m);
         i++;
       }
-      row.push(cellText.trim());
+      const entry = { text: cellText.trim() };
+      if (token === "rhed") entry.header = "row";
+      const runs = cellRunsFromNodes(gathered);
+      if (runsAreRich(runs)) entry.content = runs;
+      row.push(entry);
       continue;
     }
     if (n.local === "nl") {
       if (mode === "header") {
         headers = row.map((t, idx) => ({
-          id: slugId(t) || `c${idx}`,
-          name: t || `Column ${idx + 1}`,
+          id: slugId(t.text) || `c${idx}`,
+          name: t.text || `Column ${idx + 1}`,
           type: "text",
         }));
         // dedupe ids
@@ -976,11 +1070,7 @@ function otslToDataset(tableEl) {
         mode = "body";
         row = [];
       } else {
-        const obj = {};
-        (headers || []).forEach((h, idx) => {
-          obj[h.id] = { value: row[idx] ?? "" };
-        });
-        cells.push(obj);
+        cells.push(otslRow(headers, row));
         row = [];
       }
       i++;
@@ -988,12 +1078,20 @@ function otslToDataset(tableEl) {
     }
     i++;
   }
-  if (row.length && mode === "body" && headers) {
-    const obj = {};
-    headers.forEach((h, idx) => { obj[h.id] = { value: row[idx] ?? "" }; });
-    cells.push(obj);
-  }
+  if (row.length && mode === "body" && headers) cells.push(otslRow(headers, row));
   return { columns: headers || [{ id: "c0", name: "Column 1", type: "text" }], rows: cells };
+}
+
+function otslRow(headers, row) {
+  const obj = {};
+  (headers || []).forEach((h, idx) => {
+    const cell = row[idx];
+    const entry = { value: cell?.text ?? "" };
+    if (cell?.header === "row") entry.header = "row";
+    if (cell?.content) entry.content = cell.content;
+    obj[h.id] = entry;
+  });
+  return obj;
 }
 
 function slugId(s) {

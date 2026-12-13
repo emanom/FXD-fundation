@@ -19,6 +19,8 @@ import mammoth from "mammoth";
 
 import { markdownToModel } from "../browser/markdown.mjs";
 import { htmlToModel } from "../browser/html.mjs";
+import { fxdToDoclang } from "../doclang/fxd-to-doclang.mjs";
+import { validateDoclangXml } from "../doclang/validate.mjs";
 import { docxToModel, promoteHeadings, levelFromNumbered, isCoverCandidate } from "../browser/docx.mjs";
 import { pdfToModel, fragmentsFromTextContent, clampRasterScale, rasterDpiForPages } from "../browser/pdf.mjs";
 import { dominantTextColor } from "../pdf-layout-core.mjs";
@@ -213,22 +215,18 @@ test("html: structure, assets, footnotes; scripts and remote images are inert", 
   assert.ok(!JSON.stringify(document).includes("alert(1)"));
 });
 
-function collectHrefs(nodes, out = []) {
-  for (const n of nodes || []) {
-    for (const r of n.content || []) if (r.type === "link" && r.href) out.push(r.href);
-    for (const item of n.items || []) collectHrefs([{ content: item.content }], out);
-  }
-  return out;
-}
-
 test("html: table cells keep links and icons; remote images stay unloaded without fetchImage", async () => {
-  const html = `<table><thead><tr><th>Type</th><th>Icon</th></tr></thead><tbody><tr><td>Mail</td><td><img src="https://support.fyi.app/hc/article_attachments/1" alt="icon.gif"><a href="https://support.fyi.app/hc/en-us/articles/360042991771">Email AutoFile</a> <a href="javascript:alert(1)">bad</a></td></tr></tbody></table>`;
+  const html = `<table><thead><tr><th>Type</th><th>Icon</th></tr></thead><tbody><tr><th>Mail</th><td><img src="https://support.fyi.app/hc/article_attachments/1" alt="icon.gif"><a href="https://support.fyi.app/hc/en-us/articles/360042991771">Email AutoFile</a> <a href="javascript:alert(1)">bad</a></td></tr></tbody></table>`;
   const plain = await htmlToModel(html, { DOMParser, filename: "cell.html" });
-  const { document } = await roundTrip(plain);
-  assert.equal(document.nodes.some((n) => n.type === "table"), false);
-  const hrefs = collectHrefs(document.nodes);
-  assert.ok(hrefs.includes("https://support.fyi.app/hc/en-us/articles/360042991771"));
-  assert.ok(document.nodes.some((n) => n.type === "paragraph" && textOf(n.content).includes("icon.gif")));
+  const { document, datasets } = await roundTrip(plain);
+  const table = document.nodes.find((n) => n.type === "table");
+  assert.ok(table, "a table with a link stays a table");
+  const ds = datasets[table.dataset];
+  const cells = ds.rows.flatMap((row) => Object.values(row));
+  assert.ok(cells.some((c) => c.header === "row" && c.value === "Mail"));
+  const rich = cells.find((c) => Array.isArray(c.content));
+  assert.ok(rich.content.some((r) => r.type === "link" && r.href === "https://support.fyi.app/hc/en-us/articles/360042991771"));
+  assert.ok(rich.content.some((r) => r.type === "text" && r.text.includes("icon.gif")));
   assert.ok(!JSON.stringify(document).includes("javascript:"));
   assert.equal(document.nodes.some((n) => n.type === "image"), false);
 });
@@ -246,17 +244,38 @@ test("html: Zendesk Documents overview keeps in-table links and embeds raster ic
       return { mime: "image/png", bytes: PNG_1x1 };
     },
   });
-  const { document, assets } = await roundTrip(model);
-  const hrefs = collectHrefs(document.nodes);
-  assert.ok(hrefs.includes("https://support.fyi.app/hc/en-us/articles/360042991771"), "Email AutoFile link survives the type table");
-  const icons = document.nodes.filter((n) => n.type === "image" && n.alt === "1401a_Incoming_email.gif");
-  assert.equal(icons.length, 1);
-  assert.ok(assets[icons[0].src], "icon bytes are an asset");
-  assert.equal(document.nodes.some((n) => n.type === "table"), false, "the icon table is not flattened to a dataset");
-  assert.ok(document.nodes.filter((n) => n.type === "image").length >= 4, "icons and screenshots are embedded");
+  const { document, datasets, assets } = await roundTrip(model);
+  const table = document.nodes.find((n) => n.type === "table");
+  assert.ok(table, "the document-type grid stays a table");
+  const ds = datasets[table.dataset];
+  assert.deepEqual(ds.columns.map((c) => c.name), ["Type", "Icon", "Shortcut", "Details"]);
+  const iconCell = ds.rows[0][ds.columns[1].id];
+  assert.equal(iconCell.content[0].type, "image");
+  assert.equal(iconCell.content[0].alt, "1401a_Incoming_email.gif");
+  assert.ok(assets[iconCell.content[0].src], "icon bytes are an asset");
+  const details = ds.rows[0][ds.columns[3].id];
+  assert.ok(details.content.some((r) => r.type === "link" && r.href === "https://support.fyi.app/hc/en-us/articles/360042991771"));
+  assert.equal(ds.rows[0][ds.columns[0].id].header, "row");
+  const shots = document.nodes.filter((n) => n.type === "image");
+  assert.ok(shots.length >= 3, "screenshots outside the table stay images");
+  assert.equal(document.nodes.filter((n) => n.type === "heading").length, 16);
+  const upload = JSON.stringify(document);
+  assert.match(upload, /"text":"Upload"/);
+  assert.ok(upload.includes('"weight":700'));
   assert.ok(fetched.some((u) => u.includes("/hc/article_attachments/")));
-  assert.ok(!JSON.stringify(document).includes("javascript:"));
-  assert.ok(!JSON.stringify(document).includes("alert(1)"));
+  assert.ok(!upload.includes("javascript:"));
+  assert.ok(!upload.includes("alert(1)"));
+
+  const { xml } = await fxdToDoclang({ document, datasets, assets }, { format: "dclg", includeNodeIds: false });
+  const v = validateDoclangXml(xml);
+  assert.equal(v.ok, true, v.output);
+  assert.match(xml, /<table>/);
+  assert.match(xml, /<ched\/>Type<ched\/>Icon<ched\/>Shortcut<ched\/>Details<nl\/>/);
+  assert.match(xml, /<rhed\/>Incoming Email<fcel\/><picture><description>1401a_Incoming_email\.gif<\/description><src uri="assets\/[^"]+"\/><\/picture>/);
+  assert.match(xml, /<text><href uri="https:\/\/support\.fyi\.app\/hc\/en-us\/articles\/360042991771"\/>Email AutoFile<\/text>/);
+  assert.match(xml, /<bold>Upload<\/bold>/);
+  assert.equal((xml.match(/<heading /g) || []).length, 16);
+  assert.ok(!xml.includes("javascript:"));
 });
 
 test("html: fragments and garbage still convert", async () => {
