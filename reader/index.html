@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-i1qM0CrfL+wEVmrBy14uL4t/+df6WJ5j8sR7BeHFAFQ='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" id="reader-csp" content="default-src 'none'; script-src 'self' 'sha256-LGShCXouuSihkzttUFicKtEEH+YXnR79zNo6Wxr5Deo='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; connect-src 'self' http://localhost:3920 http://127.0.0.1:3920 https: http:; worker-src 'self' blob:; frame-src about: blob:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231f2937'/%3E%3Ctext x='16' y='22' font-family='Arial,sans-serif' font-size='14' font-weight='700' text-anchor='middle' fill='white'%3EFXD%3C/text%3E%3C/svg%3E">
 <title>FXD Reader</title>
 <script src="jszip.min.js"></script>
@@ -1232,7 +1232,32 @@
   body.signing .grid-layer .grid-item.pdf-form-item,
   body.signing .grid-layer .grid-item.is-facsimile { pointer-events: none; }
   body.redacting .grid-layer .grid-item.pdf-form-item { pointer-events: none; }
-  .sign-pop.app-menu { z-index: 80; }
+  .sign-pop.app-menu { z-index: 80; min-width: 232px; padding: 8px 10px 10px; gap: 6px; }
+  .sign-name-label { font-size: 12px; color: #c7ccd2; }
+  .sign-name-input {
+    width: 100%; box-sizing: border-box; font: inherit; font-size: 14px;
+    color: #fff; background: var(--field); border: 1px solid var(--chrome-line);
+    border-radius: 5px; padding: 7px 8px;
+  }
+  .sign-name-input:focus-visible { outline: 2px solid var(--signal); outline-offset: 1px; }
+  .sign-preview {
+    min-height: 36px; padding: 6px 4px 2px; color: #1a1a6a; background: #f7f4ee;
+    border-radius: 4px; font: italic 700 26px "Segoe Script", "Brush Script MT", "Apple Chancery", cursive, serif;
+    line-height: 1.1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .sign-preview.is-empty { color: #9a907c; font-weight: 500; font-size: 18px; }
+  .sign-place, .sign-draw {
+    font: inherit; border-radius: 5px; cursor: pointer; text-align: center;
+  }
+  .sign-place {
+    background: var(--signal); color: #fff; border: 1px solid var(--signal);
+    font-weight: 600; padding: 8px 10px;
+  }
+  .sign-place:focus-visible, .sign-draw:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+  .sign-draw {
+    background: none; border: 0; color: #c7ccd2; padding: 4px 8px; font-size: 12.5px; text-decoration: underline;
+  }
+  .sign-draw:hover { color: #fff; }
   .ink-pad-modal {
     position: fixed; inset: 0; z-index: 120; background: #00000055; display: flex; align-items: center; justify-content: center;
   }
@@ -1554,8 +1579,8 @@
     <span class="fmt-sep fmt-redact-sep" hidden></span>
     <button type="button" class="fmt-redact" id="redactBtn" hidden aria-pressed="false"
       title="Draw a black box over text to remove. Saving burns it into the page image.">Redact</button>
-    <button type="button" class="fmt-redact" id="signBtn" hidden aria-pressed="false" aria-haspopup="menu" aria-expanded="false"
-      title="Place a typed or drawn signature. Saving burns it into the page image.">Sign</button>
+    <button type="button" class="fmt-redact" id="signBtn" hidden aria-pressed="false" aria-haspopup="dialog" aria-expanded="false"
+      title="Type your name, then click the page to place it. Drawing is optional. Saving burns the signature into the page image.">Sign</button>
     <button type="button" class="fmt-redact" id="formBtn" hidden aria-haspopup="menu" aria-expanded="false"
       title="Add a fillable text field, checkbox, or dropdown on this PDF page.">Form</button>
     </div>
@@ -1563,10 +1588,13 @@
       title="Insert content on this page">Insert</button>
   </div>
 </div>
-<div class="app-menu sign-pop" id="signPop" hidden role="menu" aria-label="Signature">
-  <div class="menu-label">Signature</div>
-  <button type="button" data-sign-kind="typed" role="menuitem">Type name</button>
-  <button type="button" data-sign-kind="ink" role="menuitem">Draw</button>
+<div class="app-menu sign-pop" id="signPop" hidden role="dialog" aria-label="Sign">
+  <div class="menu-label">Sign</div>
+  <label class="sign-name-label" for="signNameInput">Type your name</label>
+  <input class="sign-name-input" id="signNameInput" type="text" maxlength="80" autocomplete="name" placeholder="Your name" spellcheck="false">
+  <div class="sign-preview is-empty" id="signPreview" aria-hidden="true">Your name</div>
+  <button type="button" class="sign-place" id="signPlaceBtn">Place signature</button>
+  <button type="button" class="sign-draw" id="signDrawBtn">Draw instead</button>
 </div>
 <div class="app-menu sign-pop" id="formPop" hidden role="menu" aria-label="Add form field">
   <div class="menu-label">Form field</div>
@@ -7507,6 +7535,32 @@ $("#redactBtn").addEventListener("click", () => {
   if (!isPdfFacsimile()) return;
   setRedactMode(!REDACT_MODE);
 });
+function syncSignPreview() {
+  const input = $("#signNameInput"), preview = $("#signPreview");
+  if (!preview) return;
+  const name = String(input?.value || "").trim();
+  preview.textContent = name || "Your name";
+  preview.classList.toggle("is-empty", !name);
+}
+function adoptTypedSignature() {
+  const input = $("#signNameInput");
+  const name = String(input?.value || "").trim().slice(0, 80);
+  if (!name) {
+    showToast("Type your name to sign", 2000);
+    input?.focus();
+    return;
+  }
+  setSignMode(true, { kind: "typed", name });
+}
+$("#signNameInput")?.addEventListener("input", syncSignPreview);
+$("#signNameInput")?.addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); adoptTypedSignature(); }
+});
+$("#signPlaceBtn")?.addEventListener("click", () => adoptTypedSignature());
+$("#signDrawBtn")?.addEventListener("click", () => {
+  hideSignPop();
+  openInkPad();
+});
 $("#signBtn").addEventListener("click", () => {
   if (!isPdfFacsimile()) return;
   if (SIGN_MODE) { setSignMode(false); return; }
@@ -7515,13 +7569,6 @@ $("#signBtn").addEventListener("click", () => {
   hideInsertMenu();
   hideFormPop();
   showSignPop();
-});
-$("#signPop")?.addEventListener("click", e => {
-  const btn = e.target.closest("[data-sign-kind]");
-  if (!btn) return;
-  hideSignPop();
-  if (btn.dataset.signKind === "ink") openInkPad();
-  else setSignMode(true, { kind: "typed" });
 });
 $("#formBtn")?.addEventListener("click", () => {
   if (!isPdfFacsimile()) return;
@@ -7620,6 +7667,7 @@ $("#inkPadModal")?.addEventListener("mousedown", e => {
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") {
     if ($("#inkPadModal") && !$("#inkPadModal").hidden) { closeInkPad(); e.preventDefault(); return; }
+    if ($("#signPop") && !$("#signPop").hidden) { hideSignPop(); e.preventDefault(); return; }
     if (REDACT_MODE || SIGN_MODE) {
       setRedactMode(false); setSignMode(false); e.preventDefault();
     }
@@ -8432,13 +8480,17 @@ function hideSignPop() {
   if (btn) btn.setAttribute("aria-expanded", "false");
 }
 function showSignPop() {
-  const btn = $("#signBtn"), pop = $("#signPop");
+  const btn = $("#signBtn"), pop = $("#signPop"), input = $("#signNameInput");
   if (!btn || !pop) return;
+  if (input) input.value = SIGN_NAME || "";
+  syncSignPreview();
   const r = btn.getBoundingClientRect();
   pop.hidden = false;
   btn.setAttribute("aria-expanded", "true");
-  pop.style.left = Math.max(8, Math.min(window.innerWidth - 180, r.left)) + "px";
+  pop.style.left = Math.max(8, Math.min(window.innerWidth - 248, r.left)) + "px";
   pop.style.top = (r.bottom + 6) + "px";
+  input?.focus();
+  input?.select();
 }
 function setSignMode(on, opts = {}) {
   const next = !!(on && EDITING && isPdfFacsimile());
@@ -8451,27 +8503,23 @@ function setSignMode(on, opts = {}) {
     return;
   }
   setRedactMode(false);
-  if (opts.kind === "typed" || (!opts.kind && !SIGN_INK && !opts.skipPrompt)) {
-    const typed = prompt("Type the signature to place (name or initials):", SIGN_NAME || "");
-    if (typed == null) { setSignMode(false); return; }
-    SIGN_NAME = String(typed).trim().slice(0, 80);
-    if (!SIGN_NAME) { showToast("Enter a signature first", 2000); setSignMode(false); return; }
+  const kind = opts.kind || (SIGN_KIND === "ink" && SIGN_INK?.strokes?.length ? "ink" : "typed");
+  if (kind === "ink") {
+    if (!SIGN_INK?.strokes?.length) { showToast("Draw a signature first", 2000); return; }
+    SIGN_KIND = "ink";
+  } else {
+    const name = opts.name != null ? opts.name : SIGN_NAME;
+    SIGN_NAME = String(name || "").trim().slice(0, 80);
+    if (!SIGN_NAME) { showToast("Type your name to sign", 2000); $("#signNameInput")?.focus(); return; }
     SIGN_KIND = "typed";
     SIGN_INK = null;
-  } else if (opts.kind === "ink") {
-    if (!SIGN_INK?.strokes?.length) { showToast("Draw a signature first", 2000); setSignMode(false); return; }
-    SIGN_KIND = "ink";
-  } else if (SIGN_KIND === "ink" && !SIGN_INK?.strokes?.length) {
-    setSignMode(false); return;
-  } else if (SIGN_KIND === "typed" && !SIGN_NAME) {
-    setSignMode(false); return;
   }
   SIGN_MODE = true;
   document.body.classList.add("signing");
   hideSignPop();
   const btn = $("#signBtn");
   if (btn) { btn.setAttribute("aria-pressed", "true"); btn.classList.toggle("active", true); }
-  toastText(SIGN_KIND === "ink" ? "Click the page to place your drawn signature" : "Click the page to place the signature", 2200);
+  toastText(SIGN_KIND === "ink" ? "Click the page to place your drawn signature" : "Click the page to place your signature", 2200);
 }
 function placeSignatureAt(pageEl, clientX, clientY) {
   const page = pageIndexOf(pageEl);

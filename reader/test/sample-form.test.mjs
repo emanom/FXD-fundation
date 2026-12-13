@@ -62,6 +62,12 @@ test("the Open menu and the empty state both offer the sample form", () => {
   assert.match(html, /id="openSampleFormBtn"[^>]*>Sample form</);
   assert.match(html, /id="sampleFormLink"[^>]*>open the sample form</);
   assert.match(html, /openSampleForm\(/);
+  assert.match(html, /id="signNameInput"/);
+  assert.match(html, /id="signPlaceBtn"[^>]*>Place signature</);
+  assert.match(html, /id="signDrawBtn"[^>]*>Draw instead</);
+  assert.ok(html.indexOf('id="signPlaceBtn"') < html.indexOf('id="signDrawBtn"'));
+  const signFn = html.slice(html.indexOf("function setSignMode"), html.indexOf("function placeSignatureAt"));
+  assert.equal(/prompt\(/.test(signFn), false);
 });
 
 test("filling the sample and placing a signature updates the open document", async () => {

@@ -157,7 +157,7 @@ still contain the old text.
 overlays. On a PDF in Edit mode, add fields from the toolbar **Form** button, or click /
 right-click the page to place at the pointer — fields appear instantly with a default name;
 double-click or right-click → Rename to change the label/options. **Insert** adds text and other
-content. **Sign** offers a typed name or a drawn (ink) signature; **Redact** draws black boxes.
+content. **Sign** asks you to type your name, then click the page to place that signature (drawing is optional); **Redact** draws black boxes.
 Redact, signatures and filled form appearances burn into the page image on save/export. This is
 not Acrobat parity: no certificate / PAdES signatures, no radio groups / XFA, and no live
 AcroForm widgets in the exported PDF.
